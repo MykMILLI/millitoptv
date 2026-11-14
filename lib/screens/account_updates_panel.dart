@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../services/app_updates.dart';
 import '../services/device_connection.dart';
+import '../services/support_requests.dart';
 
 class AccountUpdatesPanel extends StatefulWidget {
   const AccountUpdatesPanel({super.key});
@@ -14,6 +15,8 @@ class _AccountUpdatesPanelState extends State<AccountUpdatesPanel> {
   String version = 'Checking installed version...', message = '';
   Map<String, dynamic>? release;
   bool loading = true, starting = false;
+  final supportRequests = SupportRequestsService();
+  int customerActionRequests = 0, openRequests = 0;
   @override
   void initState() {
     super.initState();
@@ -32,6 +35,26 @@ class _AccountUpdatesPanelState extends State<AccountUpdatesPanel> {
       }
     }
     await _check();
+    await _loadRequests();
+  }
+
+  Future<void> _loadRequests() async {
+    try {
+      final result = await supportRequests.list();
+      if (!mounted) {
+        return;
+      }
+      final waiting = result.items
+          .where((item) => item.status == 'waiting_customer')
+          .length;
+      final open = result.items
+          .where((item) => item.status != 'closed')
+          .length;
+      setState(() {
+        customerActionRequests = waiting;
+        openRequests = open;
+      });
+    } catch (_) {}
   }
 
   Future<void> _check() async {
@@ -62,6 +85,7 @@ class _AccountUpdatesPanelState extends State<AccountUpdatesPanel> {
         setState(() => loading = false);
       }
     }
+
   }
 
   Future<void> _install() async {
@@ -85,6 +109,9 @@ class _AccountUpdatesPanelState extends State<AccountUpdatesPanel> {
   }
 
   @override
+  void dispose() => super.dispose();
+
+  @override
   Widget build(BuildContext context) => ValueListenableBuilder<AppUpdateView>(
     valueListenable: AppUpdates.instance.view,
     builder: (context, update, _) => Column(
@@ -101,10 +128,44 @@ class _AccountUpdatesPanelState extends State<AccountUpdatesPanel> {
         Text('Installed: $version'),
         const SizedBox(height: 14),
         Text(message),
+        const SizedBox(height: 8),
+        Text(
+          customerActionRequests == 0
+              ? 'Requests: no customer action is currently required.'
+              : 'Requests: $customerActionRequests request(s) need customer action.',
+          style: TextStyle(
+            color: customerActionRequests == 0
+                ? Colors.white70
+                : Colors.orangeAccent,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         if (loading || starting || update.busy)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: LinearProgressIndicator(),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(
+                  value: update.progress,
+                  minHeight: 10,
+                  backgroundColor: const Color(0xFF2A2A2A),
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    Color(0xFF63DFCB),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  update.progress == null
+                      ? 'Working…'
+                      : 'Progress ${(update.progress!.clamp(0, 1) * 100).toStringAsFixed(0)}%',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white70,
+                  ),
+                ),
+              ],
+            ),
           ),
         if (release != null) ...[
           const SizedBox(height: 12),
@@ -130,10 +191,23 @@ class _AccountUpdatesPanelState extends State<AccountUpdatesPanel> {
         ],
         const SizedBox(height: 12),
         OutlinedButton.icon(
-          onPressed: loading || starting || update.busy ? null : _check,
+          onPressed: loading || starting || update.busy
+              ? null
+              : () {
+                  unawaited(_check());
+                  unawaited(_loadRequests());
+                },
           icon: const Icon(Icons.refresh),
           label: const Text('Check available updates'),
         ),
+        if (openRequests > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              '$openRequests open support request(s) in Updates.',
+              style: const TextStyle(color: Colors.white70),
+            ),
+          ),
         const SizedBox(height: 12),
         const Text(
           'Only the update offered by the server to this enrolled device is shown. Paused, unassigned and older releases are not a public catalogue.',

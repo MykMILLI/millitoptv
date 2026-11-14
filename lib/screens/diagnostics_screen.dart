@@ -29,6 +29,20 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
 
   AppLog get log => widget.log ?? AppLog.instance;
 
+  String _retryEtaText() {
+    final remaining = log.nextUploadIn;
+    if (remaining == null) {
+      return 'idle';
+    }
+    if (remaining.inSeconds <= 0) {
+      return 'now';
+    }
+    if (remaining.inMinutes >= 1) {
+      return '${remaining.inMinutes}m ${remaining.inSeconds % 60}s';
+    }
+    return '${remaining.inSeconds}s';
+  }
+
   @override
   void initState() {
     super.initState();
@@ -223,7 +237,8 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
                         ),
                         subtitle: Text(
                           'Version ${log.appVersion.isEmpty ? 'unknown' : log.appVersion} '
-                          '· ${log.platform}',
+                          '· ${log.platform}\n'
+                          'Telemetry queue: ${log.queuedUploadCount} pending · next retry ${_retryEtaText()}',
                         ),
                       ),
                       SwitchListTile(
@@ -257,6 +272,29 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
                             setState(() {});
                           }
                         },
+                      ),
+                      ListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                        ),
+                        leading: const Icon(Icons.cloud_upload_outlined),
+                        title: const Text('Diagnostics upload queue'),
+                        subtitle: const Text(
+                          'Warnings, errors, audit, and usage events are redacted and queued for retry while offline.',
+                        ),
+                        trailing: FilledButton(
+                          onPressed:
+                              !log.shareUsage || log.queuedUploadCount == 0
+                              ? null
+                              : () async {
+                                  await log.uploadPending();
+                                  if (mounted) {
+                                    setState(() {});
+                                  }
+                                },
+                          child: const Text('Retry now'),
+                        ),
                       ),
                     ],
                   ),

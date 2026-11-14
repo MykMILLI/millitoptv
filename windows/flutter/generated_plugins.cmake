@@ -6,6 +6,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   app_links
   file_selector_windows
   flutter_secure_storage_windows
+  flutter_tts
   flutter_webrtc
   geolocator_windows
   local_notifier
@@ -13,6 +14,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   media_kit_video
   permission_handler_windows
   share_plus
+  speech_to_text_windows
   url_launcher_windows
   webview_flutter_windows
   window_manager

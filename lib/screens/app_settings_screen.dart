@@ -2,10 +2,12 @@ import '../services/home_preferences.dart';
 import 'sleep_mode_panel.dart';
 import 'diagnostics_screen.dart';
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../services/firefox_browser.dart';
+import '../services/managed_firefox_setup.dart';
 import '../services/web_app_catalog.dart';
 import '../services/web_app_definition.dart';
 import '../services/device_connection.dart';
@@ -13,6 +15,7 @@ import '../services/app_updates.dart';
 import '../services/live_tv_control.dart';
 import '../services/live_tv_source.dart';
 import '../services/playback_performance.dart';
+import '../services/profile_sync.dart';
 import '../services/shared_family_album_service.dart';
 import '../theme/millitop_visual_theme.dart';
 import 'music_screen.dart';
@@ -195,6 +198,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
   final catalog = WebAppCatalog.instance;
   final liveTvControl = LiveTvControlService();
   List<WebAppDefinition> apps = [];
+  Set<String> hiddenNativeApps = {};
   String error = '', exe = 'Not checked';
   bool busy = false;
   int sleepQuickMinutes = 45;
@@ -268,6 +272,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
     try {
       await _pullRemoteLiveTvConfig();
       final values = await catalog.load(widget.profileId, includeHidden: true);
+      final hiddenNative = await HomePreferences().hiddenApps(widget.profileId);
       final key = await HomePreferences().tmdbApiKey(widget.profileId);
       final themeId = MillitopThemeController.fromStorage(
         await HomePreferences().visualTheme(widget.profileId),
@@ -289,6 +294,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
       if (mounted) {
         setState(() {
           apps = values;
+          hiddenNativeApps = hiddenNative;
           tmdbApiKey = key;
           sharedFamilyAlbumSettings = sharedFamilyAlbum;
           visualTheme = themeId;
@@ -1607,6 +1613,44 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
     }
   }
 
+  Future<void> _prepareManagedFirefox({required String purpose}) async {
+    setState(() => busy = true);
+    try {
+      final executable = await ManagedFirefoxSetup.instance.ensure(
+        context,
+        widget.profileId,
+        purpose: purpose,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        if (executable == null || executable.trim().isEmpty) {
+          exe = 'Firefox preparation was canceled.';
+        } else {
+          exe = executable;
+        }
+      });
+    } on FirefoxSetupException catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => exe = error.message);
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      setState(
+        () => exe =
+            'Managed Firefox could not be prepared right now. Try again in a moment.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+      }
+    }
+  }
+
   Future<void> _remove(WebAppDefinition app) async {
     final yes = await showDialog<bool>(
       context: context,
@@ -1678,6 +1722,19 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
       ),
       child: Material(type: MaterialType.transparency, child: child),
     );
+  }
+
+  String get _cecSupportNote {
+    if (kIsWeb) {
+      return 'HDMI-CEC status is unavailable on web builds.';
+    }
+    if (Platform.isAndroid) {
+      return 'Android TV remotes are supported. HDMI-CEC key passthrough depends on your TV/receiver firmware and may reserve Home/Power keys for the OS.';
+    }
+    if (Platform.isWindows) {
+      return 'Windows does not expose HDMI-CEC controls to this app. Use keyboard/gamepad mappings (including Home key routing) or an external CEC adapter utility.';
+    }
+    return 'CEC availability depends on platform support. This build does not expose direct CEC control APIs.';
   }
 
   Widget _sectionButton({
@@ -1830,6 +1887,15 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
               onTap: _openSleepPanel,
             ),
           ],
+        ),
+      ),
+      const SizedBox(height: 14),
+      _settingsCard(
+        child: ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.settings_remote_outlined),
+          title: const Text('Remote input and HDMI-CEC'),
+          subtitle: Text(_cecSupportNote),
         ),
       ),
       const SizedBox(height: 14),
@@ -2048,6 +2114,22 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
               onPressed: busy ? null : _detect,
               child: const Text('Check Firefox'),
             ),
+            OutlinedButton(
+              onPressed: busy
+                  ? null
+                  : () => unawaited(
+                      _prepareManagedFirefox(purpose: 'media'),
+                    ),
+              child: const Text('Prepare media browser'),
+            ),
+            OutlinedButton(
+              onPressed: busy
+                  ? null
+                  : () => unawaited(
+                      _prepareManagedFirefox(purpose: 'payments'),
+                    ),
+              child: const Text('Prepare payments browser'),
+            ),
             FilledButton(
               onPressed: () => FirefoxBrowser.open(
                 context,
@@ -2058,9 +2140,15 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             ),
           ],
         ),
+        const SizedBox(height: 8),
+        const Text(
+          'Millitop manages its own Firefox installation and profile. Your personal Firefox install and profile stay untouched.',
+          style: TextStyle(color: Colors.white70),
+        ),
         const Divider(height: 24),
         Wrap(
           spacing: 10,
+          runSpacing: 8,
           children: [
             FilledButton.icon(
               onPressed: () => editWebApp(context, widget.profileId, null),
@@ -2071,6 +2159,19 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
               onPressed: () => catalog.sync(),
               child: const Text('Sync managed apps'),
             ),
+            if (hiddenNativeApps.contains('native:music'))
+              OutlinedButton(
+                onPressed: () async {
+                  await HomePreferences().setAppHidden(
+                    widget.profileId,
+                    'native:music',
+                    false,
+                  );
+                  ProfileSync.schedulePush(widget.profileId);
+                  await _load();
+                },
+                child: const Text('Restore Music tile'),
+              ),
           ],
         ),
         Text(catalog.syncStatus),

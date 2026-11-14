@@ -2,6 +2,7 @@ import '../../services/adult_content.dart';
 import '../../services/device_connection.dart';
 import '../../services/home_preferences.dart';
 import '../../services/jellyfin_client.dart';
+import '../../services/live_tv_playlist.dart';
 import '../../services/live_tv_source.dart';
 import '../../services/media_catalog_cache.dart';
 import 'ai_models.dart';
@@ -11,37 +12,160 @@ String? mavaeTitleQuery(String input) {
   final text = input.trim();
   final patterns = [
     RegExp(
-      r'^is\s+(.+?)\s+available(?:\s+to\s+(?:watch|stream))?[?.!]*$',
+      r'^is\s+(?:the\s+)?(?:movie|film|show|series)?\s*(.+?)\s+(?:in\s+my\s+catalog|in\s+my\s+library|available(?:\s+to\s+(?:watch|stream))?)[?.!]*$',
       caseSensitive: false,
     ),
     RegExp(
-      r'^(?:do you have|can i watch|where can i watch)\s+(.+?)[?.!]*$',
+      r'^(?:do i have|can i watch|where can i watch)\s+(.+?)(?:\s+in\s+my\s+(?:catalog|library))?[?.!]*$',
       caseSensitive: false,
     ),
     RegExp(
       r'^(?:find|search for|look for)\s+(.+?)[?.!]*$',
       caseSensitive: false,
     ),
+    RegExp(
+      r'''^(?:i\s+gave\s+you\s+a\s+title\s*(?:it(?:'s|s|\s+is))?|the\s+title\s+is)\s+(.+?)[?.!]*$''',
+      caseSensitive: false,
+    ),
   ];
   for (final pattern in patterns) {
     final match = pattern.firstMatch(text);
     if (match == null) continue;
-    var title = match.group(1)!.trim();
-    title = title.replaceAll(RegExp(r'''^["']|["']$'''), '').trim();
+    final title = _cleanQuery(match.group(1)!);
     if (title.length >= 2 && title.length <= 200) return title;
   }
   return null;
 }
 
 String mavaeNormalizeTitle(String text) =>
-    text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+    _normalizeFractions(text)
+        .toLowerCase()
+        .replaceAll('&', ' and ')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
 bool mavaeMatchesTitle(String title, String query) {
-  final normalized = mavaeNormalizeTitle(title);
-  final tokens = mavaeNormalizeTitle(
-    query,
-  ).split(' ').where((s) => s.isNotEmpty);
-  return tokens.isNotEmpty &&
-      tokens.every((token) => normalized.split(' ').contains(token));
+  final score = _matchScore(title, query);
+  return score >= 70;
+}
+
+enum CatalogIntentType { explicitAvailability, catalogSearch, ambiguous, none }
+
+class CatalogIntent {
+  const CatalogIntent({
+    required this.type,
+    this.query = '',
+    this.mediaType = 'all',
+  });
+
+  final CatalogIntentType type;
+  final String query;
+  final String mediaType;
+}
+
+CatalogIntent mavaeCatalogIntent(String input) {
+  final text = input.trim();
+  if (text.isEmpty) {
+    return const CatalogIntent(type: CatalogIntentType.none);
+  }
+  final lowered = text.toLowerCase();
+  final mediaType = lowered.contains(RegExp(r'\b(series|show|shows)\b'))
+      ? 'series'
+      : lowered.contains(RegExp(r'\b(movie|movies|film|films)\b'))
+      ? 'movie'
+      : 'all';
+
+  final titleAvailability = mavaeTitleQuery(text);
+  if (titleAvailability != null) {
+    const ambiguousQuery = {
+      'it',
+      'that',
+      'this',
+      'those',
+      'something',
+      'anything',
+      'movie',
+      'movies',
+      'show',
+      'shows',
+      'series',
+    };
+    if (ambiguousQuery.contains(mavaeNormalizeTitle(titleAvailability))) {
+      return const CatalogIntent(type: CatalogIntentType.ambiguous);
+    }
+    return CatalogIntent(
+      type: CatalogIntentType.explicitAvailability,
+      query: titleAvailability,
+      mediaType: mediaType,
+    );
+  }
+
+  final catalogish = lowered.contains('catalog') ||
+      lowered.contains('library') ||
+      lowered.contains('do i have') ||
+      lowered.contains('are there any') ||
+      lowered.contains('what do i have');
+  if (!catalogish) {
+    return const CatalogIntent(type: CatalogIntentType.none);
+  }
+
+  final anyMatch = RegExp(
+    r'^(?:are there any|show me|find|search for|look for)\s+(.+?)(?:\s+in\s+my\s+(?:catalog|library))?[?.!]*$',
+    caseSensitive: false,
+  ).firstMatch(text);
+  final haveMatch = RegExp(
+    r'^(?:what\s+)?(?:do i have|which)\s+(.+?)(?:\s+in\s+my\s+(?:catalog|library))?[?.!]*$',
+    caseSensitive: false,
+  ).firstMatch(text);
+  final raw = anyMatch?.group(1) ?? haveMatch?.group(1) ?? '';
+  final query = _cleanQuery(raw);
+  if (query.isEmpty) {
+    return const CatalogIntent(type: CatalogIntentType.ambiguous);
+  }
+  final ambiguousQuery = {
+    'it',
+    'that',
+    'this',
+    'those',
+    'something',
+    'anything',
+    'movie',
+    'movies',
+    'show',
+    'shows',
+    'series',
+  };
+  if (ambiguousQuery.contains(mavaeNormalizeTitle(query))) {
+    return const CatalogIntent(type: CatalogIntentType.ambiguous);
+  }
+  return CatalogIntent(
+    type: CatalogIntentType.catalogSearch,
+    query: query,
+    mediaType: mediaType,
+  );
+}
+
+class _CatalogCandidate {
+  const _CatalogCandidate({
+    required this.match,
+    required this.score,
+    required this.exact,
+  });
+
+  final AiMediaMatch match;
+  final int score;
+  final bool exact;
+}
+
+class _CatalogContext {
+  const _CatalogContext({
+    required this.horrorLikely,
+    required this.recentTitles,
+  });
+
+  final bool horrorLikely;
+  final List<String> recentTitles;
 }
 
 class MavaeCatalogService implements AiService {
@@ -49,13 +173,22 @@ class MavaeCatalogService implements AiService {
     required this.profileId,
     required this.fallback,
     MediaCatalogCache? cache,
-  }) : cache = cache ?? MediaCatalogCache();
+    Future<List<LiveTvSource>> Function(int profileId)? sourcesLoader,
+    String Function()? connectionKeyProvider,
+  }) : cache = cache ?? MediaCatalogCache(),
+       _sourcesLoader = sourcesLoader ?? HomePreferences().liveTvSources,
+       _connectionKeyProvider =
+           connectionKeyProvider ??
+           (() => DeviceConnection.instance.connectionKey);
+
   final int profileId;
   final AiService fallback;
   final MediaCatalogCache cache;
+  final Future<List<LiveTvSource>> Function(int profileId) _sourcesLoader;
+  final String Function() _connectionKeyProvider;
 
   Future<List<LiveTvSource>> _sources() async {
-    final configured = await HomePreferences().liveTvSources(profileId);
+    final configured = await _sourcesLoader(profileId);
     final account = await JellyfinAccountStore.instance().load(profileId);
     return [
       ...configured,
@@ -82,19 +215,52 @@ class MavaeCatalogService implements AiService {
     if (request.profileId != profileId.toString()) {
       throw StateError('Profile changed.');
     }
-    final query = mavaeTitleQuery(request.messages.last.text);
-    if (query == null) {
-      return fallback.reply(request);
+    final intent = mavaeCatalogIntent(request.messages.last.text);
+    switch (intent.type) {
+      case CatalogIntentType.explicitAvailability:
+      case CatalogIntentType.catalogSearch:
+        return search(
+          intent.query,
+          mediaType: intent.mediaType,
+          messages: request.messages,
+          allowAssumptionPreamble: true,
+        );
+      case CatalogIntentType.ambiguous:
+        return const AiReply(
+          text:
+              'I can search your catalog, but I need a specific title or franchise first.',
+        );
+      case CatalogIntentType.none:
+        return fallback.reply(request);
     }
-    return search(query);
   }
 
-  Future<AiReply> search(String query, {String mediaType = 'all'}) async {
-    final connection = DeviceConnection.instance.connectionKey;
+  Future<AiReply> search(
+    String query, {
+    String mediaType = 'all',
+    List<AiMessage> messages = const [],
+    bool allowAssumptionPreamble = false,
+  }) async {
+    final cleanedQuery = _cleanQuery(query);
+    if (cleanedQuery.isEmpty) {
+      return const AiReply(
+        text: 'Please share a specific title, franchise, or character to search.',
+      );
+    }
+    final context = _conversationContext(messages);
+    final preamble = _assumptionPreamble(
+      cleanedQuery,
+      mediaType,
+      context,
+      allowAssumptionPreamble: allowAssumptionPreamble,
+    );
+    final probes = _queryCandidates(cleanedQuery, mediaType, context);
+    final connection = _connectionKeyProvider();
     final sources = await _sources();
-    final checked = <String>[];
-    final missing = <String>[];
-    final matches = <AiMediaMatch>[];
+    final checked = <String>{};
+    final missing = <String>{};
+    final candidates = <_CatalogCandidate>[];
+
     for (final source in sources) {
       try {
         final entry = await cache.source(profileId, source);
@@ -103,56 +269,394 @@ class MavaeCatalogService implements AiService {
           continue;
         }
         checked.add(source.name);
-        for (final item in [...entry.movies, ...entry.series]) {
-          if (AdultContent.isAdult(item) ||
-              !mavaeMatchesTitle(item.title, query) ||
-              (mediaType == 'movie' && item.series) ||
-              (mediaType == 'series' && !item.series)) {
+        final list = <AiMediaMatch>[
+          ..._matchesFromItems(
+            source: source,
+            items: entry.movies,
+            mediaTypeFilter: mediaType,
+            cachedAt: entry.savedAt,
+          ),
+          ..._matchesFromItems(
+            source: source,
+            items: entry.series,
+            mediaTypeFilter: mediaType,
+            cachedAt: entry.savedAt,
+          ),
+        ];
+        for (final match in list) {
+          final score = probes.fold<int>(
+            0,
+            (best, probe) => _max(best, _matchScore(match.title, probe)),
+          );
+          if (score < 55) {
             continue;
           }
-          matches.add(
-            AiMediaMatch(
-              sourceId: source.id,
-              sourceName: source.name,
-              mediaId: item.id,
-              title: item.title,
-              mediaType: item.series ? 'series' : 'movie',
-              cachedAt: entry.savedAt,
-              year: item.year,
-              posterUrl: item.posterUrl,
-              overview: item.description,
-              genres: item.genres,
-            ),
+          final exact = probes.any(
+            (probe) => mavaeNormalizeTitle(match.title) == mavaeNormalizeTitle(probe),
           );
+          candidates.add(_CatalogCandidate(match: match, score: score, exact: exact));
         }
       } catch (_) {
         missing.add(source.name);
       }
     }
-    if (DeviceConnection.instance.connectionKey != connection) {
+
+    final managed = await cache.managedCatalog(profileId, connection);
+    if (managed != null) {
+      checked.add('Dashboard managed libraries');
+      for (final candidate in _matchesFromManagedCatalog(
+        managed.response,
+        probes: probes,
+        mediaTypeFilter: mediaType,
+      )) {
+        candidates.add(candidate);
+      }
+    } else {
+      missing.add('Dashboard managed libraries');
+    }
+
+    if (_connectionKeyProvider() != connection) {
       throw StateError('Device connection changed.');
     }
-    final exact = mavaeNormalizeTitle(query);
-    matches.sort((a, b) {
-      final aExact = mavaeNormalizeTitle(a.title) == exact ? 0 : 1;
-      final bExact = mavaeNormalizeTitle(b.title) == exact ? 0 : 1;
-      final rank = aExact.compareTo(bExact);
-      return rank != 0 ? rank : a.title.compareTo(b.title);
+
+    final unique = _dedupeCandidates(candidates);
+    unique.sort((a, b) {
+      if (a.exact != b.exact) return a.exact ? -1 : 1;
+      final byScore = b.score.compareTo(a.score);
+      if (byScore != 0) return byScore;
+      final byYear = (b.match.year ?? -1).compareTo(a.match.year ?? -1);
+      if (byYear != 0) return byYear;
+      return a.match.title.toLowerCase().compareTo(b.match.title.toLowerCase());
     });
-    final text = <String>[
-      if (matches.isNotEmpty)
-        'I found ${matches.length} cached catalog match(es) for "$query". Check the title and year below. Playback has not been verified.'
-      else if (checked.isNotEmpty)
-        'I did not find "$query" in the cached catalogs I checked. That does not establish current availability.'
-      else
-        'I do not have a searchable cached catalog for this profile yet.',
-      if (checked.isNotEmpty) 'Cached sources checked: ${checked.join(', ')}.',
+    final top = unique.take(12).map((entry) => entry.match).toList(growable: false);
+    final checkedAny = checked.isNotEmpty;
+
+    String summary;
+    if (top.isNotEmpty) {
+      summary =
+          'Found ${top.length} catalog match(es) for "$cleanedQuery". Results below are from your accessible cached catalogs.';
+    } else if (checkedAny) {
+      summary =
+          'I checked your accessible cached catalogs and did not find a match for "$cleanedQuery".';
+    } else {
+      summary =
+          'I could not search your catalog yet because no readable catalog cache is available for this profile.';
+    }
+
+    final details = [
+      if (checked.isNotEmpty) 'Checked: ${checked.join(', ')}.',
       if (missing.isNotEmpty)
-        'Not checked (cache missing or unreadable): ${missing.join(', ')}. Open those sources in Movies & Series, let them load, then retry.',
-      'This first lookup checks configured IPTV and selected Jellyfin caches only. Dashboard-managed SMB libraries, uncatalogued local folders, live TV, and external streaming services are not searched.',
-      if (matches.isNotEmpty)
-        'Matching titles: ${matches.take(12).map((m) => m.title).join('; ')}.',
+        'Not currently searchable: ${missing.join(', ')}. Open Movies & Series and let sources finish loading, then retry.',
+      if (top.isNotEmpty)
+        'Matches: ${top.map((item) => '${item.title}${item.year == null ? '' : ' (${item.year})'} [${item.mediaType}]').join('; ')}.',
     ].join('\n\n');
-    return AiReply(text: text, media: List.unmodifiable(matches.take(12)));
+
+    return AiReply(
+      text: [
+        if (preamble != null) preamble,
+        summary,
+        if (details.isNotEmpty) details,
+      ].join('\n\n'),
+      media: top,
+    );
+  }
+
+  Iterable<AiMediaMatch> _matchesFromItems({
+    required LiveTvSource source,
+    required List<LiveTvMediaItem> items,
+    required String mediaTypeFilter,
+    required DateTime cachedAt,
+  }) sync* {
+    for (final item in items) {
+      if (AdultContent.isAdult(item)) {
+        continue;
+      }
+      final isSeries = item.series == true;
+      if (mediaTypeFilter == 'movie' && isSeries) {
+        continue;
+      }
+      if (mediaTypeFilter == 'series' && !isSeries) {
+        continue;
+      }
+      yield AiMediaMatch(
+        sourceId: source.id,
+        sourceName: source.name,
+        mediaId: item.id,
+        title: item.title,
+        mediaType: isSeries ? 'series' : 'movie',
+        cachedAt: cachedAt,
+        year: item.year,
+        posterUrl: item.posterUrl,
+        overview: item.description,
+        genres: item.genres,
+      );
+    }
+  }
+
+  Iterable<_CatalogCandidate> _matchesFromManagedCatalog(
+    Map<String, dynamic> response, {
+    required List<String> probes,
+    required String mediaTypeFilter,
+  }) sync* {
+    final libraries = response['libraries'];
+    if (libraries is! List) {
+      return;
+    }
+    final cachedAt = DateTime.now();
+    for (final rawLibrary in libraries) {
+      if (rawLibrary is! Map) {
+        continue;
+      }
+      final library = Map<String, dynamic>.from(rawLibrary);
+      final libraryId = library['id']?.toString().trim() ?? '';
+      final libraryName = library['name']?.toString().trim() ?? '';
+      if (libraryId.isEmpty || libraryName.isEmpty) {
+        continue;
+      }
+      final sourceId = 'managed:$libraryId';
+      if (mediaTypeFilter != 'series') {
+        final items = library['items'];
+        if (items is List) {
+          for (final rawItem in items) {
+            if (rawItem is! Map) {
+              continue;
+            }
+            final item = Map<String, dynamic>.from(rawItem);
+            final kind = item['mediaKind']?.toString().trim().toLowerCase() ?? '';
+            if (kind == 'series') {
+              continue;
+            }
+            final itemId = item['id']?.toString().trim() ?? '';
+            final title = item['title']?.toString().trim() ?? '';
+            if (itemId.isEmpty || title.isEmpty) {
+              continue;
+            }
+            final score = probes.fold<int>(
+              0,
+              (best, probe) => _max(best, _matchScore(title, probe)),
+            );
+            if (score < 55) {
+              continue;
+            }
+            final exact = probes.any(
+              (probe) => mavaeNormalizeTitle(title) == mavaeNormalizeTitle(probe),
+            );
+            yield _CatalogCandidate(
+              score: score,
+              exact: exact,
+              match: AiMediaMatch(
+                sourceId: sourceId,
+                sourceName: libraryName,
+                mediaId: '$sourceId:movie:$itemId',
+                title: title,
+                mediaType: 'movie',
+                cachedAt: cachedAt,
+                posterUrl: item['posterUrl']?.toString(),
+                overview: item['overview']?.toString(),
+              ),
+            );
+          }
+        }
+      }
+      if (mediaTypeFilter == 'movie') {
+        continue;
+      }
+      final series = library['series'];
+      if (series is! List) {
+        continue;
+      }
+      for (final rawSeries in series) {
+        if (rawSeries is! Map) {
+          continue;
+        }
+        final seriesMap = Map<String, dynamic>.from(rawSeries);
+        final title = seriesMap['title']?.toString().trim() ?? '';
+        if (title.isEmpty) {
+          continue;
+        }
+        final score = probes.fold<int>(
+          0,
+          (best, probe) => _max(best, _matchScore(title, probe)),
+        );
+        if (score < 55) {
+          continue;
+        }
+        final exact = probes.any(
+          (probe) => mavaeNormalizeTitle(title) == mavaeNormalizeTitle(probe),
+        );
+        final seriesId = '$sourceId:series:${_seriesSlug(title)}';
+        yield _CatalogCandidate(
+          score: score,
+          exact: exact,
+          match: AiMediaMatch(
+            sourceId: sourceId,
+            sourceName: libraryName,
+            mediaId: seriesId,
+            title: title,
+            mediaType: 'series',
+            cachedAt: cachedAt,
+          ),
+        );
+      }
+    }
+  }
+
+  List<_CatalogCandidate> _dedupeCandidates(List<_CatalogCandidate> values) {
+    final byKey = <String, _CatalogCandidate>{};
+    for (final item in values) {
+      final key =
+          '${item.match.sourceId}|${item.match.mediaType}|${item.match.mediaId}';
+      final current = byKey[key];
+      if (current == null || item.score > current.score) {
+        byKey[key] = item;
+      }
+    }
+    return byKey.values.toList(growable: false);
   }
 }
+
+_CatalogContext _conversationContext(List<AiMessage> messages) {
+  final recent = messages.length > 6
+      ? messages.sublist(messages.length - 6)
+      : messages;
+  final joined = recent.map((message) => message.text).join(' ').toLowerCase();
+  final horrorLikely = joined.contains('halloween') ||
+      joined.contains('horror') ||
+      joined.contains('slasher') ||
+      joined.contains('friday the 13th');
+  final titles = <String>[];
+  for (final message in recent) {
+    if (message.role != AiRole.assistant || message.media.isEmpty) {
+      continue;
+    }
+    for (final item in message.media) {
+      if (titles.length >= 12) {
+        break;
+      }
+      titles.add(item.title);
+    }
+  }
+  return _CatalogContext(horrorLikely: horrorLikely, recentTitles: titles);
+}
+
+List<String> _queryCandidates(
+  String query,
+  String mediaType,
+  _CatalogContext context,
+) {
+  final base = _cleanQuery(query);
+  final expanded = <String>{
+    base,
+    base.replaceAll('&', 'and'),
+    base.replaceAll(' and ', ' & '),
+    base.replaceAll(RegExp(r'\b(the|movie|movies|film|films|show|shows|series)\b', caseSensitive: false), ' ').replaceAll(RegExp(r'\s+'), ' ').trim(),
+  }..removeWhere((value) => value.isEmpty);
+
+  final normalized = mavaeNormalizeTitle(base);
+  if ((mediaType == 'movie' || mediaType == 'all') &&
+      normalized.contains('jason') &&
+      (context.horrorLikely || normalized.contains('movie'))) {
+    expanded.addAll([
+      'jason voorhees',
+      'friday the 13th',
+      'friday 13th',
+      'camp crystal lake',
+    ]);
+  }
+
+  for (final title in context.recentTitles) {
+    if (expanded.length >= 12) {
+      break;
+    }
+    final recent = _cleanQuery(title);
+    if (recent.isNotEmpty && mavaeNormalizeTitle(base).contains('that')) {
+      expanded.add(recent);
+    }
+  }
+  return expanded.take(12).toList(growable: false);
+}
+
+String? _assumptionPreamble(
+  String query,
+  String mediaType,
+  _CatalogContext context, {
+  required bool allowAssumptionPreamble,
+}) {
+  if (!allowAssumptionPreamble) {
+    return null;
+  }
+  final normalized = mavaeNormalizeTitle(query);
+  if ((mediaType == 'movie' || mediaType == 'all') &&
+      normalized.contains('jason') &&
+      context.horrorLikely) {
+    return 'Assuming you mean Jason Voorhees, I searched for Friday the 13th related titles in your catalog.';
+  }
+  return null;
+}
+
+String _cleanQuery(String value) {
+  return _normalizeFractions(value)
+      .replaceAll(RegExp(r'''^["']|["']$'''), '')
+      .replaceAll(RegExp(r'[?.!]+$'), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+}
+
+String _normalizeFractions(String value) {
+  return value
+      .replaceAll(RegExp(r'\b1\s*/\s*2\b', caseSensitive: false), 'half')
+      .replaceAll(RegExp(r'\bone\s+half\b', caseSensitive: false), 'half')
+      .replaceAll(RegExp(r'\b1\/2\b', caseSensitive: false), 'half');
+}
+
+int _matchScore(String title, String query) {
+  final t = mavaeNormalizeTitle(title);
+  final q = mavaeNormalizeTitle(query);
+  if (t.isEmpty || q.isEmpty) {
+    return 0;
+  }
+  if (t == q) {
+    return 100;
+  }
+  if (t.contains(q)) {
+    return 90;
+  }
+  final titleTokens = t.split(' ').where((token) => token.isNotEmpty).toSet();
+  final queryTokens = q
+      .split(' ')
+      .where((token) => token.isNotEmpty)
+      .where((token) => token != 'the')
+      .toList();
+  if (queryTokens.isEmpty) {
+    return 0;
+  }
+  var tokenMatches = 0;
+  for (final token in queryTokens) {
+    if (titleTokens.contains(token) ||
+        titleTokens.any((part) => part.startsWith(token))) {
+      tokenMatches++;
+    }
+  }
+  final ratio = tokenMatches / queryTokens.length;
+  if (ratio == 1) {
+    return 80;
+  }
+  if (ratio >= 0.75) {
+    return 68;
+  }
+  if (ratio >= 0.5) {
+    return 56;
+  }
+  return 0;
+}
+
+String _seriesSlug(String text) {
+  final cleaned = text
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+      .replaceAll(RegExp(r'-+'), '-')
+      .replaceAll(RegExp(r'^-|-$'), '');
+  return cleaned.isEmpty ? 'series' : cleaned;
+}
+
+int _max(int a, int b) => a > b ? a : b;

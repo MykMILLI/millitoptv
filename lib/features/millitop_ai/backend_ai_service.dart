@@ -66,11 +66,20 @@ class BackendAiService implements AiService {
           .toList(),
     });
     final answer = data['answer'];
+    final mode = data['mode']?.toString();
+    final actionsEnabled = data['actionsEnabled'];
     final sources = data['sources'];
-    if (data['mode'] != 'local_chat' ||
-        data['actionsEnabled'] != false ||
-        sources is! List ||
-        sources.isNotEmpty ||
+    final validMode =
+        mode == null ||
+        mode.isEmpty ||
+        mode == 'local_chat' ||
+        mode == 'local_plan';
+    final validActionsEnabled =
+        actionsEnabled == null || actionsEnabled is bool;
+    final validSources = sources == null || sources is List;
+    if (!validMode ||
+        !validActionsEnabled ||
+        !validSources ||
         answer is! String ||
         answer.trim().isEmpty ||
         answer.length > 60000) {

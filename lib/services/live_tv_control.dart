@@ -80,6 +80,15 @@ class LiveTvControlService {
     }, expectedConnection: expectedConnection);
   }
 
+  Future<LiveTvProviderCatalog> pullProviderCatalog({
+    required String expectedConnection,
+  }) async {
+    final response = await connection.postDevice('/api/device/live-tv/providers', {
+      'action': 'get',
+    }, expectedConnection: expectedConnection);
+    return LiveTvProviderCatalog.fromJson(response);
+  }
+
   Future<Map<String, dynamic>> pullHouseholdProfiles({
     required String expectedConnection,
   }) async {

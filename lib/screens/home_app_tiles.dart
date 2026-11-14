@@ -94,6 +94,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
   late final Animation<double> tileFx;
   String error = '';
   List<String> savedOrder = [];
+  Set<String> hiddenApps = {};
   bool arranging = false, savingOrder = false;
   String? hoveredTileId;
   @override
@@ -259,6 +260,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
       final values = await catalog.load(widget.profileId);
       await _refreshPodcasts();
       final order = await HomePreferences().order(widget.profileId);
+      final hidden = await HomePreferences().hiddenApps(widget.profileId);
       final recents = await HomePreferences().liveTvRecentChannels(
         widget.profileId,
       );
@@ -301,6 +303,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
         setState(() {
           apps = values;
           savedOrder = order;
+          hiddenApps = hidden;
           recentLiveTv = recents.take(8).toList();
           recentMedia = mediaRecents.take(8).toList();
           recentMusicTrack = sessionTrack;
@@ -1361,6 +1364,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           app: app,
         ),
     };
+    tiles.removeWhere((id, _) => hiddenApps.contains(id));
     final order = mergeAppOrder(tiles.keys.toList(), savedOrder);
     Widget arrange(String id, int index) => DragTarget<String>(
       onWillAcceptWithDetails: (details) => !savingOrder && details.data != id,

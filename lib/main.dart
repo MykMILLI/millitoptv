@@ -7,6 +7,11 @@ import 'screens/sleep_mode_panel.dart';
 import 'screens/home_app_tiles.dart';
 import 'screens/app_settings_screen.dart';
 import 'screens/customer_account_panel.dart';
+import 'services/household_billing.dart';
+import 'services/billing_checkout.dart';
+import 'services/billing_notice_coordinator.dart';
+import 'services/billing_notice_store.dart';
+import 'services/billing_models.dart';
 import 'services/web_app_catalog.dart';
 import 'widgets/launcher_footer.dart';
 import 'screens/media_library_home.dart';
@@ -28,6 +33,7 @@ import 'services/audio_background_service.dart';
 import 'services/deep_link_service.dart';
 import 'services/platform_shortcuts_service.dart';
 import 'services/shared_family_album_service.dart';
+import 'services/media_catalog_warmup.dart';
 import 'screens/music_screen.dart';
 import 'screens/podcasts_screen.dart';
 import 'services/podcast_playback.dart';
@@ -458,6 +464,8 @@ class Launcher extends StatefulWidget {
   State<Launcher> createState() => _LauncherState();
 }
 
+enum _BillNoticeAction { later, viewBill, pay, close }
+
 class _LauncherState extends State<Launcher>
     with SingleTickerProviderStateMixin {
   static const bool _sharedFamilyAlbumEnabled = false;
@@ -470,6 +478,15 @@ class _LauncherState extends State<Launcher>
   late final AnimationController musicMiniSpinController;
   bool serviceLocked = false;
   String serviceLockReason = '';
+  final HouseholdBillingController _billingController =
+      HouseholdBillingController();
+  final BillingCheckout _billingCheckout = SystemBillingCheckout();
+  late final BillingNoticeCoordinator _billingNotices =
+      BillingNoticeCoordinator(
+        controller: _billingController,
+        store: BillingNoticeStore(),
+      );
+  bool _billingNoticeDialogOpen = false;
   Offset pipMiniPlayerOffset = const Offset(0, 0);
   StreamSubscription<String>? shortcutSub;
   StreamSubscription<DeepLinkAction>? deepLinkSub;
@@ -524,12 +541,14 @@ class _LauncherState extends State<Launcher>
         setState(() {});
         _evaluateLoginActionOverlay();
       }
+      unawaited(MediaCatalogWarmupService.instance.warmProfile(widget.profileId));
     } catch (_) {}
   }
 
   @override
   void initState() {
     super.initState();
+    _billingNotices.onProfileChanged(widget.profileId);
     musicMiniSpinController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 6),
@@ -538,11 +557,13 @@ class _LauncherState extends State<Launcher>
     unawaited(_loadHomePreferences());
     DeviceConnection.instance.status.addListener(_onConnectionStatusChanged);
     unawaited(_refreshServiceAccess());
+    unawaited(_refreshBillingNotices());
     clock = Timer.periodic(const Duration(seconds: 1), (_) {
       setState(() => now = DateTime.now());
     });
     serviceAccessPoll = Timer.periodic(const Duration(seconds: 45), (_) {
       unawaited(_refreshServiceAccess());
+      unawaited(_refreshBillingNotices());
     });
     shortcutSub = PlatformShortcutsService.instance.actions.listen(
       _handleShortcutAction,
@@ -571,6 +592,9 @@ class _LauncherState extends State<Launcher>
     if (oldWidget.profileId != widget.profileId) {
       welcomeSayingIndex = RotatingWelcomeMessage.nextInitialIndex();
       unawaited(_loadHomePreferences());
+      _billingNotices.onProfileChanged(widget.profileId);
+      _billingController.invalidate('Profile changed. Account data cleared.');
+      unawaited(_refreshBillingNotices());
     }
   }
 
@@ -601,6 +625,8 @@ class _LauncherState extends State<Launcher>
     RemoteInbox.instance.notices.removeListener(_onInboxUpdated);
     DeviceConnection.instance.status.removeListener(_onConnectionStatusChanged);
     SleepMode.instance.removeListener(_onSleepModeChanged);
+    _billingController.dispose();
+    unawaited(_billingCheckout.restore());
     super.dispose();
   }
 
@@ -1087,6 +1113,8 @@ class _LauncherState extends State<Launcher>
 
   void _onConnectionStatusChanged() {
     unawaited(_refreshServiceAccess());
+    unawaited(_refreshBillingNotices());
+    unawaited(MediaCatalogWarmupService.instance.warmProfile(widget.profileId));
   }
 
   Future<void> _refreshServiceAccess() async {
@@ -1117,11 +1145,123 @@ class _LauncherState extends State<Launcher>
     } catch (_) {}
   }
 
+  Future<void> _refreshBillingNotices() async {
+    if (!mounted || _billingNoticeDialogOpen) {
+      return;
+    }
+    final candidate = await _billingNotices.refresh(
+      profileId: widget.profileId,
+      playbackActive: DeviceConnection.instance.mediaActive,
+    );
+    if (!mounted || candidate == null || _billingNoticeDialogOpen) {
+      return;
+    }
+    await _showBillingNotice(candidate);
+  }
+
+  Future<void> _showBillingNotice(BillingNoticeCandidate candidate) async {
+    if (!mounted) {
+      return;
+    }
+    _billingNoticeDialogOpen = true;
+    final invoice = candidate.invoice;
+    final action = await showDialog<_BillNoticeAction>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('New bill available'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(invoice.title),
+            const SizedBox(height: 8),
+            Text('Invoice #${invoice.number.isEmpty ? invoice.id : invoice.number}'),
+            const SizedBox(height: 4),
+            Text('Remaining: ${formatBillingMoney(invoice.currency, invoice.remaining)}'),
+            if (invoice.dueDate != null && invoice.dueDate!.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('Due: ${invoice.dueDate}'),
+            ],
+            if (candidate.pendingCount > 1) ...[
+              const SizedBox(height: 10),
+              Text('${candidate.pendingCount} unpaid invoices are available.'),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () =>
+                Navigator.of(context).pop(_BillNoticeAction.later),
+            child: const Text('Later'),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.of(context).pop(_BillNoticeAction.viewBill),
+            child: const Text('View bill'),
+          ),
+          if (invoice.canPay)
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(_BillNoticeAction.pay),
+              child: const Text('Pay now'),
+            ),
+          FilledButton.tonal(
+            onPressed: () => Navigator.of(context).pop(_BillNoticeAction.close),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    _billingNoticeDialogOpen = false;
+    if (!mounted) {
+      return;
+    }
+    switch (action) {
+      case _BillNoticeAction.viewBill:
+        _billingNotices.dismissForNow(candidate);
+        setState(() => page = 3);
+        break;
+      case _BillNoticeAction.pay:
+        _billingNotices.dismissForNow(candidate);
+        await _payInvoiceFromNotice(candidate.invoice);
+        break;
+      case _BillNoticeAction.close:
+        await _billingNotices.acknowledge(candidate);
+        break;
+      case _BillNoticeAction.later:
+      case null:
+        _billingNotices.dismissForNow(candidate);
+        break;
+    }
+    unawaited(_refreshBillingNotices());
+  }
+
+  Future<void> _payInvoiceFromNotice(AccountInvoice invoice) async {
+    final link = await _billingController.paymentLink(invoice);
+    if (link == null) {
+      if (mounted) {
+        await notice(
+          'Billing',
+          _billingController.error.isNotEmpty
+              ? _billingController.error
+              : 'Could not open this invoice right now.',
+        );
+      }
+      return;
+    }
+    final opened = await _billingCheckout.open(link);
+    if (!opened && mounted) {
+      await notice('Billing', 'Could not open the payment page.');
+    }
+    await _billingCheckout.restore();
+    await _billingController.load();
+  }
+
   Future<void> _refreshHomeFromPullDown() async {
     final connection = DeviceConnection.instance;
     await connection.checkNow();
     await AppUpdates.instance.check();
     await _refreshServiceAccess();
+    await _refreshBillingNotices();
     if (!mounted) {
       return;
     }
@@ -2059,7 +2199,11 @@ class _LauncherState extends State<Launcher>
 
   Widget updates() => MessageInbox(profileId: widget.profileId);
 
-  Widget account() => CustomerAccountPanel(profileId: widget.profileId);
+  Widget account() => CustomerAccountPanel(
+    profileId: widget.profileId,
+    controller: _billingController,
+    enableBillNoticeModal: false,
+  );
 
   void _openSettings() {
     Navigator.of(context)

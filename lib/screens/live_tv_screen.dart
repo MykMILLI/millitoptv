@@ -24,7 +24,20 @@ import '../theme/millitop_visual_theme.dart';
 import '../widgets/live_tv_osd.dart';
 import 'sleep_mode_panel.dart';
 
-enum _ChannelFilterMode { all, favorites, recent }
+enum _ChannelFilterMode { all, us, favorites, recent }
+
+Map<ShortcutActivator, VoidCallback> liveTvPlaybackShortcutBindings({
+  required bool shortcutsSuppressed,
+  required VoidCallback onTogglePlayPause,
+}) {
+  if (shortcutsSuppressed) {
+    return const {};
+  }
+  return {
+    const SingleActivator(LogicalKeyboardKey.mediaPlayPause): onTogglePlayPause,
+    const SingleActivator(LogicalKeyboardKey.space): onTogglePlayPause,
+  };
+}
 
 class LiveTvScreen extends StatefulWidget {
   final int profileId;
@@ -119,6 +132,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   List<String> history = [];
   LiveTvEpg? epg;
   final Map<String, LiveTvEpg> epgBySource = {};
+  final Map<String, String> epgErrorBySource = {};
   final Map<String, List<LiveTvProgram>> xtreamEpgFallback = {};
   final Set<String> xtreamEpgRequests = {};
   final Set<String> epgLoadingSourceIds = {};
@@ -127,11 +141,26 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Timer? profileSyncDebounce;
   Timer? playbackStatusTimer;
   final Map<int, String> playbackEngineStatusByPane = {};
+  bool _shortcutTypingSuppressed = false;
+  bool _searchKeyboardOpening = false;
   PlaybackPerformanceSettings playbackPerformance =
       const PlaybackPerformanceSettings();
   bool playbackTuningWarningShown = false;
   int focusedChannelIndex = 0;
   DateTime? backExitArmedUntil;
+  int _channelLoadGeneration = 0;
+  int _epgLoadGeneration = 0;
+  int _openRequestCounter = 0;
+  final Map<int, int> _openRequestByPane = {};
+  final Map<int, LiveTvChannel> _pendingOpenByPane = {};
+  final Map<String, List<LiveTvProgram>> _programsForChannelCache = {};
+  final Map<String, String?> _resolvedChannelIdCache = {};
+  bool preferUsChannelView = true;
+
+  void _invalidateProgramCaches() {
+    _programsForChannelCache.clear();
+    _resolvedChannelIdCache.clear();
+  }
 
   void _recomputeChannelViews() {
     final availableGroups = channels
@@ -170,6 +199,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     }
     final filtered = channels.where((channel) {
       final key = _channelKey(channel);
+      if (filterMode == _ChannelFilterMode.us &&
+          !_isConfidentUsChannel(channel)) {
+        return false;
+      }
       if (filterMode == _ChannelFilterMode.favorites && !_favorite(channel)) {
         return false;
       }
@@ -198,6 +231,20 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         final ar = rankedHistory[_channelKey(a)] ?? 100000;
         final br = rankedHistory[_channelKey(b)] ?? 100000;
         return ar.compareTo(br);
+      });
+    } else if (filterMode == _ChannelFilterMode.us) {
+      filtered.sort((a, b) {
+        final af = _favorite(a) ? 0 : 1;
+        final bf = _favorite(b) ? 0 : 1;
+        if (af != bf) {
+          return af.compareTo(bf);
+        }
+        final ar = rankedHistory[_channelKey(a)] ?? 100000;
+        final br = rankedHistory[_channelKey(b)] ?? 100000;
+        if (ar != br) {
+          return ar.compareTo(br);
+        }
+        return a.title.toLowerCase().compareTo(b.title.toLowerCase());
       });
     }
     final titleCounts = <String, int>{};
@@ -229,6 +276,71 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   LiveTvChannel? get _focusedChannel =>
       visibleChannels.isEmpty ? null : visibleChannels[focusedChannelIndex];
+
+  bool _isConfidentUsChannel(LiveTvChannel channel) {
+    final group = (channel.group ?? '').toLowerCase();
+    final tvgId = (channel.tvgId ?? '').toLowerCase();
+    final title = channel.title.toLowerCase();
+    var score = 0;
+    if (RegExp(
+      r'(^|[|/\-:\s])(us|usa|united states|u\.s\.a?)([|/\-:\s]|$)',
+    ).hasMatch(group)) {
+      score += 2;
+    }
+    if (RegExp(r'(\.|_|-)(us|usa)(\.|_|-|$)').hasMatch(tvgId) ||
+        RegExp(r'\.us($|[^\w])').hasMatch(tvgId)) {
+      score += 2;
+    }
+    if (RegExp(r'(^|[|/\-:\s])(us|usa)([|/\-:\s]|$)').hasMatch(title)) {
+      score += 1;
+    }
+    return score >= 2;
+  }
+
+  List<LiveTvChannel> _guideScopeChannels() {
+    final recentKeys = history.toSet();
+    final effectiveGroup = groupOptions.contains(selectedGroup)
+        ? selectedGroup
+        : 'All';
+    return channels
+        .where((channel) {
+          final key = _channelKey(channel);
+          if (filterMode == _ChannelFilterMode.us &&
+              !_isConfidentUsChannel(channel)) {
+            return false;
+          }
+          if (filterMode == _ChannelFilterMode.favorites &&
+              !_favorite(channel)) {
+            return false;
+          }
+          if (filterMode == _ChannelFilterMode.recent &&
+              !recentKeys.contains(key)) {
+            return false;
+          }
+          if (effectiveGroup != 'All' &&
+              (channel.group ?? '') != effectiveGroup) {
+            return false;
+          }
+          return true;
+        })
+        .toList(growable: false);
+  }
+
+  String _guideScopeLabel() {
+    final sourceLabel = allSourcesSelected
+        ? 'All sources'
+        : (source?.name ?? 'Selected source');
+    final modeLabel = switch (filterMode) {
+      _ChannelFilterMode.all => 'All channels',
+      _ChannelFilterMode.us => 'US channels',
+      _ChannelFilterMode.favorites => 'Favorites',
+      _ChannelFilterMode.recent => 'Recent',
+    };
+    final categoryLabel = selectedGroup == 'All'
+        ? 'All categories'
+        : 'Category: $selectedGroup';
+    return '$sourceLabel · $modeLabel · $categoryLabel';
+  }
 
   void _focusChannelByOffset(int delta) {
     if (visibleChannels.isEmpty) {
@@ -443,20 +555,32 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   List<LiveTvProgram> _programsForChannel(LiveTvChannel channel) {
     final sourceId = channel.sourceId ?? source?.id;
+    final cacheKey = '${sourceId ?? 'none'}|${_channelKey(channel)}';
+    final cached = _programsForChannelCache[cacheKey];
+    if (cached != null) {
+      return cached;
+    }
     final selectedEpg = sourceId == null ? epg : epgBySource[sourceId] ?? epg;
     if (selectedEpg != null) {
-      final id = selectedEpg.resolveChannelId(
-        tvgId: channel.tvgId,
-        channelTitle: channel.title,
-      );
+      final resolveKey =
+          '${sourceId ?? 'none'}|${channel.tvgId ?? ''}|${channel.title.toLowerCase()}';
+      final id = _resolvedChannelIdCache.containsKey(resolveKey)
+          ? _resolvedChannelIdCache[resolveKey]
+          : (_resolvedChannelIdCache[resolveKey] = selectedEpg.resolveChannelId(
+              tvgId: channel.tvgId,
+              channelTitle: channel.title,
+            ));
       if (id != null && id.isNotEmpty) {
         final values = selectedEpg.byChannelId[id];
         if (values != null && values.isNotEmpty) {
+          _programsForChannelCache[cacheKey] = values;
           return values;
         }
       }
     }
-    return xtreamEpgFallback[_channelKey(channel)] ?? const [];
+    final fallback = xtreamEpgFallback[_channelKey(channel)] ?? const [];
+    _programsForChannelCache[cacheKey] = fallback;
+    return fallback;
   }
 
   Future<void> _loadXtreamFallbackEpg(LiveTvChannel channel) async {
@@ -482,7 +606,14 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         return;
       }
       if (values.isNotEmpty) {
-        _setState(() => xtreamEpgFallback[_channelKey(channel)] = values);
+        _setState(() {
+          upsertLiveTvGuideFallback(
+            cache: xtreamEpgFallback,
+            key: _channelKey(channel),
+            programs: values,
+          );
+          _invalidateProgramCaches();
+        });
       }
     } catch (_) {
     } finally {
@@ -494,6 +625,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   void initState() {
     super.initState();
     search.addListener(_recomputeChannelViews);
+    searchFocusNode.addListener(_handleGlobalFocusChanged);
+    FocusManager.instance.addListener(_handleGlobalFocusChanged);
+    _handleGlobalFocusChanged();
     unawaited(_initialize());
     unawaited(_refreshActiveRecordings());
     dvrStatusTimer = Timer.periodic(
@@ -512,6 +646,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     fullScreenControlsHide?.cancel();
     profileSyncDebounce?.cancel();
     playbackStatusTimer?.cancel();
+    searchFocusNode.removeListener(_handleGlobalFocusChanged);
+    FocusManager.instance.removeListener(_handleGlobalFocusChanged);
     searchFocusNode.dispose();
     screenFocusNode.dispose();
     fullScreenFocusNode.dispose();
@@ -546,6 +682,33 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     }
     return context.widget is EditableText ||
         context.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  void _handleGlobalFocusChanged() {
+    final next = _isTextInputFocused;
+    if (next == _shortcutTypingSuppressed || !mounted) {
+      if (searchFocusNode.hasFocus &&
+          !_searchKeyboardOpening &&
+          _shouldAutoOpenOnScreenKeyboard) {
+        _searchKeyboardOpening = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          try {
+            if (mounted && searchFocusNode.hasFocus) {
+              await _openSearchKeyboard();
+            }
+          } finally {
+            _searchKeyboardOpening = false;
+          }
+        });
+      }
+      return;
+    }
+    setState(() => _shortcutTypingSuppressed = next);
+  }
+
+  bool get _shouldAutoOpenOnScreenKeyboard {
+    return defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.windows;
   }
 
   Future<Player> _createConfiguredPlayer() async {
@@ -756,6 +919,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         }
       }
       final scopedGroups = _readStringSetMap(uiState['scopedGroupsBySource']);
+      final preferUs = uiState['preferUsChannelView'];
+      final savedFilterMode = uiState['channelFilterMode']?.toString().trim();
       _setState(() {
         scopedSourceIds
           ..clear()
@@ -769,6 +934,16 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         selectedGroupByScope
           ..clear()
           ..addAll(selectedGroupsByScope);
+        preferUsChannelView = preferUs is bool ? preferUs : preferUsChannelView;
+        if (savedFilterMode == 'us') {
+          filterMode = _ChannelFilterMode.us;
+        } else if (savedFilterMode == 'favorites') {
+          filterMode = _ChannelFilterMode.favorites;
+        } else if (savedFilterMode == 'recent') {
+          filterMode = _ChannelFilterMode.recent;
+        } else {
+          filterMode = _ChannelFilterMode.all;
+        }
       });
     } catch (_) {}
   }
@@ -782,6 +957,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       },
       'categoryRecencyBySource': categoryRecencyBySource,
       'selectedGroupByScope': selectedGroupByScope,
+      'preferUsChannelView': preferUsChannelView,
+      'channelFilterMode': filterMode.name,
     };
     try {
       await HomePreferences().saveLiveTvUiState(widget.profileId, uiState);
@@ -850,7 +1027,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   Future<void> _loadSources() async {
-    final next = await HomePreferences().liveTvSources(widget.profileId);
+    var next = await HomePreferences().liveTvSources(widget.profileId);
+    next = await _reconcileManagedSources(next);
     Set<String>? savedFavorites;
     try {
       savedFavorites = await channelFavoriteKeys(widget.profileId);
@@ -860,6 +1038,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         () => syncStatus = 'Saved channel favorites could not load. $e',
       );
     }
+
     final sourceIds = next.map((item) => item.id).toSet();
     scopedSourceIds.removeWhere((id) => !sourceIds.contains(id));
     final obsoleteGroupKeys = scopedGroupsBySource.keys
@@ -889,6 +1068,105 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       }
       selectedGroup = selectedGroupByScope[_sourceId()] ?? 'All';
     });
+  }
+
+  Future<List<LiveTvSource>> _reconcileManagedSources(
+    List<LiveTvSource> current,
+  ) async {
+    if (current.isEmpty) {
+      return current;
+    }
+    final prefs = HomePreferences();
+    LiveTvProviderCatalog? catalog;
+    try {
+      final cached = await prefs.liveTvProviderCatalog(widget.profileId);
+      if (cached != null) {
+        catalog = LiveTvProviderCatalog.fromJson(cached);
+      }
+    } catch (_) {}
+    final connection = DeviceConnection.instance.connectionKey;
+    if (connection.isNotEmpty && DeviceConnection.instance.isConnected) {
+      try {
+        final remote = await controlService.pullProviderCatalog(
+          expectedConnection: connection,
+        );
+        catalog = remote;
+        await prefs.saveLiveTvProviderCatalog(widget.profileId, {
+          'revision': remote.revision,
+          'providers': remote.providers
+              .map(
+                (item) => {
+                  'id': item.id,
+                  'name': item.name,
+                  'type': item.type,
+                  'enabled': item.enabled,
+                  'order': item.order,
+                  'hosts': item.hosts,
+                  'templates': item.templates,
+                  'defaults': item.defaults,
+                },
+              )
+              .toList(),
+        });
+      } catch (_) {}
+    }
+    if (catalog == null || catalog.providers.isEmpty) {
+      return current;
+    }
+    final providerById = {
+      for (final provider in catalog.providers) provider.id: provider,
+    };
+    var changed = false;
+    final updated = <LiveTvSource>[];
+    for (final source in current) {
+      if (!source.managed || source.providerId == null) {
+        updated.add(source);
+        continue;
+      }
+      final provider = providerById[source.providerId!];
+      if (provider == null) {
+        updated.add(source);
+        continue;
+      }
+      final username = source.username?.trim() ?? '';
+      final password = source.password?.trim() ?? '';
+      final host = source.providerHost?.trim().toLowerCase() ??
+          (provider.hosts.isNotEmpty ? provider.hosts.first : '');
+      if (username.isEmpty || password.isEmpty || host.isEmpty) {
+        updated.add(source);
+        continue;
+      }
+      try {
+        final rebuilt = buildManagedProviderSource(
+          provider: provider,
+          providerRevision: catalog.revision,
+          sourceId: source.id,
+          sourceName: source.name,
+          host: provider.hosts.isNotEmpty ? provider.hosts.first : host,
+          username: username,
+          password: password,
+          seriesStartPage: source.m3uSeriesUrls.isEmpty ? null : 1,
+          seriesEndPage: source.m3uSeriesUrls.length,
+        );
+        final preservedEpg =
+            source.epgUrl != null &&
+                source.epgUrl!.trim().isNotEmpty &&
+                rebuilt.epgUrl != source.epgUrl
+            ? source.epgUrl
+            : rebuilt.epgUrl;
+        final next = rebuilt.copyWith(epgUrl: preservedEpg);
+        if (next.toJson().toString() != source.toJson().toString()) {
+          changed = true;
+        }
+        updated.add(next);
+      } catch (_) {
+        updated.add(source);
+      }
+    }
+    if (changed) {
+      await prefs.saveLiveTvSources(widget.profileId, updated);
+    }
+    return updated;
   }
 
   Future<void> _saveSources(List<LiveTvSource> values) async {
@@ -963,6 +1241,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     if (sources.isEmpty) {
       return;
     }
+    final generation = ++_channelLoadGeneration;
     final selectedSource = source ?? sources.first;
     final activeSources = allSourcesSelected
         ? List<LiveTvSource>.from(
@@ -972,6 +1251,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           )
         : <LiveTvSource>[selectedSource];
     if (activeSources.isEmpty) {
+      if (!mounted ||
+          !liveTvGenerationMatches(generation, _channelLoadGeneration)) {
+        return;
+      }
       _setState(() {
         channels = [];
         visibleChannels = const [];
@@ -992,6 +1275,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       visibleChannels = const [];
       groupOptions = const ['All'];
       duplicateChannelTitles = const {};
+      epgErrorBySource.clear();
+      _invalidateProgramCaches();
       xtreamEpgFallback.clear();
       xtreamEpgRequests.clear();
       final validSourceIds = sources.map((item) => item.id).toSet();
@@ -1007,12 +1292,22 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     try {
       var completed = 0;
       var mergedCount = 0;
+      var failed = 0;
       final total = activeSources.length;
-      final results = activeSources.map((activeSource) async {
+      final merged = <LiveTvChannel>[];
+      for (final activeSource in activeSources) {
+        if (!mounted ||
+            !liveTvGenerationMatches(generation, _channelLoadGeneration)) {
+          return;
+        }
         try {
           final loaded = await service
               .loadFromSource(activeSource)
               .timeout(const Duration(seconds: 25));
+          if (!mounted ||
+              !liveTvGenerationMatches(generation, _channelLoadGeneration)) {
+            return;
+          }
           final allowedGroups = scopedGroupsBySource[activeSource.id];
           final filteredChannels = loaded.channels.where((channel) {
             if (allowedGroups == null || allowedGroups.isEmpty) {
@@ -1036,36 +1331,44 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               )
               .toList();
           completed++;
+          merged.addAll(mapped);
           mergedCount += mapped.length;
-          if (mounted) {
-            _setState(() {
-              status =
-                  'Loaded $completed/$total sources · $mergedCount channels so far';
-            });
-          }
-          return mapped;
-        } catch (_) {
+          _setState(() {
+            channels = List<LiveTvChannel>.from(merged);
+            loading = completed < total;
+            status =
+                'Loaded $completed/$total sources · $mergedCount channels so far';
+          });
+          _recomputeChannelViews();
+        } catch (error, stack) {
           completed++;
-          if (mounted) {
-            _setState(() {
-              status =
-                  'Loaded $completed/$total sources · $mergedCount channels so far';
-            });
+          failed++;
+          AppLog.error(
+            LogCategory.playback,
+            'Failed to load source ${activeSource.name}',
+            error: error,
+            stackTrace: stack,
+          );
+          if (!mounted ||
+              !liveTvGenerationMatches(generation, _channelLoadGeneration)) {
+            return;
           }
-          return <LiveTvChannel>[];
+          _setState(() {
+            status =
+                'Loaded $completed/$total sources · $mergedCount channels so far';
+          });
         }
-      }).toList();
-      final loadedBySource = await Future.wait(results);
-      final merged = <LiveTvChannel>[
-        for (final list in loadedBySource) ...list,
-      ];
-      if (!mounted) {
+      }
+      if (!mounted ||
+          !liveTvGenerationMatches(generation, _channelLoadGeneration)) {
         return;
       }
       _setState(() {
-        channels = merged;
+        channels = List<LiveTvChannel>.from(merged);
         loading = false;
-        status = 'Loaded ${merged.length} channels';
+        status = failed == 0
+            ? 'Loaded ${merged.length} channels'
+            : 'Loaded ${merged.length} channels ($failed source${failed == 1 ? '' : 's'} failed)';
       });
       _recomputeChannelViews();
       unawaited(_loadEpg());
@@ -1094,6 +1397,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         await _open(toOpen);
       }
     } catch (e) {
+      if (!mounted || generation != _channelLoadGeneration) {
+        return;
+      }
       _setState(() {
         loading = false;
         epg = null;
@@ -1107,28 +1413,43 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   Future<void> _loadEpg() async {
+    final generation = ++_epgLoadGeneration;
     final selectedSource =
         source ?? (sources.isNotEmpty ? sources.first : null);
     if (selectedSource == null || sources.isEmpty) {
-      _setState(() => epg = null);
+      if (mounted && liveTvGenerationMatches(generation, _epgLoadGeneration)) {
+        _setState(() => epg = null);
+      }
       return;
     }
-    final activeSources = <LiveTvSource>[selectedSource];
-    final loadedBySource = <String, LiveTvEpg>{};
-    for (final item in activeSources) {
-      final loaded = await _ensureEpgForSource(item.id);
-      if (loaded != null) {
-        loadedBySource[item.id] = loaded;
+    final currentSource = selectedSource;
+    final sourceIds = <String>[currentSource.id];
+    if (allSourcesSelected) {
+      for (final id in visibleChannels.map((item) => item.sourceId)) {
+        if (id == null || id.isEmpty) {
+          continue;
+        }
+        if (!sourceIds.contains(id)) {
+          sourceIds.add(id);
+        }
+        if (sourceIds.length >= 4) {
+          break;
+        }
       }
     }
-    if (!mounted) {
+    for (final sourceId in sourceIds) {
+      await _ensureEpgForSource(sourceId);
+      if (!mounted ||
+          !liveTvGenerationMatches(generation, _epgLoadGeneration)) {
+        return;
+      }
+      _recomputeChannelViews();
+    }
+    if (!mounted || !liveTvGenerationMatches(generation, _epgLoadGeneration)) {
       return;
     }
     _setState(() {
-      epgBySource
-        ..clear()
-        ..addAll(loadedBySource);
-      epg = epgBySource[selectedSource.id];
+      epg = epgBySource[currentSource.id];
     });
   }
 
@@ -1175,11 +1496,17 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           .loadFromUrl(epgUrl)
           .timeout(const Duration(seconds: 18));
       epgBySource[sourceId] = loaded;
+      epgErrorBySource.remove(sourceId);
+      _invalidateProgramCaches();
       if (mounted && source?.id == sourceId) {
         _setState(() => epg = loaded);
       }
       return loaded;
-    } catch (_) {
+    } catch (error) {
+      epgErrorBySource[sourceId] = error.toString().replaceFirst(
+        'Bad state: ',
+        '',
+      );
       return null;
     } finally {
       epgLoadingSourceIds.remove(sourceId);
@@ -1537,11 +1864,32 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     await _openOnPane(0, channel);
   }
 
+  bool _isLatestOpenRequest(int pane, int requestId) =>
+      _openRequestByPane[pane] == requestId;
+
   Future<void> _openOnPane(int pane, LiveTvChannel channel) async {
+    final requestId = ++_openRequestCounter;
+    _openRequestByPane[pane] = requestId;
     if (_openingForPane(pane)) {
+      _pendingOpenByPane[pane] = channel;
+      _setState(() {
+        if (pane == 0) {
+          selected = channel;
+        } else if (pane == 1) {
+          selectedSecondary = channel;
+        } else if (pane == 2) {
+          selectedTertiary = channel;
+        } else {
+          selectedQuaternary = channel;
+        }
+        status =
+            'Queued ${channel.title} on ${_paneLabel(pane)} while current switch finishes.';
+      });
       return;
     }
+    _pendingOpenByPane.remove(pane);
     final paneName = _paneLabel(pane);
+    final startedAt = DateTime.now();
     _setState(() {
       if (pane == 0) {
         opening = true;
@@ -1576,6 +1924,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       await current
           .open(Media(channel.streamUrl), play: true)
           .timeout(const Duration(seconds: 20));
+      if (!_isLatestOpenRequest(pane, requestId)) {
+        return;
+      }
       if (pane == 0) {
         lastProgressAt = DateTime.now();
         becameNotPlayingAt = null;
@@ -1598,6 +1949,16 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         () => status =
             'Now playing ${channel.title} · ${_sourceTag(channel)} on $paneName',
       );
+      AppLog.event(
+        'live_tv.open.success',
+        props: {
+          'pane': paneName,
+          'title': channel.title,
+          'sourceId': channel.sourceId ?? '',
+          'elapsedMs': DateTime.now().difference(startedAt).inMilliseconds,
+          'queuedSwitchReplaced': _pendingOpenByPane.containsKey(pane),
+        },
+      );
       if (channel.sourceId != null) {
         unawaited(_ensureEpgForSource(channel.sourceId!));
       }
@@ -1606,11 +1967,28 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       unawaited(_appendHistory(channel));
       unawaited(_reportPlaybackState(channel, active: true));
     } catch (e) {
+      if (!_isLatestOpenRequest(pane, requestId)) {
+        return;
+      }
       _setState(() {
         error =
             'Could not open ${channel.title} on $paneName. ${e.toString().replaceFirst('Bad state: ', '')}';
       });
+      AppLog.warn(
+        LogCategory.playback,
+        'Live TV channel switch failed',
+        details: {
+          'pane': paneName,
+          'title': channel.title,
+          'sourceId': channel.sourceId ?? '',
+          'elapsedMs': DateTime.now().difference(startedAt).inMilliseconds,
+          'error': e.toString(),
+        },
+      );
     } finally {
+      if (_isLatestOpenRequest(pane, requestId)) {
+        _openRequestByPane.remove(pane);
+      }
       _setState(() {
         if (pane == 0) {
           opening = false;
@@ -1622,6 +2000,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           openingQuaternary = false;
         }
       });
+      final queued = _pendingOpenByPane.remove(pane);
+      if (queued != null && _channelKey(queued) != _channelKey(channel)) {
+        await _openOnPane(pane, queued);
+      }
     }
   }
 
@@ -1758,7 +2140,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   Future<void> _reconnect(String reason) async {
     final channel = selected;
-    if (channel == null || opening || reconnecting || !mounted) {
+    if (channel == null ||
+        opening ||
+        reconnecting ||
+        _pendingOpenByPane.containsKey(0) ||
+        !mounted) {
       return;
     }
     if (reconnectAttempts >= 3) {
@@ -1784,6 +2170,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       await current
           .open(Media(channel.streamUrl), play: true)
           .timeout(const Duration(seconds: 20));
+      if (!mounted ||
+          selected != channel ||
+          _pendingOpenByPane.containsKey(0)) {
+        return;
+      }
       lastProgressAt = DateTime.now();
       becameNotPlayingAt = null;
       lastPosition = Duration.zero;
@@ -2131,7 +2522,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Future<void> _manageSources() async {
     final result = await showDialog<List<LiveTvSource>>(
       context: context,
-      builder: (ctx) => _LiveTvSourcesDialog(sources: sources),
+      builder: (ctx) =>
+          _LiveTvSourcesDialog(sources: sources, profileId: widget.profileId),
     );
     if (result == null) {
       return;
@@ -2651,15 +3043,40 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     if (channel == null) {
       return;
     }
+    final guideChannels = _guideScopeChannels();
+    if (guideChannels.isEmpty) {
+      _setState(() {
+        syncStatus = 'No channels match the current scope for guide search.';
+      });
+      return;
+    }
     unawaited(_loadXtreamFallbackEpg(channel));
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => _LiveTvGuideDialog(
-        channels: visibleChannels,
-        selected: channel,
-        programsForChannel: _programsForChannel,
-      ),
-    );
+    unawaited(() async {
+      final chosen = await showDialog<LiveTvChannel>(
+        context: context,
+        builder: (ctx) => LiveTvGuideDialog(
+          channels: guideChannels,
+          selected: channel,
+          scopeLabel: _guideScopeLabel(),
+          programsForChannel: _programsForChannel,
+          isEpgLoadingForChannel: (item) {
+            final sourceId = item.sourceId;
+            return sourceId != null && epgLoadingSourceIds.contains(sourceId);
+          },
+          epgErrorForChannel: (item) {
+            final sourceId = item.sourceId;
+            if (sourceId == null) {
+              return null;
+            }
+            return epgErrorBySource[sourceId];
+          },
+        ),
+      );
+      if (chosen == null || !mounted) {
+        return;
+      }
+      await _openFocusedPane(chosen);
+    }());
   }
 
   Future<void> _openFocusedChannelMenu() async {
@@ -2877,147 +3294,150 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           const SingleActivator(LogicalKeyboardKey.goBack): () {
             unawaited(_handleBackIntent());
           },
-          const SingleActivator(LogicalKeyboardKey.mediaPlayPause): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            unawaited(_togglePlayPause());
+          const SingleActivator(LogicalKeyboardKey.home): () {
+            unawaited(_handleBackIntent());
           },
-          const SingleActivator(LogicalKeyboardKey.space): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            unawaited(_togglePlayPause());
+          const SingleActivator(LogicalKeyboardKey.browserHome): () {
+            unawaited(_handleBackIntent());
           },
-          const SingleActivator(LogicalKeyboardKey.arrowUp): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            if (fullScreenVideo) {
-              unawaited(_zapChannel(-1, secondary: splitScreen));
-            } else {
-              _focusChannelByOffset(-1);
-            }
+          const SingleActivator(LogicalKeyboardKey.goHome): () {
+            unawaited(_handleBackIntent());
           },
-          const SingleActivator(LogicalKeyboardKey.arrowDown): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            if (fullScreenVideo) {
-              unawaited(_zapChannel(1, secondary: splitScreen));
-            } else {
-              _focusChannelByOffset(1);
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.pageUp): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            _focusChannelByPage(-1);
-          },
-          const SingleActivator(LogicalKeyboardKey.pageDown): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            _focusChannelByPage(1);
-          },
-          const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            unawaited(
-              _seekRelative(
-                const Duration(seconds: -30),
-                secondary: splitScreen,
-              ),
-            );
-          },
-          const SingleActivator(LogicalKeyboardKey.arrowRight): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            unawaited(
-              _seekRelative(
-                const Duration(seconds: 30),
-                secondary: splitScreen,
-              ),
-            );
-          },
-          const SingleActivator(LogicalKeyboardKey.enter): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            final channel = _focusedChannel;
-            if (channel != null) {
-              unawaited(_openFocusedPane(channel));
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.select): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            final channel = _focusedChannel;
-            if (channel != null) {
-              unawaited(_openFocusedPane(channel));
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.keyF): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            final channel = _focusedChannel;
-            if (channel != null) {
-              unawaited(_toggleFavorite(channel));
-            }
-          },
-          const SingleActivator(LogicalKeyboardKey.keyG): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            _showEpgGuide();
-          },
-          const SingleActivator(LogicalKeyboardKey.keyM): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            unawaited(_openFocusedChannelMenu());
-          },
-          const SingleActivator(LogicalKeyboardKey.slash): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            unawaited(_openSearchKeyboard());
-          },
-          const SingleActivator(LogicalKeyboardKey.keyV): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            unawaited(_openVoiceSearch());
-          },
-          const SingleActivator(LogicalKeyboardKey.keyR): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            unawaited(_scheduleDvrFromGuide());
-          },
-          const SingleActivator(LogicalKeyboardKey.keyS): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            unawaited(_toggleSplitScreen());
-          },
-          const SingleActivator(LogicalKeyboardKey.keyL): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            _toggleFullScreenVideo();
-          },
-          const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
-            if (_isTextInputFocused) {
-              return;
-            }
-            screenFocusNode.requestFocus();
-            unawaited(_openSearchKeyboard());
+          ...liveTvPlaybackShortcutBindings(
+            shortcutsSuppressed: _shortcutTypingSuppressed,
+            onTogglePlayPause: () => unawaited(_togglePlayPause()),
+          ),
+          if (!_shortcutTypingSuppressed) ...{
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              if (fullScreenVideo) {
+                unawaited(_zapChannel(-1, secondary: splitScreen));
+              } else {
+                _focusChannelByOffset(-1);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              if (fullScreenVideo) {
+                unawaited(_zapChannel(1, secondary: splitScreen));
+              } else {
+                _focusChannelByOffset(1);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.pageUp): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              _focusChannelByPage(-1);
+            },
+            const SingleActivator(LogicalKeyboardKey.pageDown): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              _focusChannelByPage(1);
+            },
+            const SingleActivator(LogicalKeyboardKey.arrowLeft): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              unawaited(
+                _seekRelative(
+                  const Duration(seconds: -30),
+                  secondary: splitScreen,
+                ),
+              );
+            },
+            const SingleActivator(LogicalKeyboardKey.arrowRight): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              unawaited(
+                _seekRelative(
+                  const Duration(seconds: 30),
+                  secondary: splitScreen,
+                ),
+              );
+            },
+            const SingleActivator(LogicalKeyboardKey.enter): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              final channel = _focusedChannel;
+              if (channel != null) {
+                unawaited(_openFocusedPane(channel));
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.select): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              final channel = _focusedChannel;
+              if (channel != null) {
+                unawaited(_openFocusedPane(channel));
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyF): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              final channel = _focusedChannel;
+              if (channel != null) {
+                unawaited(_toggleFavorite(channel));
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.keyG): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              _showEpgGuide();
+            },
+            const SingleActivator(LogicalKeyboardKey.keyM): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              unawaited(_openFocusedChannelMenu());
+            },
+            const SingleActivator(LogicalKeyboardKey.slash): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              unawaited(_openSearchKeyboard());
+            },
+            const SingleActivator(LogicalKeyboardKey.keyV): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              unawaited(_openVoiceSearch());
+            },
+            const SingleActivator(LogicalKeyboardKey.keyR): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              unawaited(_scheduleDvrFromGuide());
+            },
+            const SingleActivator(LogicalKeyboardKey.keyS): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              unawaited(_toggleSplitScreen());
+            },
+            const SingleActivator(LogicalKeyboardKey.keyL): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              _toggleFullScreenVideo();
+            },
+            const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
+              if (_isTextInputFocused) {
+                return;
+              }
+              screenFocusNode.requestFocus();
+              unawaited(_openSearchKeyboard());
+            },
           },
         },
         child: Focus(
@@ -3365,10 +3785,25 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                             child: TextField(
                                               controller: search,
                                               focusNode: searchFocusNode,
-                                              decoration: const InputDecoration(
+                                              decoration: InputDecoration(
                                                 labelText: 'Search channels',
                                                 border: OutlineInputBorder(),
-                                                prefixIcon: Icon(Icons.search),
+                                                prefixIcon: const Icon(
+                                                  Icons.search,
+                                                ),
+                                                suffixIcon:
+                                                    search.text.trim().isEmpty
+                                                    ? null
+                                                    : IconButton(
+                                                        tooltip: 'Clear search',
+                                                        onPressed: () {
+                                                          search.clear();
+                                                          _recomputeChannelViews();
+                                                        },
+                                                        icon: const Icon(
+                                                          Icons.clear,
+                                                        ),
+                                                      ),
                                               ),
                                             ),
                                           ),
@@ -3393,94 +3828,162 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                     12,
                                     10,
                                   ),
-                                  child: Row(
+                                  child: Column(
                                     children: [
-                                      Expanded(
-                                        flex: 2,
-                                        child:
-                                            DropdownButtonFormField<
-                                              _ChannelFilterMode
-                                            >(
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            flex: 2,
+                                            child:
+                                                DropdownButtonFormField<
+                                                  _ChannelFilterMode
+                                                >(
+                                                  isExpanded: true,
+                                                  initialValue: filterMode,
+                                                  decoration:
+                                                      const InputDecoration(
+                                                        labelText:
+                                                            'Channel Filter',
+                                                        border:
+                                                            OutlineInputBorder(),
+                                                      ),
+                                                  items: const [
+                                                    DropdownMenuItem(
+                                                      value: _ChannelFilterMode
+                                                          .all,
+                                                      child: Text(
+                                                        'All Channels',
+                                                      ),
+                                                    ),
+                                                    DropdownMenuItem(
+                                                      value:
+                                                          _ChannelFilterMode.us,
+                                                      child: Text(
+                                                        'US Focus (Cross-source)',
+                                                      ),
+                                                    ),
+                                                    DropdownMenuItem(
+                                                      value: _ChannelFilterMode
+                                                          .favorites,
+                                                      child: Text('Favorites'),
+                                                    ),
+                                                    DropdownMenuItem(
+                                                      value: _ChannelFilterMode
+                                                          .recent,
+                                                      child: Text(
+                                                        'Continue Watching',
+                                                      ),
+                                                    ),
+                                                  ],
+                                                  onChanged: (value) {
+                                                    if (value == null) {
+                                                      return;
+                                                    }
+                                                    _setState(() {
+                                                      filterMode = value;
+                                                      if (value ==
+                                                          _ChannelFilterMode
+                                                              .us) {
+                                                        preferUsChannelView =
+                                                            true;
+                                                      }
+                                                    });
+                                                    _recomputeChannelViews();
+                                                    unawaited(
+                                                      _scheduleProfileSync(),
+                                                    );
+                                                  },
+                                                ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            flex: 3,
+                                            child: DropdownButtonFormField<String>(
                                               isExpanded: true,
-                                              initialValue: filterMode,
+                                              key: ValueKey(
+                                                'group-$selectedGroup-${groupOptions.length}',
+                                              ),
+                                              initialValue:
+                                                  groupOptions.contains(
+                                                    selectedGroup,
+                                                  )
+                                                  ? selectedGroup
+                                                  : groupOptions.first,
                                               decoration: const InputDecoration(
-                                                labelText: 'Channel Filter',
+                                                labelText: 'Category',
                                                 border: OutlineInputBorder(),
                                               ),
-                                              items: const [
-                                                DropdownMenuItem(
-                                                  value: _ChannelFilterMode.all,
-                                                  child: Text('All Channels'),
-                                                ),
-                                                DropdownMenuItem(
-                                                  value: _ChannelFilterMode
-                                                      .favorites,
-                                                  child: Text('Favorites'),
-                                                ),
-                                                DropdownMenuItem(
-                                                  value:
-                                                      _ChannelFilterMode.recent,
-                                                  child: Text(
-                                                    'Continue Watching',
-                                                  ),
-                                                ),
-                                              ],
+                                              items: groupOptions
+                                                  .map(
+                                                    (group) =>
+                                                        DropdownMenuItem<
+                                                          String
+                                                        >(
+                                                          value: group,
+                                                          child: Text(
+                                                            group,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                          ),
+                                                        ),
+                                                  )
+                                                  .toList(),
                                               onChanged: (value) {
                                                 if (value == null) {
                                                   return;
                                                 }
-                                                _setState(
-                                                  () => filterMode = value,
-                                                );
+                                                _setState(() {
+                                                  selectedGroup = value;
+                                                  selectedGroupByScope[_sourceId()] =
+                                                      value;
+                                                });
+                                                _pinCategorySelection(value);
                                                 _recomputeChannelViews();
+                                                unawaited(
+                                                  _scheduleProfileSync(),
+                                                );
                                               },
                                             ),
+                                          ),
+                                        ],
                                       ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        flex: 3,
-                                        child: DropdownButtonFormField<String>(
-                                          isExpanded: true,
-                                          key: ValueKey(
-                                            'group-$selectedGroup-${groupOptions.length}',
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: SwitchListTile.adaptive(
+                                              dense: true,
+                                              contentPadding: EdgeInsets.zero,
+                                              title: const Text(
+                                                'Prefer US-focused browsing',
+                                              ),
+                                              subtitle: const Text(
+                                                'Keeps US cross-source view one tap away; all channels remain available.',
+                                              ),
+                                              value: preferUsChannelView,
+                                              onChanged: (value) {
+                                                _setState(
+                                                  () => preferUsChannelView =
+                                                      value,
+                                                );
+                                                if (value &&
+                                                    filterMode ==
+                                                        _ChannelFilterMode
+                                                            .all) {
+                                                  _setState(
+                                                    () => filterMode =
+                                                        _ChannelFilterMode.us,
+                                                  );
+                                                }
+                                                _recomputeChannelViews();
+                                                unawaited(
+                                                  _scheduleProfileSync(),
+                                                );
+                                              },
+                                            ),
                                           ),
-                                          initialValue:
-                                              groupOptions.contains(
-                                                selectedGroup,
-                                              )
-                                              ? selectedGroup
-                                              : groupOptions.first,
-                                          decoration: const InputDecoration(
-                                            labelText: 'Category',
-                                            border: OutlineInputBorder(),
-                                          ),
-                                          items: groupOptions
-                                              .map(
-                                                (group) =>
-                                                    DropdownMenuItem<String>(
-                                                      value: group,
-                                                      child: Text(
-                                                        group,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                      ),
-                                                    ),
-                                              )
-                                              .toList(),
-                                          onChanged: (value) {
-                                            if (value == null) {
-                                              return;
-                                            }
-                                            _setState(() {
-                                              selectedGroup = value;
-                                              selectedGroupByScope[_sourceId()] =
-                                                  value;
-                                            });
-                                            _pinCategorySelection(value);
-                                            _recomputeChannelViews();
-                                            unawaited(_scheduleProfileSync());
-                                          },
-                                        ),
+                                        ],
                                       ),
                                     ],
                                   ),
@@ -3974,32 +4477,120 @@ String _clockText(DateTime value) {
   return '$hour:$minute $suffix';
 }
 
-class _LiveTvGuideDialog extends StatefulWidget {
+const int liveTvGuideFallbackCacheMaxChannels = 500;
+
+bool liveTvGenerationMatches(int generation, int currentGeneration) =>
+    generation == currentGeneration;
+
+class LiveTvGuideRow {
+  final LiveTvChannel channel;
+  final List<LiveTvProgram> programs;
+  final bool loading;
+  final String? epgError;
+
+  const LiveTvGuideRow({
+    required this.channel,
+    required this.programs,
+    required this.loading,
+    required this.epgError,
+  });
+}
+
+List<LiveTvGuideRow> buildLiveTvGuideRows({
+  required List<LiveTvChannel> channels,
+  required DateTime windowStartUtc,
+  required DateTime windowEndUtc,
+  required List<LiveTvProgram> Function(LiveTvChannel channel)
+  programsForChannel,
+  required bool Function(LiveTvChannel channel) isEpgLoadingForChannel,
+  required String? Function(LiveTvChannel channel) epgErrorForChannel,
+  required LiveTvChannel selected,
+}) {
+  final rows = <LiveTvGuideRow>[];
+  for (final channel in channels) {
+    final entries = programsForChannel(channel);
+    final programs = entries
+        .where(
+          (item) =>
+              item.end.isAfter(windowStartUtc) &&
+              item.start.isBefore(windowEndUtc),
+        )
+        .toList();
+    rows.add(
+      LiveTvGuideRow(
+        channel: channel,
+        programs: programs,
+        loading: isEpgLoadingForChannel(channel),
+        epgError: epgErrorForChannel(channel),
+      ),
+    );
+  }
+  rows.sort((a, b) {
+    if (a.channel == selected) {
+      return -1;
+    }
+    if (b.channel == selected) {
+      return 1;
+    }
+    return a.channel.title.toLowerCase().compareTo(
+      b.channel.title.toLowerCase(),
+    );
+  });
+  return rows;
+}
+
+void upsertLiveTvGuideFallback({
+  required Map<String, List<LiveTvProgram>> cache,
+  required String key,
+  required List<LiveTvProgram> programs,
+  int maxChannels = liveTvGuideFallbackCacheMaxChannels,
+}) {
+  cache[key] = programs;
+  if (cache.length <= maxChannels) {
+    return;
+  }
+  final overflow = cache.length - maxChannels;
+  final staleKeys = cache.keys.take(overflow).toList(growable: false);
+  for (final staleKey in staleKeys) {
+    cache.remove(staleKey);
+  }
+}
+
+class LiveTvGuideDialog extends StatefulWidget {
   final List<LiveTvChannel> channels;
   final LiveTvChannel selected;
+  final String scopeLabel;
   final List<LiveTvProgram> Function(LiveTvChannel channel) programsForChannel;
+  final bool Function(LiveTvChannel channel) isEpgLoadingForChannel;
+  final String? Function(LiveTvChannel channel) epgErrorForChannel;
 
-  const _LiveTvGuideDialog({
+  const LiveTvGuideDialog({
+    super.key,
     required this.channels,
     required this.selected,
+    required this.scopeLabel,
     required this.programsForChannel,
+    required this.isEpgLoadingForChannel,
+    required this.epgErrorForChannel,
   });
 
   @override
-  State<_LiveTvGuideDialog> createState() => _LiveTvGuideDialogState();
+  State<LiveTvGuideDialog> createState() => _LiveTvGuideDialogState();
 }
 
-class _LiveTvGuideDialogState extends State<_LiveTvGuideDialog>
+class _LiveTvGuideDialogState extends State<LiveTvGuideDialog>
     with SingleTickerProviderStateMixin {
   static const _slotMinutes = 30;
   static const _hoursVisible = 4;
   static const _rowHeight = 74.0;
   static const _channelColumnWidth = 250.0;
   static const _pxPerMinute = 3.6;
-  late final DateTime windowStartUtc;
-  late final DateTime windowEndUtc;
+  late DateTime windowStartUtc;
+  late DateTime windowEndUtc;
   late final AnimationController _pulseController;
   late final Animation<double> _pulse;
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
 
   @override
   void initState() {
@@ -4015,17 +4606,41 @@ class _LiveTvGuideDialogState extends State<_LiveTvGuideDialog>
     final nowUtc = DateTime.now().toUtc();
     final slotMs = const Duration(minutes: _slotMinutes).inMilliseconds;
     final roundedMs = (nowUtc.millisecondsSinceEpoch ~/ slotMs) * slotMs;
-    windowStartUtc = DateTime.fromMillisecondsSinceEpoch(
-      roundedMs,
-      isUtc: true,
+    _setWindowStart(
+      DateTime.fromMillisecondsSinceEpoch(roundedMs, isUtc: true),
     );
-    windowEndUtc = windowStartUtc.add(const Duration(hours: _hoursVisible));
   }
 
   @override
   void dispose() {
+    _searchFocusNode.dispose();
+    _searchController.dispose();
     _pulseController.dispose();
     super.dispose();
+  }
+
+  void _setWindowStart(DateTime startUtc) {
+    windowStartUtc = startUtc;
+    windowEndUtc = windowStartUtc.add(const Duration(hours: _hoursVisible));
+  }
+
+  void _shiftWindow(int slots) {
+    setState(() {
+      _setWindowStart(
+        windowStartUtc.add(Duration(minutes: slots * _slotMinutes)),
+      );
+    });
+  }
+
+  void _resetWindowToNow() {
+    final nowUtc = DateTime.now().toUtc();
+    final slotMs = const Duration(minutes: _slotMinutes).inMilliseconds;
+    final roundedMs = (nowUtc.millisecondsSinceEpoch ~/ slotMs) * slotMs;
+    setState(() {
+      _setWindowStart(
+        DateTime.fromMillisecondsSinceEpoch(roundedMs, isUtc: true),
+      );
+    });
   }
 
   Widget _buildNowMarker({required double left, required bool compact}) {
@@ -4058,40 +4673,50 @@ class _LiveTvGuideDialogState extends State<_LiveTvGuideDialog>
     );
   }
 
-  List<_GuideRow> get _rows {
-    final rows = <_GuideRow>[];
-    for (final channel in widget.channels) {
-      final entries = widget.programsForChannel(channel);
-      final programs = entries
-          .where(
-            (item) =>
-                item.end.isAfter(windowStartUtc) &&
-                item.start.isBefore(windowEndUtc),
-          )
-          .toList();
-      if (programs.isEmpty) {
-        continue;
-      }
-      rows.add(_GuideRow(channel: channel, programs: programs));
-    }
-    rows.sort((a, b) {
-      if (a.channel == widget.selected) {
-        return -1;
-      }
-      if (b.channel == widget.selected) {
-        return 1;
-      }
-      return a.channel.title.toLowerCase().compareTo(
-        b.channel.title.toLowerCase(),
-      );
-    });
-    return rows.take(80).toList();
+  List<LiveTvGuideRow> get _rows {
+    final query = _searchController.text.trim().toLowerCase();
+    final scopedChannels = query.isEmpty
+        ? widget.channels
+        : widget.channels
+              .where((channel) {
+                final title = channel.title.toLowerCase();
+                final sourceName = (channel.sourceName ?? '').toLowerCase();
+                final groupName = (channel.group ?? '').toLowerCase();
+                if (title.contains(query) ||
+                    sourceName.contains(query) ||
+                    groupName.contains(query)) {
+                  return true;
+                }
+                final programText = widget
+                    .programsForChannel(channel)
+                    .take(8)
+                    .map((item) => item.title.toLowerCase())
+                    .join(' ');
+                return programText.contains(query);
+              })
+              .toList(growable: false);
+    return buildLiveTvGuideRows(
+      channels: scopedChannels,
+      windowStartUtc: windowStartUtc,
+      windowEndUtc: windowEndUtc,
+      programsForChannel: widget.programsForChannel,
+      isEpgLoadingForChannel: widget.isEpgLoadingForChannel,
+      epgErrorForChannel: widget.epgErrorForChannel,
+      selected: widget.selected,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.millitopTheme;
     final rows = _rows;
+    final loadingRows = rows.where((row) => row.loading).length;
+    final errorRows = rows.where((row) => row.epgError != null).length;
+    final noDataRows = rows
+        .where(
+          (row) => !row.loading && row.epgError == null && row.programs.isEmpty,
+        )
+        .length;
     final totalMinutes = windowEndUtc.difference(windowStartUtc).inMinutes;
     final timelineWidth = totalMinutes * _pxPerMinute;
     final nowUtc = DateTime.now().toUtc();
@@ -4152,6 +4777,115 @@ class _LiveTvGuideDialogState extends State<_LiveTvGuideDialog>
                 ),
                 child: Column(
                   children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                      child: TextField(
+                        controller: _searchController,
+                        focusNode: _searchFocusNode,
+                        textInputAction: TextInputAction.search,
+                        onChanged: (_) => setState(() {}),
+                        decoration: InputDecoration(
+                          labelText: 'Search channels in guide',
+                          helperText: widget.scopeLabel,
+                          border: const OutlineInputBorder(),
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: _searchController.text.trim().isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Clear guide search',
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    setState(() {});
+                                  },
+                                  icon: const Icon(Icons.clear),
+                                ),
+                        ),
+                      ),
+                    ),
+                    if (loadingRows > 0 || errorRows > 0 || noDataRows > 0)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                        child: Row(
+                          children: [
+                            if (loadingRows > 0)
+                              Text(
+                                '$loadingRows loading',
+                                style: const TextStyle(
+                                  color: Colors.lightBlueAccent,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            if (loadingRows > 0 &&
+                                (errorRows > 0 || noDataRows > 0))
+                              const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 8),
+                                child: Text(
+                                  '•',
+                                  style: TextStyle(color: Colors.white70),
+                                ),
+                              ),
+                            if (errorRows > 0)
+                              Text(
+                                '$errorRows source errors',
+                                style: const TextStyle(
+                                  color: Colors.orangeAccent,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            if (errorRows > 0 && noDataRows > 0)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 8),
+                                child: Text(
+                                  '•',
+                                  style: TextStyle(color: Colors.white70),
+                                ),
+                              ),
+                            if (noDataRows > 0)
+                              Text(
+                                '$noDataRows with no guide data',
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            tooltip: 'Earlier',
+                            onPressed: () => _shiftWindow(-2),
+                            icon: const Icon(Icons.chevron_left),
+                          ),
+                          TextButton(
+                            onPressed: _resetWindowToNow,
+                            child: const Text('Now'),
+                          ),
+                          IconButton(
+                            tooltip: 'Later',
+                            onPressed: () => _shiftWindow(2),
+                            icon: const Icon(Icons.chevron_right),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${_clockText(windowStartUtc)} - ${_clockText(windowEndUtc)}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white70,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                     Container(
                       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                       decoration: BoxDecoration(
@@ -4219,78 +4953,115 @@ class _LiveTvGuideDialogState extends State<_LiveTvGuideDialog>
                             final highlighted = row.channel == widget.selected;
                             return SizedBox(
                               height: _rowHeight,
-                              child: Row(
-                                children: [
-                                  AnimatedContainer(
-                                    duration: const Duration(milliseconds: 200),
-                                    curve: Curves.easeOutCubic,
-                                    width: _channelColumnWidth,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 8,
-                                    ),
-                                    alignment: Alignment.centerLeft,
-                                    decoration: BoxDecoration(
-                                      color: highlighted
-                                          ? const Color(0x3A48D1CC)
-                                          : const Color(0x1A1B273D),
-                                      border: const Border(
-                                        bottom: BorderSide(
-                                          color: Color(0x223D5C8E),
-                                        ),
-                                      ),
-                                    ),
-                                    child: AnimatedDefaultTextStyle(
+                              child: InkWell(
+                                onTap: () =>
+                                    Navigator.pop(context, row.channel),
+                                child: Row(
+                                  children: [
+                                    AnimatedContainer(
                                       duration: const Duration(
                                         milliseconds: 200,
                                       ),
                                       curve: Curves.easeOutCubic,
-                                      style: TextStyle(
-                                        fontSize: 15.5,
-                                        height: 1.3,
-                                        color: highlighted
-                                            ? const Color(0xFFE7FFFF)
-                                            : Colors.white,
-                                        fontWeight: highlighted
-                                            ? FontWeight.w800
-                                            : FontWeight.w600,
+                                      width: _channelColumnWidth,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
                                       ),
-                                      child: Text(
-                                        row.channel.title,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
+                                      alignment: Alignment.centerLeft,
+                                      decoration: BoxDecoration(
+                                        color: highlighted
+                                            ? const Color(0x3A48D1CC)
+                                            : const Color(0x1A1B273D),
+                                        border: const Border(
+                                          bottom: BorderSide(
+                                            color: Color(0x223D5C8E),
+                                          ),
+                                        ),
+                                      ),
+                                      child: AnimatedDefaultTextStyle(
+                                        duration: const Duration(
+                                          milliseconds: 200,
+                                        ),
+                                        curve: Curves.easeOutCubic,
+                                        style: TextStyle(
+                                          fontSize: 15.5,
+                                          height: 1.3,
+                                          color: highlighted
+                                              ? const Color(0xFFE7FFFF)
+                                              : Colors.white,
+                                          fontWeight: highlighted
+                                              ? FontWeight.w800
+                                              : FontWeight.w600,
+                                        ),
+                                        child: Text(
+                                          row.channel.title,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  Expanded(
-                                    child: ClipRect(
-                                      child: Stack(
-                                        children: [
-                                          Positioned.fill(
-                                            child: CustomPaint(
-                                              painter: _GuideGridPainter(
-                                                slotMinutes: _slotMinutes,
-                                                pxPerMinute: _pxPerMinute,
+                                    Expanded(
+                                      child: ClipRect(
+                                        child: Stack(
+                                          children: [
+                                            Positioned.fill(
+                                              child: CustomPaint(
+                                                painter: _GuideGridPainter(
+                                                  slotMinutes: _slotMinutes,
+                                                  pxPerMinute: _pxPerMinute,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                          for (final item in row.programs)
-                                            _GuideProgramTile(
-                                              program: item,
-                                              windowStartUtc: windowStartUtc,
-                                              windowEndUtc: windowEndUtc,
-                                              pxPerMinute: _pxPerMinute,
-                                              rowHighlighted: highlighted,
+                                            for (final item in row.programs)
+                                              _GuideProgramTile(
+                                                program: item,
+                                                windowStartUtc: windowStartUtc,
+                                                windowEndUtc: windowEndUtc,
+                                                pxPerMinute: _pxPerMinute,
+                                                rowHighlighted: highlighted,
+                                              ),
+                                            if (row.programs.isEmpty)
+                                              Positioned.fill(
+                                                child: Align(
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                  child: Padding(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 12,
+                                                        ),
+                                                    child: Text(
+                                                      row.loading
+                                                          ? 'Loading program data…'
+                                                          : row.epgError != null
+                                                          ? 'Guide unavailable: ${row.epgError}'
+                                                          : 'No program data yet for this channel',
+                                                      maxLines: 2,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 13,
+                                                        color:
+                                                            row.epgError != null
+                                                            ? Colors
+                                                                  .orangeAccent
+                                                            : Colors.white60,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            _buildNowMarker(
+                                              left: nowOffset,
+                                              compact: false,
                                             ),
-                                          _buildNowMarker(
-                                            left: nowOffset,
-                                            compact: false,
-                                          ),
-                                        ],
+                                          ],
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             );
                           },
@@ -4309,12 +5080,6 @@ class _LiveTvGuideDialogState extends State<_LiveTvGuideDialog>
       ],
     );
   }
-}
-
-class _GuideRow {
-  final LiveTvChannel channel;
-  final List<LiveTvProgram> programs;
-  const _GuideRow({required this.channel, required this.programs});
 }
 
 class _GuideGridPainter extends CustomPainter {
@@ -4461,7 +5226,8 @@ class _GuideProgramTileState extends State<_GuideProgramTile> {
 
 class _LiveTvSourcesDialog extends StatefulWidget {
   final List<LiveTvSource> sources;
-  const _LiveTvSourcesDialog({required this.sources});
+  final int profileId;
+  const _LiveTvSourcesDialog({required this.sources, required this.profileId});
 
   @override
   State<_LiveTvSourcesDialog> createState() => _LiveTvSourcesDialogState();
@@ -4469,12 +5235,315 @@ class _LiveTvSourcesDialog extends StatefulWidget {
 
 class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
   late List<LiveTvSource> values;
+  final LiveTvControlService _controlService = LiveTvControlService();
   String error = '';
 
   @override
   void initState() {
     super.initState();
     values = List<LiveTvSource>.of(widget.sources);
+  }
+
+  List<LiveTvProviderDefinition> _offlineProviders() => const [
+    LiveTvProviderDefinition(
+      id: 'infolink',
+      name: 'Infolink (templated M3U)',
+      type: 'templated_m3u',
+      enabled: true,
+      order: 10,
+      hosts: ['infolink.me'],
+      templates: {
+        'live': 'https://{host}/api/list/{username}/{password}/m3u8/livetv',
+        'movies': 'https://{host}/api/list/{username}/{password}/m3u8/movies',
+        'series':
+            'https://{host}/api/list/{username}/{password}/m3u8/tvshows/{page}',
+      },
+      defaults: {
+        'seriesStartPage': 1,
+        'seriesEndPage': 10,
+        'epgTemplate': 'https://storage.cablerebel.com/eee/files/utc.xml.gz',
+      },
+    ),
+    LiveTvProviderDefinition(
+      id: 'xtream',
+      name: 'Xtream Codes (native API)',
+      type: 'xtream_api',
+      enabled: true,
+      order: 20,
+      hosts: [],
+      templates: {'host': 'https://{host}'},
+      defaults: {
+        'epgTemplate':
+            'https://{host}/xmltv.php?username={username}&password={password}',
+      },
+    ),
+  ];
+  Future<void> _addManagedSource() async {
+    final connection = DeviceConnection.instance.connectionKey;
+    var providers = _offlineProviders();
+    int revision = 1;
+    String providerError = '';
+    try {
+      final cached = await HomePreferences().liveTvProviderCatalog(
+        widget.profileId,
+      );
+      if (cached != null) {
+        final parsed = LiveTvProviderCatalog.fromJson(cached);
+        if (parsed.providers.isNotEmpty) {
+          providers = parsed.providers;
+          revision = parsed.revision;
+        }
+      }
+    } catch (_) {}
+    if (connection.isNotEmpty && DeviceConnection.instance.isConnected) {
+      try {
+        final catalog = await _controlService.pullProviderCatalog(
+          expectedConnection: connection,
+        );
+        if (catalog.providers.isNotEmpty) {
+          providers = catalog.providers;
+          revision = catalog.revision;
+          await HomePreferences().saveLiveTvProviderCatalog(widget.profileId, {
+            'revision': catalog.revision,
+            'providers': catalog.providers
+                .map(
+                  (item) => {
+                    'id': item.id,
+                    'name': item.name,
+                    'type': item.type,
+                    'enabled': item.enabled,
+                    'order': item.order,
+                    'hosts': item.hosts,
+                    'templates': item.templates,
+                    'defaults': item.defaults,
+                  },
+                )
+                .toList(),
+          });
+        }
+      } catch (e) {
+        providerError =
+            'Provider catalog unavailable; using last known published catalog. ${e.toString().replaceFirst('Bad state: ', '')}';
+      }
+    } else {
+      providerError =
+          'Connect this device to dashboard to use managed provider definitions.';
+    }
+    final name = TextEditingController();
+    final importUrl = TextEditingController();
+    final host = TextEditingController();
+    final username = TextEditingController();
+    final password = TextEditingController();
+    final seriesStart = TextEditingController(text: '1');
+    final seriesEnd = TextEditingController(text: '10');
+    String localError = providerError;
+    LiveTvProviderDefinition selected = providers.first;
+    try {
+      if (!mounted) {
+        return;
+      }
+      final saved = await showDialog<LiveTvSource>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: const Text('Quick provider connection'),
+            content: SizedBox(
+              width: 620,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      initialValue: selected.id,
+                      decoration: const InputDecoration(labelText: 'Provider'),
+                      items: providers
+                          .map(
+                            (item) => DropdownMenuItem(
+                              value: item.id,
+                              child: Text(item.name),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (value) {
+                        final next = providers.firstWhere(
+                          (entry) => entry.id == value,
+                          orElse: () => selected,
+                        );
+                        setLocal(() => selected = next);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: importUrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Paste provider URL (optional)',
+                        hintText:
+                            'Infolink /api/list/... URL or Xtream get.php/player_api.php URL',
+                      ),
+                      onChanged: (value) {
+                        final parsed = parseLiveTvProviderImportUrl(value);
+                        if (parsed == null) {
+                          return;
+                        }
+                        host.text = parsed.host;
+                        username.text = parsed.username;
+                        password.text = parsed.password;
+                        final matching = providers.where(
+                          (item) => item.id == parsed.providerId,
+                        );
+                        if (matching.isNotEmpty) {
+                          selected = matching.first;
+                        }
+                        setLocal(() {
+                          localError = '';
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: name,
+                      decoration: const InputDecoration(
+                        labelText: 'Connection name',
+                        hintText: 'My provider',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: host,
+                      decoration: const InputDecoration(
+                        labelText: 'Provider host',
+                        hintText: 'provider.example.com',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: username,
+                      decoration: const InputDecoration(labelText: 'Username'),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: password,
+                      obscureText: true,
+                      decoration: const InputDecoration(labelText: 'Password'),
+                    ),
+                    if (selected.isTemplatedM3u) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: seriesStart,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'Series page start',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextField(
+                              controller: seriesEnd,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'Series page end',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Available providers and templates depend on your dashboard provider catalog for this household.',
+                      ),
+                    ),
+                    if (localError.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          localError,
+                          style: const TextStyle(color: Colors.orangeAccent),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  try {
+                    final normalizedHost = host.text.trim().toLowerCase();
+                    final cleanedUser = username.text.trim();
+                    final cleanedPass = password.text.trim();
+                    if (normalizedHost.isEmpty ||
+                        cleanedUser.isEmpty ||
+                        cleanedPass.isEmpty) {
+                      throw const FormatException(
+                        'Enter host, username, and password.',
+                      );
+                    }
+                    final cleanedName = name.text.trim().isEmpty
+                        ? selected.name
+                        : name.text.trim();
+                    final sourceId =
+                        'source-${DateTime.now().microsecondsSinceEpoch}';
+                    final startPage =
+                        int.tryParse(seriesStart.text.trim()) ?? 1;
+                    final endPage = int.tryParse(seriesEnd.text.trim()) ?? 10;
+                    Navigator.pop(
+                      ctx,
+                      buildManagedProviderSource(
+                        provider: selected,
+                        providerRevision: revision,
+                        sourceId: sourceId,
+                        sourceName: cleanedName,
+                        host: normalizedHost,
+                        username: cleanedUser,
+                        password: cleanedPass,
+                        seriesStartPage: startPage,
+                        seriesEndPage: endPage,
+                      ),
+                    );
+                  } catch (e) {
+                    setLocal(
+                      () => localError = e.toString().replaceFirst(
+                        'FormatException: ',
+                        '',
+                      ),
+                    );
+                  }
+                },
+                child: const Text('Add provider source'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (saved == null) {
+        return;
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        values.add(saved);
+      });
+    } finally {
+      name.dispose();
+      importUrl.dispose();
+      host.dispose();
+      username.dispose();
+      password.dispose();
+      seriesStart.dispose();
+      seriesEnd.dispose();
+    }
   }
 
   Future<void> _edit({LiveTvSource? source}) async {
@@ -4694,10 +5763,21 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
         children: [
           Align(
             alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
-              onPressed: () => _edit(),
-              icon: const Icon(Icons.add),
-              label: const Text('Add source'),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: () => _edit(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add source'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _addManagedSource,
+                  icon: const Icon(Icons.bolt),
+                  label: const Text('Quick connect provider'),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 8),
@@ -4716,8 +5796,8 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
                           title: Text(item.name),
                           subtitle: Text(
                             item.isXtream
-                                ? 'Xtream · ${item.serverUrl}${item.epgUrl == null ? '' : ' · EPG'}'
-                                : 'M3U · Live${item.m3uMoviesUrl == null ? '' : ' · Movies'}${item.m3uSeriesUrls.isEmpty ? '' : ' · TV Shows(${item.m3uSeriesUrls.length})'}${item.epgUrl == null ? '' : ' · EPG'}',
+                                ? 'Xtream · ${item.serverUrl}${item.epgUrl == null ? '' : ' · EPG'}${item.providerId == null ? '' : ' · ${item.providerId}'}'
+                                : 'M3U · Live${item.m3uMoviesUrl == null ? '' : ' · Movies'}${item.m3uSeriesUrls.isEmpty ? '' : ' · TV Shows(${item.m3uSeriesUrls.length})'}${item.epgUrl == null ? '' : ' · EPG'}${item.providerId == null ? '' : ' · ${item.providerId}'}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -4775,3 +5855,5 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
     ],
   );
 }
+
+

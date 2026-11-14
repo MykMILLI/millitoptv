@@ -4,17 +4,20 @@ import 'package:flutter/services.dart';
 import '../services/household_billing.dart';
 import '../services/billing_models.dart';
 import '../services/billing_checkout.dart';
+import '../services/billing_notice_store.dart';
 import '../services/device_connection.dart';
 
 class CustomerAccountPanel extends StatefulWidget {
   final int profileId;
   final HouseholdBillingController? controller;
   final BillingCheckout? checkout;
+  final bool enableBillNoticeModal;
   const CustomerAccountPanel({
     super.key,
     required this.profileId,
     this.controller,
     this.checkout,
+    this.enableBillNoticeModal = true,
   });
   @override
   State<CustomerAccountPanel> createState() => _CustomerAccountPanelState();
@@ -28,6 +31,10 @@ class _CustomerAccountPanelState extends State<CustomerAccountPanel>
   final pin = TextEditingController();
   bool checkoutPending = false, focusLeft = false, openingPayment = false;
   String checkoutMessage = '';
+  final billNotices = BillingNoticeStore();
+  AccountInvoice? pendingBillNotice;
+  bool billNoticeDialogOpen = false;
+  String? lastPresentedBillId;
   @override
   void initState() {
     super.initState();
@@ -92,6 +99,160 @@ class _CustomerAccountPanelState extends State<CustomerAccountPanel>
         !data.locked &&
         data.financialAvailable) {
       await account.loadPayments(reset: true);
+    }
+    await _refreshBillNotice();
+  }
+
+  bool _invoiceOutstanding(AccountInvoice invoice) {
+    if (!invoice.canPay) {
+      return false;
+    }
+    final status = invoice.status.toLowerCase();
+    if (status == 'paid' || status == 'void') {
+      return false;
+    }
+    final amount = RegExp(r'(-?\d+(?:\.\d+)?)').firstMatch(invoice.remaining);
+    if (amount == null) {
+      return true;
+    }
+    final value = double.tryParse(amount.group(1) ?? '');
+    return value == null || value > 0;
+  }
+
+  Future<void> _refreshBillNotice() async {
+    if (!mounted) {
+      return;
+    }
+    final snapshot = account.snapshot;
+    if (snapshot == null ||
+        !snapshot.linked ||
+        snapshot.locked ||
+        !snapshot.financialAvailable ||
+        snapshot.accountId.isEmpty) {
+      setState(() {
+        pendingBillNotice = null;
+        lastPresentedBillId = null;
+      });
+      return;
+    }
+    final acknowledged = await billNotices.acknowledgedInvoiceIds(
+      snapshot.accountId,
+    );
+    final next = snapshot.invoices.where(_invoiceOutstanding).firstWhere(
+      (invoice) => !acknowledged.contains(invoice.id),
+      orElse: () => const AccountInvoice(
+        id: '',
+        number: '',
+        title: '',
+        description: '',
+        status: '',
+        currency: 'USD',
+        total: 'USD 0.00',
+        paid: 'USD 0.00',
+        remaining: 'USD 0.00',
+        canPay: false,
+      ),
+    );
+    if (!mounted) {
+      return;
+    }
+    final notice = next.id.isEmpty ? null : next;
+    setState(() {
+      pendingBillNotice = notice;
+      if (notice == null) {
+        lastPresentedBillId = null;
+      }
+    });
+    if (widget.enableBillNoticeModal) {
+      await _showBillNoticeModalIfNeeded();
+    }
+  }
+
+  Future<void> _acknowledgeBillNotice(AccountInvoice invoice) async {
+    final accountId = account.snapshot?.accountId ?? '';
+    if (accountId.isEmpty) {
+      return;
+    }
+    await billNotices.acknowledgeInvoice(accountId, invoice.id);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      pendingBillNotice = null;
+      lastPresentedBillId = invoice.id;
+    });
+  }
+
+  Future<void> _showBillNoticeModalIfNeeded() async {
+    if (!mounted || billNoticeDialogOpen) {
+      return;
+    }
+    final notice = pendingBillNotice;
+    if (notice == null || notice.id.isEmpty || lastPresentedBillId == notice.id) {
+      return;
+    }
+    billNoticeDialogOpen = true;
+    lastPresentedBillId = notice.id;
+    final action = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New bill available'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              notice.title.isEmpty
+                  ? 'Invoice ${notice.number.isEmpty ? notice.id : notice.number}'
+                  : notice.title,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Remaining ${notice.remaining}${notice.dueDate == null ? '' : ' · Due ${_date(notice.dueDate!)}'}',
+            ),
+            if (notice.description.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(notice.description),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'later'),
+            child: const Text('Later'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'view'),
+            child: const Text('View bill'),
+          ),
+          if (notice.canPay)
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'pay'),
+              child: const Text('Pay now'),
+            ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, 'close'),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+    billNoticeDialogOpen = false;
+    if (!mounted || action == null) {
+      return;
+    }
+    switch (action) {
+      case 'pay':
+        await _pay(notice);
+        break;
+      case 'close':
+        await _acknowledgeBillNotice(notice);
+        break;
+      case 'view':
+      case 'later':
+      default:
+        break;
     }
   }
 
@@ -256,6 +417,7 @@ class _CustomerAccountPanelState extends State<CustomerAccountPanel>
   @override
   Widget build(BuildContext context) {
     final data = account.snapshot;
+    final notice = pendingBillNotice;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -264,6 +426,49 @@ class _CustomerAccountPanelState extends State<CustomerAccountPanel>
           style: TextStyle(fontSize: 34, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 12),
+        if (notice != null)
+          Card(
+            color: const Color(0xFF3A220E),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'New bill: ${notice.title}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFFFD39A),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Remaining ${notice.remaining}${notice.dueDate == null ? '' : ' · Due ${_date(notice.dueDate!)}'}',
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton(
+                        onPressed: openingPayment
+                            ? null
+                            : () => unawaited(_pay(notice)),
+                        child: const Text('Pay now'),
+                      ),
+                      OutlinedButton(
+                        onPressed: () => unawaited(
+                          _acknowledgeBillNotice(notice),
+                        ),
+                        child: const Text('Acknowledge'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (notice != null) const SizedBox(height: 12),
         Wrap(
           spacing: 12,
           runSpacing: 8,

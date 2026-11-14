@@ -178,6 +178,57 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('stale catalog response is ignored after profile switch', (
+    tester,
+  ) async {
+    final firstSources = Completer<List<LiveTvSource>>();
+    final service = _CatalogService()
+      ..moviesResponse = Future.value(const [
+        LiveTvMediaItem(
+          id: 'movie-new',
+          title: 'New Catalog Result',
+          streamUrl: 'https://example.invalid/new.mp4',
+        ),
+      ])
+      ..seriesResponse = Future.value(const []);
+    await _open(
+      tester,
+      loadSources: (_) => firstSources.future,
+      service: service,
+    );
+    await tester.pump();
+    expect(_modal, findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: MillitopThemeController.instance.materialTheme,
+        home: LiveTvMediaScreen(
+          key: const ValueKey('profile-switch-fresh-state'),
+          catalogCache: MediaCatalogCache.disabled(),
+          profileId: 2,
+          loadConfiguredSources: (_) async => [_source],
+          playlistService: service,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('New Catalog Result'), findsOneWidget);
+
+    firstSources.complete([
+      const LiveTvSource(
+        id: 'stale-source',
+        name: 'Stale Source',
+        type: 'm3u',
+        m3uUrl: 'https://example.invalid/stale.m3u',
+      ),
+    ]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('New Catalog Result'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('source discovery failure closes modal and displays error', (
     tester,
   ) async {

@@ -144,6 +144,42 @@ void main() {
     },
   );
 
+  testWidgets('hidden apps are profile-scoped and hide Music tile only where configured', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'home.hiddenApps.v1.1': ['native:music'],
+    });
+    final catalog = WebAppCatalog(source: _ManagedApps());
+    await catalog.sync();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: MillitopThemeController.instance.materialTheme,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: HomeAppTiles(profileId: 1, catalog: catalog),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('native:music')), findsNothing);
+    expect(find.text('Music'), findsNothing);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: MillitopThemeController.instance.materialTheme,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: HomeAppTiles(profileId: 2, catalog: catalog),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('native:music')), findsOneWidget);
+    catalog.dispose();
+  });
+
   testWidgets('YouTube icon is red and the podcast icon animates with a pulse ring', (
     tester,
   ) async {

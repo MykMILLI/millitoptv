@@ -952,7 +952,21 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         return _managedSourceList();
       }
     }
-    await _refreshManagedCatalog(profileId);
+    final refreshed = await _refreshManagedCatalog(profileId);
+    if (!refreshed && !managedCatalogLoaded) {
+      final cached = await catalogCache.managedCatalog(profileId, connection);
+      if (cached != null) {
+        _parseManagedCatalog(cached.response);
+        managedCatalogVersion = cached.version;
+        managedCatalogLoaded = true;
+        managedCatalogFromCache = true;
+        AppLog.warn(
+          LogCategory.catalog,
+          'Using cached dashboard library catalog after refresh failed',
+          details: {'profileId': profileId},
+        );
+      }
+    }
     return _managedSourceList();
   }
 
@@ -987,7 +1001,14 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         ),
       );
       return true;
-    } catch (_) {
+    } catch (error, stack) {
+      AppLog.warn(
+        LogCategory.catalog,
+        'Dashboard library catalog refresh failed',
+        error: error,
+        stackTrace: stack,
+        details: {'profileId': profileId, 'hasVersion': managedCatalogVersion != null},
+      );
       return false;
     }
   }
@@ -6764,6 +6785,15 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         const SingleActivator(LogicalKeyboardKey.goBack): () {
           unawaited(_requestExitToHome());
         },
+        const SingleActivator(LogicalKeyboardKey.home): () {
+          unawaited(_requestExitToHome());
+        },
+        const SingleActivator(LogicalKeyboardKey.browserHome): () {
+          unawaited(_requestExitToHome());
+        },
+        const SingleActivator(LogicalKeyboardKey.goHome): () {
+          unawaited(_requestExitToHome());
+        },
         const SingleActivator(LogicalKeyboardKey.f5): () {
           if (_isTextInputFocused) {
             return;
@@ -11455,6 +11485,15 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         unawaited(_handleBackIntent());
       },
       const SingleActivator(LogicalKeyboardKey.goBack): () {
+        unawaited(_handleBackIntent());
+      },
+      const SingleActivator(LogicalKeyboardKey.home): () {
+        unawaited(_handleBackIntent());
+      },
+      const SingleActivator(LogicalKeyboardKey.browserHome): () {
+        unawaited(_handleBackIntent());
+      },
+      const SingleActivator(LogicalKeyboardKey.goHome): () {
         unawaited(_handleBackIntent());
       },
       if (!_globalShortcutsSuppressed)

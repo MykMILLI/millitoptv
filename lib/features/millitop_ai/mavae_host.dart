@@ -1,10 +1,20 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'ai_controller.dart';
 import 'ai_models.dart';
 import 'mavae_agent_service.dart';
 import '../../screens/music_screen.dart';
 import '../../screens/live_tv_screen.dart';
+import '../../screens/customer_account_panel.dart';
+import '../../screens/account_updates_panel.dart';
+import '../../screens/app_settings_screen.dart';
+import '../../services/music_service.dart';
 import 'mavae_catalog_service.dart';
+import 'mavae_voice.dart';
 import '../../screens/live_tv_media_screen.dart';
 import '../../services/device_connection.dart';
 
@@ -30,6 +40,7 @@ class _MavaeHostState extends State<MavaeHost> {
   Future<void> _show() async {
     if (_open) return;
     _open = true;
+    final previousFocus = FocusManager.instance.primaryFocus;
     var expanded = false;
     try {
       final selected = await showDialog<AiMediaMatch>(
@@ -100,14 +111,61 @@ class _MavaeHostState extends State<MavaeHost> {
       );
       if (selected != null && mounted) {
         final connection = DeviceConnection.instance.connectionKey;
+        if (selected.mediaType == 'account') {
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => CustomerAccountPanel(profileId: widget.profileId),
+            ),
+          );
+          return;
+        }
+        if (selected.mediaType == 'updates') {
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: AccountUpdatesPanel()),
+            ),
+          );
+          return;
+        }
+        if (selected.mediaType == 'settings') {
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(
+              builder: (_) => AppSettingsScreen(profileId: widget.profileId),
+            ),
+          );
+          return;
+        }
         if (selected.mediaType == 'music' || selected.mediaType == 'channel') {
+          MusicTrack? initialTrack;
+          if (selected.mediaType == 'music') {
+            try {
+              final tracks = await MusicService().loadLibraryCache(
+                widget.profileId,
+              );
+              for (final track in tracks) {
+                if (track.id == selected.mediaId) {
+                  initialTrack = track;
+                  break;
+                }
+              }
+            } catch (_) {
+              initialTrack = null;
+            }
+          }
+          if (!mounted) {
+            return;
+          }
           await Navigator.of(context).push<void>(
             MaterialPageRoute<void>(
               builder: (_) => selected.mediaType == 'music'
-                  ? MusicScreen(profileId: widget.profileId)
+                  ? MusicScreen(
+                      profileId: widget.profileId,
+                      initialTrack: initialTrack,
+                    )
                   : LiveTvScreen(
                       profileId: widget.profileId,
                       initialSourceId: selected.sourceId,
+                      initialChannelId: selected.mediaId,
                     ),
             ),
           );
@@ -139,6 +197,9 @@ class _MavaeHostState extends State<MavaeHost> {
       }
     } finally {
       _open = false;
+      if (mounted && previousFocus != null) {
+        previousFocus.requestFocus();
+      }
     }
   }
 
@@ -149,30 +210,40 @@ class _MavaeHostState extends State<MavaeHost> {
   }
 
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      widget.child,
-      Positioned(
-        right: 18,
-        bottom: 150,
-        child: SafeArea(
-          child: Material(
-            elevation: 6,
-            color: Theme.of(context).colorScheme.primaryContainer,
-            shape: const CircleBorder(),
-            child: IconButton(
-              key: const ValueKey('mavae-launcher'),
-              tooltip: 'Open Mavae',
-              iconSize: 28,
-              padding: const EdgeInsets.all(16),
-              onPressed: _show,
-              icon: const Icon(Icons.auto_awesome),
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.f2): () {
+        unawaited(_show());
+      },
+      const SingleActivator(LogicalKeyboardKey.browserSearch): () {
+        unawaited(_show());
+      },
+    },
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        Positioned(
+          right: 18,
+          bottom: 150,
+          child: SafeArea(
+            child: Material(
+              elevation: 6,
+              color: Theme.of(context).colorScheme.primaryContainer,
+              shape: const CircleBorder(),
+              child: IconButton(
+                key: const ValueKey('mavae-launcher'),
+                tooltip: 'Open Mavae',
+                iconSize: 28,
+                padding: const EdgeInsets.all(16),
+                onPressed: _show,
+                icon: const Icon(Icons.auto_awesome),
+              ),
             ),
           ),
         ),
-      ),
-    ],
+      ],
+    ),
   );
 }
 
@@ -189,9 +260,12 @@ class _MavaeConversation extends StatefulWidget {
   State<_MavaeConversation> createState() => _MavaeConversationState();
 }
 
-class _MavaeConversationState extends State<_MavaeConversation> {
+class _MavaeConversationState extends State<_MavaeConversation>
+    with WidgetsBindingObserver {
   final Map<AiActionProposal, String> _actionResults = {};
   AiActionProposal? _applying;
+  late final MavaeVoiceController _voice;
+  int _processedMessageCount = 0;
   Future<void> _confirm(AiActionProposal proposal) async {
     if (_applying != null ||
         widget.controller.busy ||
@@ -240,7 +314,70 @@ class _MavaeConversationState extends State<_MavaeConversation> {
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_scrollToLatest);
+    WidgetsBinding.instance.addObserver(this);
+    final profile = int.tryParse(widget.controller.profileId) ?? 0;
+    _voice = MavaeVoiceController(profileId: profile);
+    _voice.addListener(_onVoiceChanged);
+    unawaited(_voice.initialize());
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(_voice.cancelListening());
+      unawaited(_voice.stopSpeaking());
+    }
+  }
+
+  void _onControllerChanged() {
+    _scrollToLatest();
+    unawaited(_autoSpeakNewMessages());
+  }
+
+  Future<void> _autoSpeakNewMessages() async {
+    final messages = widget.controller.messages;
+    if (_processedMessageCount > messages.length) {
+      _processedMessageCount = messages.length;
+    }
+    for (var i = _processedMessageCount; i < messages.length; i++) {
+      final message = messages[i];
+      if (message.role != AiRole.assistant || !_voice.speakResponses) {
+        continue;
+      }
+      final summary = _voice.summarizeForSpeech(
+        text: message.text,
+        resultCount: message.media.length,
+        sensitive: _isSensitive(message),
+      );
+      await _voice.speakText(summary, userInitiated: false, messageIndex: i);
+    }
+    _processedMessageCount = messages.length;
+  }
+
+  bool _isSensitive(AiMessage message) {
+    if (_voice.looksSensitive(message.text)) {
+      return true;
+    }
+    return message.media.any(
+      (item) => item.mediaType == 'account' || item.mediaType == 'updates',
+    );
+  }
+
+  void _onVoiceChanged() {
+    if (!mounted) {
+      return;
+    }
+    final draft = _voice.draftText;
+    if (draft != _input.text) {
+      _input.value = TextEditingValue(
+        text: draft,
+        selection: TextSelection.collapsed(offset: draft.length),
+      );
+    }
+    setState(() {});
   }
 
   void _scrollToLatest() {
@@ -259,12 +396,361 @@ class _MavaeConversationState extends State<_MavaeConversation> {
     final text = _input.text.trim();
     if (text.isEmpty) return;
     _input.clear();
+    _voice.clearDraft();
     widget.controller.send(text);
+  }
+
+  Future<void> _sendVoiceDraft() async {
+    if (widget.controller.busy || _applying != null) {
+      return;
+    }
+    await _voice.submitDraft((text) async {
+      _input.clear();
+      await widget.controller.send(text);
+    });
+  }
+
+  Future<void> _showVoiceSettings() async {
+    if (!mounted) {
+      return;
+    }
+    await _voice.refreshVoices();
+    if (!mounted) {
+      return;
+    }
+    var selectedVoiceId = _voice.preferredVoiceId ?? _voice.effectiveVoiceId;
+    var speechRate = _voice.speechRate;
+    var speechVolume = _voice.speechVolume;
+    var speechPitch = _voice.speechPitch;
+    var speakResponses = _voice.speakResponses;
+    var speakSensitive = _voice.speakSensitiveResponses;
+    var filter = 'recommended';
+    if (_voice.filterVoices(filter).isEmpty) {
+      filter = _voice.filterVoices('en').isNotEmpty ? 'en' : 'all';
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Mavae voice settings'),
+          content: SizedBox(
+            width: 640,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Speak responses'),
+                    subtitle: const Text(
+                      'Read assistant replies aloud automatically.',
+                    ),
+                    value: speakResponses,
+                    onChanged: (value) => setDialogState(() {
+                      speakResponses = value;
+                    }),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Auto-speak sensitive responses'),
+                    subtitle: const Text(
+                      'Includes billing and support details. Off by default.',
+                    ),
+                    value: speakSensitive,
+                    onChanged: (value) => setDialogState(() {
+                      speakSensitive = value;
+                    }),
+                  ),
+                  const SizedBox(height: 8),
+                  if (_voice.voiceFallbackMessage != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        _voice.voiceFallbackMessage!,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  Row(
+                    children: [
+                      const Text('Language filter:'),
+                      const SizedBox(width: 8),
+                      DropdownButton<String>(
+                        value: filter,
+                        items: [
+                          const DropdownMenuItem(
+                            value: 'en',
+                            child: Text('English voices'),
+                          ),
+                          const DropdownMenuItem(
+                            value: 'recommended',
+                            child: Text('Warm female (recommended)'),
+                          ),
+                          const DropdownMenuItem(
+                            value: 'all',
+                            child: Text('All voices'),
+                          ),
+                          for (final locale in _voice.localeFilters().where(
+                            (value) => value != 'all' && value != 'en',
+                          ))
+                            DropdownMenuItem(
+                              value: locale,
+                              child: Text(locale),
+                            ),
+                        ],
+                        onChanged: (value) {
+                          if (value == null) {
+                            return;
+                          }
+                          setDialogState(() {
+                            filter = value;
+                          });
+                        },
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: () async {
+                          await _voice.refreshVoices();
+                          setDialogState(() {
+                            if (_voice.filterVoices(filter).isEmpty) {
+                              filter = 'all';
+                            }
+                          });
+                        },
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Refresh'),
+                      ),
+                    ],
+                  ),
+                  if (_voice.voicesLoading)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: LinearProgressIndicator(),
+                    ),
+                  if (_voice.voiceError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(_voice.voiceError!),
+                    ),
+                  if (!_voice.voicesLoading && _voice.voices.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        'No TTS voices were enumerated on this device.',
+                      ),
+                    ),
+                  if (_voice.voices.isNotEmpty)
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 240),
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: [
+                          for (final voice in _voice.filterVoices(filter))
+                            Card(
+                              child: ListTile(
+                                onTap: () => setDialogState(() {
+                                  selectedVoiceId = voice.id;
+                                }),
+                                title: Text(voice.displayTitle),
+                                subtitle: Text(
+                                  '${voice.locale}${_voiceAttributesText(voice)}',
+                                ),
+                                leading: Icon(
+                                  selectedVoiceId == voice.id
+                                      ? Icons.check_circle
+                                      : Icons.radio_button_unchecked,
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (_voice.recommendedWarmVoices().any(
+                                      (item) => item.id == voice.id,
+                                    ))
+                                      const Chip(label: Text('Warm pick')),
+                                    if ((_voice.effectiveVoiceId ?? '') ==
+                                        voice.id)
+                                      const Chip(label: Text('Current')),
+                                    TextButton(
+                                      onPressed: () async {
+                                        await _voice.previewVoice(
+                                          voice: voice,
+                                          rate: speechRate,
+                                          volume: speechVolume,
+                                          pitch: speechPitch,
+                                        );
+                                        if (mounted) {
+                                          setDialogState(() {});
+                                        }
+                                      },
+                                      child: const Text('Preview'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  if (_voice.recommendedWarmVoices().isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        'No warmer female English voices were reported by this device. Install additional system voices, then refresh.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  if (_voice.speaking)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: _voice.stopSpeaking,
+                        icon: const Icon(Icons.stop),
+                        label: const Text('Stop preview'),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  Text('Speed: ${(speechRate * 100).round()}%'),
+                  Slider(
+                    value: speechRate,
+                    min: 0.2,
+                    max: 1.0,
+                    divisions: 16,
+                    label: speechRate.toStringAsFixed(2),
+                    onChanged: (value) => setDialogState(() {
+                      speechRate = value;
+                    }),
+                  ),
+                  Text('Volume: ${(speechVolume * 100).round()}%'),
+                  Slider(
+                    value: speechVolume,
+                    min: 0,
+                    max: 1.0,
+                    divisions: 20,
+                    label: speechVolume.toStringAsFixed(2),
+                    onChanged: (value) => setDialogState(() {
+                      speechVolume = value;
+                    }),
+                  ),
+                  if (_voice.supportsPitch) ...[
+                    Text('Pitch: ${speechPitch.toStringAsFixed(2)}'),
+                    Slider(
+                      value: speechPitch,
+                      min: 0.5,
+                      max: 2.0,
+                      divisions: 15,
+                      label: speechPitch.toStringAsFixed(2),
+                      onChanged: (value) => setDialogState(() {
+                        speechPitch = value;
+                      }),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Available voices depend on this device speech engine and installed voice support. The app only lists voices it can enumerate here.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  if (Platform.isWindows)
+                    TextButton.icon(
+                      onPressed: _openSystemSpeechSettings,
+                      icon: const Icon(Icons.settings),
+                      label: const Text('Open Windows speech settings'),
+                    )
+                  else
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6),
+                      child: Text(
+                        'On Android, install voices in system Text-to-speech settings and then refresh this list.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                final warm = _voice.recommendedWarmVoices();
+                final english = _voice.voices
+                    .where((voice) => voice.languageCode == 'en')
+                    .toList();
+                setDialogState(() {
+                  selectedVoiceId = warm.isNotEmpty
+                      ? warm.first.id
+                      : english.isNotEmpty
+                      ? english.first.id
+                      : null;
+                  speechRate = 0.48;
+                  speechVolume = 1.0;
+                  speechPitch = 1.0;
+                  speakResponses = false;
+                  speakSensitive = false;
+                });
+              },
+              child: const Text('Restore defaults'),
+            ),
+            TextButton(
+              onPressed: () {
+                _voice.stopSpeaking();
+                Navigator.of(dialogContext).pop();
+              },
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                await _voice.saveVoicePreferences(
+                  selectedVoiceId: selectedVoiceId,
+                  rate: speechRate,
+                  volume: speechVolume,
+                  pitch: speechPitch,
+                  speakResponsesEnabled: speakResponses,
+                  speakSensitiveEnabled: speakSensitive,
+                );
+                if (!mounted) {
+                  return;
+                }
+                Navigator.of(context).pop();
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _voiceAttributesText(MavaeTtsVoice voice) {
+    if (voice.attributes.isEmpty) {
+      return '';
+    }
+    final rendered = voice.attributes.entries
+        .map((entry) => '${entry.key}: ${entry.value}')
+        .join(' | ');
+    return ' • $rendered';
+  }
+
+  Future<void> _openSystemSpeechSettings() async {
+    if (!Platform.isWindows) {
+      return;
+    }
+    final uri = Uri.parse('ms-settings:speech');
+    if (!await launchUrl(uri)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open Windows speech settings.'),
+          ),
+        );
+      }
+    }
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_scrollToLatest);
+    WidgetsBinding.instance.removeObserver(this);
+    widget.controller.removeListener(_onControllerChanged);
+    _voice.removeListener(_onVoiceChanged);
+    _voice.dispose();
     _scroll.dispose();
     _input.dispose();
     super.dispose();
@@ -284,15 +770,50 @@ class _MavaeConversationState extends State<_MavaeConversation> {
               'Mavae: app searches and confirmed sleep controls. Cached media/music; no future schedules or search history yet.',
               style: TextStyle(fontFamily: 'Arial', fontSize: 13, height: 1.4),
             ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: controller.busy || _applying != null
-                    ? null
-                    : controller.clear,
-                icon: const Icon(Icons.delete_outline, size: 18),
-                label: const Text('Clear chat'),
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: controller.busy || _applying != null
+                          ? null
+                          : () {
+                              controller.clear();
+                              _voice.clearDraft();
+                              _processedMessageCount = 0;
+                            },
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('Clear chat'),
+                    ),
+                  ),
+                ),
+                Tooltip(
+                  message: _voice.speakResponses
+                      ? 'Disable Speak responses'
+                      : 'Enable Speak responses',
+                  child: IconButton(
+                    onPressed: () =>
+                        _voice.setSpeakResponses(!_voice.speakResponses),
+                    icon: Icon(
+                      _voice.speakResponses
+                          ? Icons.volume_up
+                          : Icons.volume_off,
+                    ),
+                  ),
+                ),
+                if (_voice.speaking)
+                  TextButton.icon(
+                    onPressed: _voice.stopSpeaking,
+                    icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                    label: const Text('Stop speaking'),
+                  ),
+                IconButton(
+                  tooltip: 'Voice settings',
+                  onPressed: _showVoiceSettings,
+                  icon: const Icon(Icons.settings_voice_outlined),
+                ),
+              ],
             ),
             Expanded(
               child: messages.isEmpty
@@ -336,6 +857,51 @@ class _MavaeConversationState extends State<_MavaeConversation> {
                                       height: 1.5,
                                     ),
                                   ),
+                                  if (!user)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 8),
+                                      child: TextButton.icon(
+                                        onPressed: () {
+                                          if (_voice.speaking &&
+                                              _voice.lastSpokenMessageIndex ==
+                                                  index) {
+                                            _voice.stopSpeaking();
+                                            return;
+                                          }
+                                          final summary = _voice
+                                              .summarizeForSpeech(
+                                                text: message.text,
+                                                resultCount:
+                                                    message.media.length,
+                                                sensitive: _isSensitive(
+                                                  message,
+                                                ),
+                                              );
+                                          unawaited(
+                                            _voice.speakText(
+                                              summary,
+                                              userInitiated: true,
+                                              messageIndex: index,
+                                            ),
+                                          );
+                                        },
+                                        icon: Icon(
+                                          _voice.speaking &&
+                                                  _voice.lastSpokenMessageIndex ==
+                                                      index
+                                              ? Icons.stop_circle_outlined
+                                              : Icons.volume_up_outlined,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          _voice.speaking &&
+                                                  _voice.lastSpokenMessageIndex ==
+                                                      index
+                                              ? 'Stop read aloud'
+                                              : 'Read aloud',
+                                        ),
+                                      ),
+                                    ),
                                   if (message.proposal != null)
                                     Padding(
                                       padding: const EdgeInsets.only(top: 12),
@@ -460,6 +1026,15 @@ class _MavaeConversationState extends State<_MavaeConversation> {
                                                     : item.mediaType ==
                                                           'channel'
                                                     ? 'Open Live TV source'
+                                                    : item.mediaType ==
+                                                          'account'
+                                                    ? 'Open Account'
+                                                    : item.mediaType ==
+                                                          'updates'
+                                                    ? 'Open Updates'
+                                                    : item.mediaType ==
+                                                          'settings'
+                                                    ? 'Open Settings'
                                                     : item.mediaType == 'series'
                                                     ? 'Open series'
                                                     : 'Play movie',
@@ -501,11 +1076,34 @@ class _MavaeConversationState extends State<_MavaeConversation> {
                     maxLength: 4000,
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _send(),
-                    decoration: const InputDecoration(
-                      labelText: 'Ask Mavae',
-                      labelStyle: TextStyle(fontFamily: 'Arial', fontSize: 16),
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: _voice.listening
+                          ? 'Listening... review and edit before sending'
+                          : 'Ask Mavae',
+                      labelStyle: const TextStyle(
+                        fontFamily: 'Arial',
+                        fontSize: 16,
+                      ),
+                      border: const OutlineInputBorder(),
                     ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  tooltip: _voice.listening ? 'Stop listening' : 'Tap to talk',
+                  onPressed: controller.busy || _applying != null
+                      ? null
+                      : () {
+                          if (_voice.listening) {
+                            unawaited(
+                              _voice.stopListening(keepTranscript: true),
+                            );
+                          } else {
+                            unawaited(_voice.startListening(_input.text));
+                          }
+                        },
+                  icon: Icon(
+                    _voice.listening ? Icons.mic : Icons.mic_none_outlined,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -513,11 +1111,42 @@ class _MavaeConversationState extends State<_MavaeConversation> {
                   tooltip: 'Send message',
                   onPressed: controller.busy || _applying != null
                       ? null
-                      : _send,
+                      : (_voice.hasVoiceDraft ? _sendVoiceDraft : _send),
                   icon: const Icon(Icons.arrow_upward),
                 ),
               ],
             ),
+            if (_voice.listening || _voice.statusMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(
+                  children: [
+                    if (_voice.listening) ...[
+                      const Icon(Icons.fiber_manual_record, size: 14),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(
+                      child: Text(
+                        _voice.statusMessage ??
+                            (_voice.listening
+                                ? 'Listening...'
+                                : 'Voice ready.'),
+                      ),
+                    ),
+                    if (_voice.listening)
+                      TextButton(
+                        onPressed: () =>
+                            _voice.stopListening(keepTranscript: true),
+                        child: const Text('Stop'),
+                      ),
+                    if (_voice.listening || _voice.hasVoiceDraft)
+                      TextButton(
+                        onPressed: _voice.cancelListening,
+                        child: const Text('Cancel'),
+                      ),
+                  ],
+                ),
+              ),
           ],
         ),
       );

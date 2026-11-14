@@ -66,6 +66,8 @@ dependencies:
   pstube_engine:
     path: third_party/pstube_engine
   flutter_webrtc: ^1.6.3
+  speech_to_text: ^7.3.0
+  flutter_tts: ^4.2.3
 
 dev_dependencies:
   flutter_test:

@@ -189,6 +189,8 @@ class AppLog {
   Directory? _directory;
   Timer? _flushTimer;
   Timer? _uploadTimer;
+  DateTime? _nextUploadAttemptUtc;
+  Duration _uploadBackoff = const Duration(seconds: 45);
   bool _writing = false;
   bool _initialized = false;
   bool shareUsage = true;
@@ -420,7 +422,11 @@ class AppLog {
       RegExp(r'/(live|movie|series|timeshift)/[^/\s]+/[^/\s]+/'),
       r'/$1/***/***/',
     ),
-    // username=...&password=... handled above; also user=
+    // Infolink path credentials: /api/list/<username>/<password>/m3u8/...
+    (
+      RegExp(r'(/api/list/)[^/\s]+/[^/\s]+(/m3u8/)', caseSensitive: false),
+      r'$1***/***$2',
+    ),    // username=...&password=... handled above; also user=
     (RegExp(r'((?:username|user)=)[^&\s"]+', caseSensitive: false), r'$1***'),
   ];
 
@@ -637,13 +643,18 @@ class AppLog {
 
   // ---- Upload --------------------------------------------------------------
 
-  void _scheduleUpload() {
+  void _scheduleUpload([Duration? delay]) {
     if (_uploadTimer?.isActive ?? false) {
       return;
     }
+    final wait = delay ?? const Duration(seconds: 45);
+    _nextUploadAttemptUtc = clock().toUtc().add(wait);
     _uploadTimer = Timer(
-      const Duration(seconds: 45),
-      () => unawaited(uploadPending()),
+      wait,
+      () {
+        _nextUploadAttemptUtc = null;
+        unawaited(uploadPending());
+      },
     );
   }
 
@@ -653,12 +664,18 @@ class AppLog {
     if (send == null || !shareUsage || _pendingUpload.isEmpty) {
       return;
     }
+    _dropExpiredPendingUploads();
     final batch = List<Map<String, Object?>>.from(_pendingUpload.take(100));
     try {
       await send(batch);
       _pendingUpload.removeRange(0, batch.length);
+      _uploadBackoff = const Duration(seconds: 45);
     } catch (error) {
       debugPrint('AppLog: upload failed: $error');
+      _uploadBackoff = Duration(
+        seconds: (_uploadBackoff.inSeconds * 2).clamp(45, 900),
+      );
+      _scheduleUpload(_uploadBackoff);
       return;
     }
     if (_pendingUpload.isNotEmpty) {
@@ -666,8 +683,37 @@ class AppLog {
     }
   }
 
+  void _dropExpiredPendingUploads() {
+    if (_pendingUpload.isEmpty) {
+      return;
+    }
+    final cutoff = clock().toUtc().subtract(const Duration(days: 3));
+    _pendingUpload.removeWhere((item) {
+      final raw = item['t']?.toString();
+      final timestamp = raw == null ? null : DateTime.tryParse(raw)?.toUtc();
+      if (timestamp == null) {
+        return false;
+      }
+      return timestamp.isBefore(cutoff);
+    });
+  }
+
   @visibleForTesting
   int get pendingUploadCount => _pendingUpload.length;
+
+  int get queuedUploadCount => _pendingUpload.length;
+
+  Duration? get nextUploadIn {
+    final target = _nextUploadAttemptUtc;
+    if (target == null) {
+      return null;
+    }
+    final remaining = target.difference(clock().toUtc());
+    if (remaining.isNegative) {
+      return Duration.zero;
+    }
+    return remaining;
+  }
 
   @visibleForTesting
   void resetForTest() {
@@ -678,6 +724,8 @@ class AppLog {
     _uploadTimer?.cancel();
     _directory = null;
     _initialized = false;
+    _nextUploadAttemptUtc = null;
+    _uploadBackoff = const Duration(seconds: 45);
     uploader = null;
     shareUsage = true;
     verbose = true;
@@ -716,3 +764,4 @@ class AppLogNavigatorObserver extends NavigatorObserver {
     }
   }
 }
+

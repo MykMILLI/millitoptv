@@ -61,7 +61,12 @@ class DeviceConnection {
     await start();
     if (!const {
       '/api/device/ai/chat',
+      '/api/device/ai/sports',
       '/api/device/messages',
+      '/api/device/support/create',
+      '/api/device/support/list',
+      '/api/device/support/detail',
+      '/api/device/support/reply',
       '/api/device/receipts',
       '/api/device/updates/check',
       '/api/device/updates/report',
@@ -71,6 +76,7 @@ class DeviceConnection {
       '/api/device/live-tv/history',
       '/api/device/live-tv/dvr',
       '/api/device/live-tv/config',
+      '/api/device/live-tv/providers',
       '/api/device/live-tv/playback',
       '/api/device/live-tv/queue',
       '/api/device/household/profiles',

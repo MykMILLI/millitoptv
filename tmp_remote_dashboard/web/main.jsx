@@ -4,6 +4,7 @@ import WebAppsPanel from './WebAppsPanel.jsx';
 import ReleasesPanel from './ReleasesPanel.jsx';
 import MessagesPanel from './MessagesPanel.jsx';
 import DevicesPanel from './DevicesPanel.jsx';
+import ProvidersPanel from './ProvidersPanel.jsx';
 import SmbSharesPanel from './SmbSharesPanel.jsx';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -251,7 +252,7 @@ function App() {
     );
   }
 
-  const navigation = [['overview','Overview'],['households','Households'],['devices','Devices'],['smb','SMB Shares'],['billing','Billing & projects'],['webapps','Web apps'],['messages','Messages'],['community','Support & content'],['releases','Releases']];
+  const navigation = [['overview','Overview'],['households','Households'],['devices','Devices'],['providers','Live TV providers'],['smb','SMB Shares'],['billing','Billing & projects'],['webapps','Web apps'],['messages','Messages'],['community','Support & content'],['releases','Releases']];
   return <div className="admin-shell">
     <a className="skip-link" href="#workspace">Skip to workspace</a>
     <aside className="sidebar"><div className="sidebar-brand">MILLITOP TV<small>ADMIN CONSOLE</small></div>
@@ -334,6 +335,7 @@ function App() {
 
 </>}
       {page==='devices'&&<DevicesPanel request={request} token={token} households={households}/>}
+      {page==='providers'&&<ProvidersPanel request={request} households={households}/>}
       {page==='smb'&&<SmbSharesPanel request={request} households={households}/>}
       {page==='billing'&&<BillingPanel request={request} token={token} households={households}/>}
       {page==='webapps'&&<WebAppsPanel request={request} token={token}/>}

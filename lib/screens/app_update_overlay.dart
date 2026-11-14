@@ -61,7 +61,24 @@ class AppUpdateOverlay extends StatelessWidget {
                       ],
                       if (value.busy) ...[
                         const SizedBox(height: 16),
-                        LinearProgressIndicator(value: value.progress),
+                        LinearProgressIndicator(
+                          value: value.progress,
+                          minHeight: 10,
+                          backgroundColor: const Color(0xFF2A2A2A),
+                          valueColor: const AlwaysStoppedAnimation<Color>(
+                            Color(0xFF63DFCB),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          value.progress == null
+                              ? 'Working…'
+                              : 'Progress: ${(value.progress!.clamp(0, 1) * 100).toStringAsFixed(0)}%',
+                          style: TextStyle(
+                            color: context.millitopTheme.mutedColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ],
                       const SizedBox(height: 16),
                       Wrap(

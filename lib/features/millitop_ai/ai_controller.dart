@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import '../../services/app_log.dart';
 import 'ai_models.dart';
 import 'ai_service.dart';
 
@@ -40,11 +43,30 @@ class AiController extends ChangeNotifier {
           proposal: result.proposal,
         ),
       );
-    } catch (_) {
+    } on TimeoutException catch (error, stack) {
+      if (_disposed || generation != _generation) return;
+      _messages.removeLast();
+      _error =
+          'Mavae timed out waiting for a reply. Check connection quality and try again.';
+      AppLog.warn(
+        LogCategory.network,
+        'Mavae reply timed out',
+        error: error,
+        stackTrace: stack,
+        details: {'profileId': profileId, 'timeoutSeconds': 65},
+      );
+    } catch (error, stack) {
       if (_disposed || generation != _generation) return;
       _messages.removeLast();
       _error =
           'Unable to get a reply. Check pairing or connection, or wait a moment and try again.';
+      AppLog.error(
+        LogCategory.network,
+        'Mavae reply failed',
+        error: error,
+        stackTrace: stack,
+        details: {'profileId': profileId},
+      );
     } finally {
       if (!_disposed && generation == _generation) {
         _busy = false;

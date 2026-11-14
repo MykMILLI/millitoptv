@@ -168,6 +168,11 @@ class _NativeAppScreenState extends State<NativeAppScreen> {
                       value: job.phase == StorePhase.downloading
                           ? job.progress
                           : null,
+                      minHeight: 10,
+                      backgroundColor: const Color(0xFF2A2A2A),
+                      valueColor: const AlwaysStoppedAnimation<Color>(
+                        Color(0xFF63DFCB),
+                      ),
                     ),
                     const SizedBox(height: 10),
                     Text(

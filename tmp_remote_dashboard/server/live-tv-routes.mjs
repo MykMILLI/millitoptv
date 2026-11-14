@@ -6,8 +6,11 @@ const stateProfileId = '00000000-0000-0000-0000-000000000001';
 const configPrefix = 'live_tv_config:';
 const playbackPrefix = 'live_tv_playback:';
 const householdProfilesKey = 'live_tv_profiles:household';
+const providerCatalogKey = 'live_tv_provider_catalog:v1';
+const providerOverridePrefix = 'live_tv_provider_catalog_override:';
 const commandPrefix = '[LIVE_TV_COMMAND]';
 const maxAvatarBytes = 32 * 1024 * 1024;
+const providerCatalogRevisionLockKey = 73845190217;
 
 function digest(value) {
   return createHash('sha256').update(value).digest('hex');
@@ -19,6 +22,308 @@ function parseProfileId(value) {
     throw new Error('Profile ID must be a positive integer.');
   }
   return profileId;
+}
+
+function sourceType(source) {
+  return String(source?.type ?? '').trim().toLowerCase();
+}
+
+function tryParseUrl(value) {
+  try {
+    return new URL(value);
+  } catch (_) {
+    return null;
+  }
+}
+
+function normalizeUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) {
+    return null;
+  }
+  const trimmed = value.trim();
+  const parsed = tryParseUrl(trimmed);
+  if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) {
+    return null;
+  }
+  if (parsed.username || parsed.password) {
+    return null;
+  }
+  return parsed.toString();
+}
+
+async function fetchText(url, timeoutMs = 20000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        accept: 'application/json,text/plain,*/*'
+      }
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return await response.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchJson(url, timeoutMs = 20000) {
+  const text = await fetchText(url, timeoutMs);
+  return JSON.parse(text);
+}
+
+function parseM3uChannels(text) {
+  const rows = String(text).split(/\r?\n/);
+  const channels = [];
+  let pendingTitle = null;
+  let pendingAttrs = {};
+  for (const row of rows) {
+    const line = row.trim();
+    if (!line) {
+      continue;
+    }
+    if (line.startsWith('#EXTINF:')) {
+      const commaIndex = line.indexOf(',');
+      const metadata = commaIndex < 0 ? line.slice(8) : line.slice(8, commaIndex);
+      pendingTitle = commaIndex < 0 ? '' : line.slice(commaIndex + 1).trim();
+      pendingAttrs = {};
+      const attrMatch = metadata.matchAll(/([a-zA-Z0-9_-]+)\s*=\s*"([^"]*)"/g);
+      for (const entry of attrMatch) {
+        pendingAttrs[String(entry[1]).toLowerCase()] = String(entry[2]).trim();
+      }
+      continue;
+    }
+    if (line.startsWith('#')) {
+      continue;
+    }
+    const parsed = tryParseUrl(line);
+    if (!parsed || !['http:', 'https:', 'rtsp:', 'rtmp:', 'udp:', 'rtp:'].includes(parsed.protocol)) {
+      pendingTitle = null;
+      pendingAttrs = {};
+      continue;
+    }
+    const title = pendingTitle?.trim() ? pendingTitle.trim() : `Channel ${channels.length + 1}`;
+    const group = pendingAttrs['group-title']?.trim() || '';
+    const tvgId = pendingAttrs['tvg-id']?.trim() || '';
+    channels.push({
+      id: tvgId || `name:${title.toLowerCase()}`,
+      title,
+      group,
+      streamUrl: parsed.toString()
+    });
+    pendingTitle = null;
+    pendingAttrs = {};
+  }
+  channels.sort((a, b) => a.title.localeCompare(b.title));
+  return channels;
+}
+
+async function loadChannelsForSource(source) {
+  const type = sourceType(source);
+  if (type === 'm3u') {
+    const m3uUrl = normalizeUrl(source.m3uUrl ?? source.m3uLiveUrl ?? '');
+    if (!m3uUrl) {
+      throw new Error('M3U source URL is missing.');
+    }
+    const text = await fetchText(m3uUrl);
+    return parseM3uChannels(text);
+  }
+  if (type === 'xtream') {
+    const serverUrl = normalizeUrl(
+      source.serverUrl ?? source.url ?? source.server ?? source.host ?? ''
+    );
+    const username = String(source.username ?? '').trim();
+    const password = String(source.password ?? '').trim();
+    if (!serverUrl || !username || !password) {
+      throw new Error('Xtream source credentials are incomplete.');
+    }
+    const base = new URL(serverUrl);
+    base.pathname = base.pathname.replace(/\/+$/, '');
+    const categoriesUrl = new URL(base.toString());
+    categoriesUrl.pathname = `${base.pathname}/player_api.php`;
+    categoriesUrl.searchParams.set('username', username);
+    categoriesUrl.searchParams.set('password', password);
+    categoriesUrl.searchParams.set('action', 'get_live_categories');
+    const streamsUrl = new URL(base.toString());
+    streamsUrl.pathname = `${base.pathname}/player_api.php`;
+    streamsUrl.searchParams.set('username', username);
+    streamsUrl.searchParams.set('password', password);
+    streamsUrl.searchParams.set('action', 'get_live_streams');
+
+    const [categoriesRaw, streamsRaw] = await Promise.all([
+      fetchJson(categoriesUrl.toString()).catch(() => []),
+      fetchJson(streamsUrl.toString())
+    ]);
+    const categoryById = {};
+    if (Array.isArray(categoriesRaw)) {
+      for (const item of categoriesRaw) {
+        const id = String(item?.category_id ?? '').trim();
+        const name = String(item?.category_name ?? '').trim();
+        if (id && name) {
+          categoryById[id] = name;
+        }
+      }
+    }
+    if (!Array.isArray(streamsRaw)) {
+      throw new Error('Xtream streams response was invalid.');
+    }
+    const channels = [];
+    for (const item of streamsRaw) {
+      if (!item || typeof item !== 'object') {
+        continue;
+      }
+      const streamId = String(item.stream_id ?? '').trim();
+      const title = String(item.name ?? '').trim();
+      if (!streamId || !title) {
+        continue;
+      }
+      const ext = String(item.container_extension ?? 'ts').trim() || 'ts';
+      const stream = new URL(base.toString());
+      stream.pathname = `${base.pathname}/live/${username}/${password}/${streamId}.${ext}`;
+      const categoryId = String(item.category_id ?? '').trim();
+      channels.push({
+        id: streamId,
+        title,
+        group: String(item.category_name ?? '').trim() || categoryById[categoryId] || '',
+        streamUrl: stream.toString()
+      });
+    }
+    channels.sort((a, b) => a.title.localeCompare(b.title));
+    return channels;
+  }
+  throw new Error('Unsupported source type.');
+}
+
+function defaultProviderCatalog() {
+  return [
+    {
+      id: 'infolink',
+      name: 'Infolink (templated M3U)',
+      type: 'templated_m3u',
+      enabled: true,
+      order: 10,
+      hosts: ['infolink.me'],
+      templates: {
+        live: 'https://{host}/api/list/{username}/{password}/m3u8/livetv',
+        movies: 'https://{host}/api/list/{username}/{password}/m3u8/movies',
+        series: 'https://{host}/api/list/{username}/{password}/m3u8/tvshows/{page}'
+      },
+      defaults: {
+        seriesStartPage: 1,
+        seriesEndPage: 10,
+        epgTemplate: 'https://storage.cablerebel.com/eee/files/utc.xml.gz'
+      }
+    },
+    {
+      id: 'xtream',
+      name: 'Xtream Codes (native API)',
+      type: 'xtream_api',
+      enabled: true,
+      order: 20,
+      hosts: [],
+      templates: {
+        host: 'https://{host}'
+      },
+      defaults: {
+        epgTemplate:
+          'https://{host}/xmltv.php?username={username}&password={password}'
+      }
+    }
+  ];
+}
+
+function parseProviderCatalog(value) {
+  if (!Array.isArray(value)) {
+    throw new Error('Provider catalog must be an array.');
+  }
+  if (value.length > 50) {
+    throw new Error('Too many provider definitions.');
+  }
+  const ids = new Set();
+  const normalized = value.map((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new Error(`Provider ${index + 1} is invalid.`);
+    }
+    const id = String(item.id ?? '').trim().toLowerCase();
+    const name = String(item.name ?? '').trim();
+    const type = String(item.type ?? '').trim().toLowerCase();
+    if (!id || !/^[a-z0-9_-]{2,64}$/.test(id)) {
+      throw new Error(`Provider ${index + 1} has an invalid id.`);
+    }
+    if (!name) {
+      throw new Error(`Provider ${index + 1} requires a name.`);
+    }
+    if (!['templated_m3u', 'xtream_api'].includes(type)) {
+      throw new Error(`Provider ${index + 1} has unsupported type.`);
+    }
+    if (ids.has(id)) {
+      throw new Error(`Provider id "${id}" is duplicated.`);
+    }
+    ids.add(id);
+    const templates = item.templates && typeof item.templates === 'object' ? item.templates : {};
+    const defaults = item.defaults && typeof item.defaults === 'object' ? item.defaults : {};
+    const hosts = Array.isArray(item.hosts)
+      ? item.hosts
+          .map(host => String(host ?? '').trim().toLowerCase())
+          .filter(host => /^[a-z0-9.-]{1,255}$/.test(host))
+          .slice(0, 50)
+      : [];
+    const templateKeys = Object.keys(templates);
+    if (type === 'templated_m3u' && !templateKeys.includes('live')) {
+      throw new Error(`Provider "${id}" requires a live template.`);
+    }
+    if (type === 'xtream_api' && !templateKeys.includes('host')) {
+      throw new Error(`Provider "${id}" requires a host template.`);
+    }
+    for (const [templateKey, templateValue] of Object.entries(templates)) {
+      const text = String(templateValue ?? '').trim();
+      if (!text) {
+        throw new Error(`Provider "${id}" template "${templateKey}" is empty.`);
+      }
+      if (!text.includes('{host}')) {
+        throw new Error(`Provider "${id}" template "${templateKey}" must include {host}.`);
+      }
+      const normalized = normalizeUrl(
+        text
+          .replaceAll('{host}', 'example.com')
+          .replaceAll('{username}', 'user')
+          .replaceAll('{password}', 'pass')
+          .replaceAll('{page}', '1')
+      );
+      if (!normalized) {
+        throw new Error(`Provider "${id}" template "${templateKey}" must be an HTTP/HTTPS URL.`);
+      }
+    }
+    const seriesStartPage = Number(defaults.seriesStartPage ?? 1);
+    const seriesEndPage = Number(defaults.seriesEndPage ?? 10);
+    if (
+      Number.isFinite(seriesStartPage) &&
+      Number.isFinite(seriesEndPage) &&
+      (seriesStartPage < 1 || seriesEndPage < seriesStartPage || seriesEndPage > 100)
+    ) {
+      throw new Error(`Provider "${id}" has an invalid series page range.`);
+    }
+    return {
+      id,
+      name,
+      type,
+      enabled: item.enabled !== false,
+      order: Number.isFinite(Number(item.order)) ? Number(item.order) : index + 1,
+      hosts,
+      templates: {
+        ...templates
+      },
+      defaults: {
+        ...defaults
+      }
+    };
+  });
+  normalized.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+  return normalized;
 }
 
 function parseSources(value) {
@@ -67,181 +372,6 @@ function parseTmdbApiKey(value) {
 function parseProfileState(value) {
   if (value == null) {
     return null;
-  }
-
-  function sourceType(source) {
-    return String(source?.type ?? '').trim().toLowerCase();
-  }
-
-  function tryParseUrl(value) {
-    try {
-      return new URL(value);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function normalizeUrl(value) {
-    if (typeof value !== 'string' || !value.trim()) {
-      return null;
-    }
-    const trimmed = value.trim();
-    const parsed = tryParseUrl(trimmed);
-    if (!parsed || !['http:', 'https:'].includes(parsed.protocol)) {
-      return null;
-    }
-    if (parsed.username || parsed.password) {
-      return null;
-    }
-    return parsed.toString();
-  }
-
-  async function fetchText(url, timeoutMs = 20000) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetch(url, {
-        method: 'GET',
-        signal: controller.signal,
-        headers: {
-          accept: 'application/json,text/plain,*/*'
-        }
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-      return await response.text();
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  async function fetchJson(url, timeoutMs = 20000) {
-    const text = await fetchText(url, timeoutMs);
-    const parsed = JSON.parse(text);
-    return parsed;
-  }
-
-  function parseM3uChannels(text) {
-    const rows = String(text).split(/\r?\n/);
-    const channels = [];
-    let pendingTitle = null;
-    let pendingAttrs = {};
-    for (const row of rows) {
-      const line = row.trim();
-      if (!line) {
-        continue;
-      }
-      if (line.startsWith('#EXTINF:')) {
-        const commaIndex = line.indexOf(',');
-        const metadata = commaIndex < 0 ? line.slice(8) : line.slice(8, commaIndex);
-        pendingTitle = commaIndex < 0 ? '' : line.slice(commaIndex + 1).trim();
-        pendingAttrs = {};
-        const attrMatch = metadata.matchAll(/([a-zA-Z0-9_-]+)\s*=\s*"([^"]*)"/g);
-        for (const entry of attrMatch) {
-          pendingAttrs[String(entry[1]).toLowerCase()] = String(entry[2]).trim();
-        }
-        continue;
-      }
-      if (line.startsWith('#')) {
-        continue;
-      }
-      const parsed = tryParseUrl(line);
-      if (!parsed || !['http:', 'https:', 'rtsp:', 'rtmp:', 'udp:', 'rtp:'].includes(parsed.protocol)) {
-        pendingTitle = null;
-        pendingAttrs = {};
-        continue;
-      }
-      const title = pendingTitle?.trim() ? pendingTitle.trim() : `Channel ${channels.length + 1}`;
-      const group = pendingAttrs['group-title']?.trim() || '';
-      const tvgId = pendingAttrs['tvg-id']?.trim() || '';
-      channels.push({
-        id: tvgId || `name:${title.toLowerCase()}`,
-        title,
-        group,
-        streamUrl: parsed.toString()
-      });
-      pendingTitle = null;
-      pendingAttrs = {};
-    }
-    channels.sort((a, b) => a.title.localeCompare(b.title));
-    return channels;
-  }
-
-  async function loadChannelsForSource(source) {
-    const type = sourceType(source);
-    if (type === 'm3u') {
-      const m3uUrl = normalizeUrl(source.m3uUrl ?? source.m3uLiveUrl ?? '');
-      if (!m3uUrl) {
-        throw new Error('M3U source URL is missing.');
-      }
-      const text = await fetchText(m3uUrl);
-      return parseM3uChannels(text);
-    }
-    if (type === 'xtream') {
-      const serverUrl = normalizeUrl(
-        source.serverUrl ?? source.url ?? source.server ?? source.host ?? ''
-      );
-      const username = String(source.username ?? '').trim();
-      const password = String(source.password ?? '').trim();
-      if (!serverUrl || !username || !password) {
-        throw new Error('Xtream source credentials are incomplete.');
-      }
-      const base = new URL(serverUrl);
-      base.pathname = base.pathname.replace(/\/+$/, '');
-      const categoriesUrl = new URL(base.toString());
-      categoriesUrl.pathname = `${base.pathname}/player_api.php`;
-      categoriesUrl.searchParams.set('username', username);
-      categoriesUrl.searchParams.set('password', password);
-      categoriesUrl.searchParams.set('action', 'get_live_categories');
-      const streamsUrl = new URL(base.toString());
-      streamsUrl.pathname = `${base.pathname}/player_api.php`;
-      streamsUrl.searchParams.set('username', username);
-      streamsUrl.searchParams.set('password', password);
-      streamsUrl.searchParams.set('action', 'get_live_streams');
-
-      const [categoriesRaw, streamsRaw] = await Promise.all([
-        fetchJson(categoriesUrl.toString()).catch(() => []),
-        fetchJson(streamsUrl.toString())
-      ]);
-      const categoryById = {};
-      if (Array.isArray(categoriesRaw)) {
-        for (const item of categoriesRaw) {
-          const id = String(item?.category_id ?? '').trim();
-          const name = String(item?.category_name ?? '').trim();
-          if (id && name) {
-            categoryById[id] = name;
-          }
-        }
-      }
-      if (!Array.isArray(streamsRaw)) {
-        throw new Error('Xtream streams response was invalid.');
-      }
-      const channels = [];
-      for (const item of streamsRaw) {
-        if (!item || typeof item !== 'object') {
-          continue;
-        }
-        const streamId = String(item.stream_id ?? '').trim();
-        const title = String(item.name ?? '').trim();
-        if (!streamId || !title) {
-          continue;
-        }
-        const ext = String(item.container_extension ?? 'ts').trim() || 'ts';
-        const stream = new URL(base.toString());
-        stream.pathname = `${base.pathname}/live/${username}/${password}/${streamId}.${ext}`;
-        const categoryId = String(item.category_id ?? '').trim();
-        channels.push({
-          id: streamId,
-          title,
-          group: String(item.category_name ?? '').trim() || categoryById[categoryId] || '',
-          streamUrl: stream.toString()
-        });
-      }
-      channels.sort((a, b) => a.title.localeCompare(b.title));
-      return channels;
-    }
-    throw new Error('Unsupported source type.');
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('Profile state must be an object.');
@@ -476,6 +606,300 @@ function parseJsonOrDefault(value, fallback) {
   } catch (_) {
     return fallback;
   }
+}
+
+function parseCatalogAssignments(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { mode: 'all', householdIds: [] };
+  }
+  const mode = String(value.mode ?? 'all').trim().toLowerCase();
+  const householdIds = Array.isArray(value.householdIds)
+    ? value.householdIds
+        .map(item => String(item ?? '').trim())
+        .filter(item => uuidPattern.test(item))
+        .slice(0, 500)
+    : [];
+  if (mode !== 'households') {
+    return { mode: 'all', householdIds: [] };
+  }
+  return {
+    mode,
+    householdIds: [...new Set(householdIds)]
+  };
+}
+
+function parseDestinationReview(value) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        return null;
+      }
+      const providerId = String(item.providerId ?? '').trim().toLowerCase();
+      const beforeHost = String(item.beforeHost ?? '').trim().toLowerCase();
+      const afterHost = String(item.afterHost ?? '').trim().toLowerCase();
+      const reason = String(item.reason ?? '').trim();
+      if (!providerId || (!beforeHost && !afterHost)) {
+        return null;
+      }
+      return { providerId, beforeHost, afterHost, reason };
+    })
+    .filter(Boolean);
+}
+
+function catalogAppliesToHousehold(assignments, householdId) {
+  if (!assignments || assignments.mode !== 'households') {
+    return true;
+  }
+  return assignments.householdIds.includes(householdId);
+}
+
+function detectDestinationChanges(previousProviders, nextProviders) {
+  const previousById = new Map(previousProviders.map(provider => [provider.id, provider]));
+  const changed = [];
+  for (const provider of nextProviders) {
+    const previous = previousById.get(provider.id);
+    if (!previous) {
+      continue;
+    }
+    const beforeHost = String(previous.hosts?.[0] ?? '').trim().toLowerCase();
+    const afterHost = String(provider.hosts?.[0] ?? '').trim().toLowerCase();
+    if (beforeHost !== afterHost) {
+      changed.push({
+        providerId: provider.id,
+        beforeHost,
+        afterHost,
+        reason: 'Primary host changed.'
+      });
+      continue;
+    }
+    const previousTemplate = JSON.stringify(previous.templates ?? {});
+    const nextTemplate = JSON.stringify(provider.templates ?? {});
+    if (previousTemplate !== nextTemplate) {
+      changed.push({
+        providerId: provider.id,
+        beforeHost,
+        afterHost,
+        reason: 'Endpoint templates changed.'
+      });
+    }
+  }
+  return changed;
+}
+
+function catalogRecordToDto(record) {
+  const providers = parseProviderCatalog(record.providers ?? defaultProviderCatalog());
+  const assignments = parseCatalogAssignments(record.assignments);
+  const destinationReview = parseDestinationReview(record.destination_review);
+  return {
+    revision: Number(record.revision ?? 1),
+    providers,
+    assignments,
+    destinationReview,
+    publishedAtUtc: record.published_at ? new Date(record.published_at).toISOString() : null,
+    updatedAtUtc: record.updated_at ? new Date(record.updated_at).toISOString() : null,
+    updatedBy: record.updated_by ?? null,
+    sourceRevision: Number(record.source_revision ?? 0) || null
+  };
+}
+
+async function readPublishedProviderCatalog(connection) {
+  const result = await connection.query(
+    `SELECT revision, providers, assignments, destination_review, published_at, updated_at, updated_by, source_revision
+     FROM millitop_tv.live_tv_provider_catalog_revisions
+     WHERE status = 'published'
+     ORDER BY revision DESC
+     LIMIT 1`
+  );
+  if (!result.rowCount) {
+    return {
+      revision: 1,
+      providers: parseProviderCatalog(defaultProviderCatalog()),
+      assignments: { mode: 'all', householdIds: [] },
+      destinationReview: [],
+      publishedAtUtc: null,
+      updatedAtUtc: null,
+      updatedBy: null,
+      sourceRevision: null
+    };
+  }
+  return catalogRecordToDto(result.rows[0]);
+}
+
+async function readDraftProviderCatalog(connection) {
+  const result = await connection.query(
+    `SELECT revision, providers, assignments, destination_review, published_at, updated_at, updated_by, source_revision
+     FROM millitop_tv.live_tv_provider_catalog_revisions
+     WHERE status = 'draft'
+     ORDER BY updated_at DESC
+     LIMIT 1`
+  );
+  if (!result.rowCount) {
+    return null;
+  }
+  return catalogRecordToDto(result.rows[0]);
+}
+
+async function readProviderCatalogHistory(connection, limit = 20) {
+  const bounded = Math.min(100, Math.max(1, Number(limit) || 20));
+  const result = await connection.query(
+    `SELECT revision, providers, assignments, destination_review, published_at, updated_at, updated_by, source_revision, status
+     FROM millitop_tv.live_tv_provider_catalog_revisions
+     WHERE status = 'published'
+     ORDER BY revision DESC
+     LIMIT $1`,
+    [bounded]
+  );
+  return result.rows.map(row => ({
+    ...catalogRecordToDto(row),
+    status: row.status
+  }));
+}
+
+async function readNextProviderCatalogRevision(connection) {
+  const result = await connection.query(
+    `SELECT COALESCE(max(revision), 0) AS max_revision
+     FROM millitop_tv.live_tv_provider_catalog_revisions`
+  );
+  const current = Number(result.rows[0]?.max_revision ?? 0);
+  if (!Number.isSafeInteger(current) || current < 0) {
+    throw new Error('Provider catalog revision state is invalid.');
+  }
+  return current + 1;
+}
+
+async function acquireProviderCatalogRevisionLock(connection) {
+  await connection.query(
+    'SELECT pg_advisory_xact_lock($1::bigint)',
+    [providerCatalogRevisionLockKey]
+  );
+}
+
+async function readProviderCatalog(connection, householdId) {
+  const published = await readPublishedProviderCatalog(connection);
+  let overrideProviders = null;
+  try {
+    const result = await connection.query(
+      `SELECT payload
+       FROM millitop_tv.profile_sync_entities
+       WHERE household_id = $1
+         AND profile_id = $2
+         AND kind = 'preference'
+         AND entity_key = $3
+         AND NOT deleted
+       ORDER BY updated_at DESC
+       LIMIT 1`,
+      [householdId, stateProfileId, `${providerOverridePrefix}${published.revision}`]
+    );
+    if (result.rowCount) {
+      const payload = result.rows[0]?.payload ?? {};
+      if (Array.isArray(payload.providers)) {
+        overrideProviders = parseProviderCatalog(payload.providers);
+      }
+    }
+  } catch (_) {
+    overrideProviders = null;
+  }
+  const assigned = catalogAppliesToHousehold(published.assignments, householdId);
+  return {
+    ...published,
+    providers: assigned ? (overrideProviders ?? published.providers) : [],
+    assigned
+  };
+}
+
+async function cachedHostChecks(connection, hosts, { force = false } = {}) {
+  const uniqueHosts = [...new Set(
+    hosts
+      .map(host => String(host ?? '').trim().toLowerCase())
+      .filter(host => /^[a-z0-9.-]{1,255}$/.test(host))
+  )];
+  const checks = [];
+  for (const host of uniqueHosts) {
+    let cached = null;
+    if (!force) {
+      const cachedResult = await connection.query(
+        `SELECT host, status, http_status, checked_at, detail
+         FROM millitop_tv.live_tv_provider_host_checks
+         WHERE host = $1
+           AND checked_at > now() - interval '10 minutes'
+         LIMIT 1`,
+        [host]
+      );
+      if (cachedResult.rowCount) {
+        cached = cachedResult.rows[0];
+      }
+    }
+    if (cached) {
+      checks.push({
+        host,
+        status: cached.status,
+        httpStatus: cached.http_status,
+        detail: cached.detail,
+        checkedAtUtc: new Date(cached.checked_at).toISOString(),
+        cached: true
+      });
+      continue;
+    }
+    let status = 'offline';
+    let httpStatus = null;
+    let detail = '';
+    const url = `https://${host}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      let response = await fetch(url, {
+        method: 'HEAD',
+        redirect: 'follow',
+        signal: controller.signal
+      });
+      if (response.status === 405) {
+        response = await fetch(url, {
+          method: 'GET',
+          redirect: 'follow',
+          signal: controller.signal,
+          headers: { accept: 'text/plain,text/html,*/*' }
+        });
+      }
+      httpStatus = response.status;
+      if (response.status >= 200 && response.status < 400) {
+        status = 'online';
+        detail = 'Reachable';
+      } else {
+        status = 'degraded';
+        detail = `HTTP ${response.status}`;
+      }
+    } catch (error) {
+      status = 'offline';
+      detail = String(error?.message ?? 'Unreachable');
+    } finally {
+      clearTimeout(timer);
+    }
+    const upserted = await connection.query(
+      `INSERT INTO millitop_tv.live_tv_provider_host_checks
+         (host, status, http_status, detail, checked_at)
+       VALUES ($1, $2, $3, $4, now())
+       ON CONFLICT (host)
+       DO UPDATE SET
+         status = EXCLUDED.status,
+         http_status = EXCLUDED.http_status,
+         detail = EXCLUDED.detail,
+         checked_at = now()
+       RETURNING checked_at`,
+      [host, status, httpStatus, detail]
+    );
+    checks.push({
+      host,
+      status,
+      httpStatus,
+      detail,
+      checkedAtUtc: new Date(upserted.rows[0].checked_at).toISOString(),
+      cached: false
+    });
+  }
+  return checks;
 }
 
 export function registerLiveTvRoutes(app, pool, deviceLimit) {
@@ -739,6 +1163,198 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
     }
   });
 
+  app.get('/api/admin/live-tv/providers', async (req, res, next) => {
+    let connection;
+    try {
+      connection = await pool.connect();
+      await connection.query('BEGIN');
+      const [published, draft, history] = await Promise.all([
+        readPublishedProviderCatalog(connection),
+        readDraftProviderCatalog(connection),
+        readProviderCatalogHistory(connection, 25)
+      ]);
+      await connection.query('COMMIT');
+      return res.json({ published, draft, history });
+    } catch (error) {
+      if (connection) await connection.query('ROLLBACK').catch(() => {});
+      return next(error);
+    } finally {
+      connection?.release();
+    }
+  });
+
+  app.post('/api/admin/live-tv/providers', async (req, res, next) => {
+    const action = String(req.body?.action ?? '').trim().toLowerCase();
+    if (!['save_draft', 'validate', 'publish', 'rollback', 'host_check'].includes(action)) {
+      return res.status(400).json({ error: 'Unsupported provider action.' });
+    }
+    let connection;
+    try {
+      connection = await pool.connect();
+      await connection.query('BEGIN');
+      if (action === 'host_check') {
+        const hosts = Array.isArray(req.body?.hosts) ? req.body.hosts : [];
+        const force = req.body?.force === true;
+        const checks = await cachedHostChecks(connection, hosts, { force });
+        await connection.query('COMMIT');
+        return res.json({ checks });
+      }
+      if (action === 'rollback') {
+        await acquireProviderCatalogRevisionLock(connection);
+        const targetRevision = Number(req.body?.targetRevision);
+        if (!Number.isSafeInteger(targetRevision) || targetRevision < 1) {
+          await connection.query('ROLLBACK');
+          return res.status(400).json({ error: 'Select a valid target revision.' });
+        }
+        const source = await connection.query(
+          `SELECT revision, providers, assignments, destination_review
+           FROM millitop_tv.live_tv_provider_catalog_revisions
+           WHERE status = 'published' AND revision = $1
+           LIMIT 1`,
+          [targetRevision]
+        );
+        if (!source.rowCount) {
+          await connection.query('ROLLBACK');
+          return res.status(404).json({ error: 'Target revision was not found.' });
+        }
+        const nextRevision = await readNextProviderCatalogRevision(connection);
+        await connection.query(
+          `INSERT INTO millitop_tv.live_tv_provider_catalog_revisions
+             (revision, status, providers, assignments, destination_review, source_revision, updated_by, published_at)
+           VALUES ($1, 'published', $2::jsonb, $3::jsonb, $4::jsonb, $5, $6, now())`,
+          [
+            nextRevision,
+            JSON.stringify(source.rows[0].providers),
+            JSON.stringify(source.rows[0].assignments ?? { mode: 'all', householdIds: [] }),
+            JSON.stringify(source.rows[0].destination_review ?? []),
+            targetRevision,
+            req.admin.id
+          ]
+        );
+        await connection.query('COMMIT');
+        return res.json({ rolledBack: true, revision: nextRevision, sourceRevision: targetRevision });
+      }
+
+      const providers = parseProviderCatalog(req.body?.providers ?? []);
+      const assignments = parseCatalogAssignments(req.body?.assignments);
+      const published = await readPublishedProviderCatalog(connection);
+      const destinationChanges = detectDestinationChanges(published.providers, providers);
+      const review = parseDestinationReview(req.body?.destinationReview);
+      if (action === 'validate') {
+        const missingReview = destinationChanges.filter(
+          candidate =>
+            !review.some(
+              done =>
+                done.providerId === candidate.providerId &&
+                done.beforeHost === candidate.beforeHost &&
+                done.afterHost === candidate.afterHost
+            )
+        );
+        await connection.query('COMMIT');
+        return res.json({
+          valid: true,
+          destinationChanges,
+          requiresDestinationReview: missingReview.length > 0,
+          missingReview
+        });
+      }
+      if (action === 'save_draft') {
+        await acquireProviderCatalogRevisionLock(connection);
+        const nextRevision = await readNextProviderCatalogRevision(connection);
+        await connection.query(
+          `INSERT INTO millitop_tv.live_tv_provider_catalog_revisions
+             (revision, status, providers, assignments, destination_review, updated_by, updated_at)
+           VALUES ($1, 'draft', $2::jsonb, $3::jsonb, $4::jsonb, $5, now())`,
+          [
+            nextRevision,
+            JSON.stringify(providers),
+            JSON.stringify(assignments),
+            JSON.stringify(review),
+            req.admin.id
+          ]
+        );
+        await connection.query('COMMIT');
+        return res.json({ saved: true });
+      }
+      const missingReview = destinationChanges.filter(
+        candidate =>
+          !review.some(
+            done =>
+              done.providerId === candidate.providerId &&
+              done.beforeHost === candidate.beforeHost &&
+              done.afterHost === candidate.afterHost
+          )
+      );
+      if (missingReview.length > 0) {
+        await connection.query('ROLLBACK');
+        return res.status(400).json({
+          error: 'Destination changes require review before publication.',
+          destinationChanges,
+          missingReview
+        });
+      }
+      await acquireProviderCatalogRevisionLock(connection);
+      const nextRevision = await readNextProviderCatalogRevision(connection);
+      await connection.query(
+        `INSERT INTO millitop_tv.live_tv_provider_catalog_revisions
+           (revision, status, providers, assignments, destination_review, updated_by, published_at)
+         VALUES ($1, 'published', $2::jsonb, $3::jsonb, $4::jsonb, $5, now())`,
+        [
+          nextRevision,
+          JSON.stringify(providers),
+          JSON.stringify(assignments),
+          JSON.stringify(review),
+          req.admin.id
+        ]
+      );
+      await connection.query('COMMIT');
+      return res.json({ published: true, revision: nextRevision, providers, assignments });
+    } catch (error) {
+      if (connection) await connection.query('ROLLBACK').catch(() => {});
+      return next(error);
+    } finally {
+      connection?.release();
+    }
+  });
+
+  app.get('/api/admin/live-tv/devices/:id/providers', async (req, res, next) => {
+    if (!uuidPattern.test(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid device ID.' });
+    }
+    let connection;
+    try {
+      connection = await pool.connect();
+      await connection.query('BEGIN');
+      const device = await connection.query(
+        `SELECT id, household_id
+         FROM millitop_tv.devices
+         WHERE id = $1
+           AND revoked_at IS NULL
+         FOR SHARE`,
+        [req.params.id]
+      );
+      if (!device.rowCount) {
+        await connection.query('ROLLBACK');
+        return res.status(404).json({ error: 'Device not found.' });
+      }
+      const catalog = await readProviderCatalog(connection, device.rows[0].household_id);
+      await connection.query('COMMIT');
+      return res.json(catalog);
+    } catch (error) {
+      if (connection) await connection.query('ROLLBACK').catch(() => {});
+      return next(error);
+    } finally {
+      connection?.release();
+    }
+  });
+
+  app.post('/api/admin/live-tv/devices/:id/providers', async (req, res) => {
+    return res.status(410).json({
+      error:
+        'Device-scoped provider publication is deprecated. Use /api/admin/live-tv/providers for shared publication.'
+    });
+  });
+
   app.post('/api/device/live-tv/config', deviceLimit, async (req, res, next) => {
     let connection;
     try {
@@ -807,6 +1423,32 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
       if (error?.message?.includes('Profile ID')) {
         return res.status(400).json({ error: error.message });
       }
+      return next(error);
+    } finally {
+      connection?.release();
+    }
+  });
+
+  app.post('/api/device/live-tv/providers', deviceLimit, async (req, res, next) => {
+    let connection;
+    try {
+      connection = await pool.connect();
+      await connection.query('BEGIN');
+      const device = await authenticateDevice(connection, req);
+      if (!device) {
+        await connection.query('ROLLBACK');
+        return res.status(401).json({ error: 'Device authentication required.' });
+      }
+      const action = String(req.body?.action ?? '').trim().toLowerCase();
+      if (action !== 'get') {
+        await connection.query('ROLLBACK');
+        return res.status(400).json({ error: 'Unsupported provider action.' });
+      }
+      const catalog = await readProviderCatalog(connection, device.household_id);
+      await connection.query('COMMIT');
+      return res.json(catalog);
+    } catch (error) {
+      if (connection) await connection.query('ROLLBACK').catch(() => {});
       return next(error);
     } finally {
       connection?.release();

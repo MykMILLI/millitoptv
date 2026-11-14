@@ -1,32 +1,142 @@
 import 'dart:convert';
 import '../../services/device_connection.dart';
 import '../../services/home_preferences.dart';
+import '../../services/household_billing.dart';
+import '../../services/billing_models.dart';
 import '../../services/music_service.dart';
 import '../../services/live_tv_playlist.dart';
+import '../../services/live_tv_source.dart';
 import '../../services/adult_content.dart';
 import '../../services/sleep_mode.dart';
 import '../../services/sleep_sounds_controller.dart';
+import '../../services/support_requests.dart';
 import 'ai_models.dart';
 import 'ai_service.dart';
 import 'backend_ai_service.dart';
 import 'mavae_catalog_service.dart';
+
+typedef BillingSnapshotLoader =
+    Future<AccountSnapshot?> Function(int profileId);
+typedef SupportRequestListLoader = Future<SupportRequestPage> Function();
+typedef MusicLibraryLoader = Future<List<MusicTrack>> Function(int profileId);
+typedef MusicConfigLoader = Future<MusicServerConfig?> Function(int profileId);
+typedef LiveTvSourcesLoader =
+    Future<List<LiveTvSource>> Function(int profileId);
+typedef LiveTvPlaylistLoader = Future<LiveTvPlaylist> Function(LiveTvSource);
+typedef SportsLookupSender =
+    Future<Map<String, dynamic>> Function(Map<String, dynamic> payload);
+
+class _ChannelLookupOutcome {
+  const _ChannelLookupOutcome({required this.cards, required this.failed});
+  final List<AiMediaMatch> cards;
+  final List<String> failed;
+}
 
 class MavaeAgentService implements AiService {
   MavaeAgentService({
     required this.profileId,
     AiSender? planSend,
     AiService? chat,
+    MavaeCatalogService? catalogService,
+    BillingSnapshotLoader? billingSnapshotLoader,
+    SupportRequestListLoader? supportRequestListLoader,
+    MusicLibraryLoader? musicLibraryLoader,
+    MusicConfigLoader? musicConfigLoader,
+    LiveTvSourcesLoader? liveTvSourcesLoader,
+    LiveTvPlaylistLoader? liveTvPlaylistLoader,
+    SportsLookupSender? sportsSend,
   }) : _planSend = planSend,
-       _chat = chat ?? BackendAiService.pairedDevice();
+       _chat = chat ?? BackendAiService.pairedDevice(),
+       _billingSnapshotLoader =
+           billingSnapshotLoader ?? _defaultBillingSnapshotLoader,
+       _supportRequestListLoader =
+           supportRequestListLoader ?? (() => SupportRequestsService().list()),
+       _musicLibraryLoader =
+           musicLibraryLoader ?? MusicService().loadLibraryCache,
+       _musicConfigLoader = musicConfigLoader ?? MusicService().config,
+       _liveTvSourcesLoader =
+           liveTvSourcesLoader ?? HomePreferences().liveTvSources,
+       _liveTvPlaylistLoader =
+           liveTvPlaylistLoader ?? const LiveTvPlaylistService().loadFromSource,
+       _sportsSend = sportsSend,
+       catalog =
+           catalogService ??
+           MavaeCatalogService(
+             profileId: profileId,
+             fallback: chat ?? BackendAiService.pairedDevice(),
+           );
   final int profileId;
   final AiSender? _planSend;
   final AiService _chat;
-  late final MavaeCatalogService catalog = MavaeCatalogService(
-    profileId: profileId,
-    fallback: _chat,
-  );
+  final MavaeCatalogService catalog;
+  final BillingSnapshotLoader _billingSnapshotLoader;
+  final SupportRequestListLoader _supportRequestListLoader;
+  final MusicLibraryLoader _musicLibraryLoader;
+  final MusicConfigLoader _musicConfigLoader;
+  final LiveTvSourcesLoader _liveTvSourcesLoader;
+  final LiveTvPlaylistLoader _liveTvPlaylistLoader;
+  final SportsLookupSender? _sportsSend;
   final Set<AiActionProposal> _consumed = {};
   bool _executing = false;
+  String? _lastPresentedChannelAlias;
+  List<AiMediaMatch> _lastPresentedChannelMatches = const [];
+
+  String _messageTextWithContext(AiMessage message) {
+    if (message.media.isEmpty) {
+      return message.text;
+    }
+    final context = message.media
+        .take(5)
+        .map(
+          (item) =>
+              '${item.title}${item.year == null ? '' : ' (${item.year})'} [${item.mediaType}]',
+        )
+        .join('; ');
+    return '${message.text}\nContext results: $context';
+  }
+
+  String? _catalogFollowUpTitle(List<AiMessage> history) {
+    if (history.length < 2) {
+      return null;
+    }
+    final latest = history.last;
+    if (latest.role != AiRole.user) {
+      return null;
+    }
+    final previous = history[history.length - 2];
+    if (previous.role != AiRole.assistant) {
+      return null;
+    }
+    final previousText = previous.text.toLowerCase();
+    if (!previousText.contains('catalog') ||
+        (!previousText.contains('specific title') &&
+            !previousText.contains('search') &&
+            !previousText.contains('title'))) {
+      return null;
+    }
+    return mavaeTitleQuery(latest.text) ?? _cleanFollowUpTitle(latest.text);
+  }
+
+  String? _cleanFollowUpTitle(String text) {
+    final compact = text.trim();
+    if (compact.length < 2 || compact.length > 200) {
+      return null;
+    }
+    final normalized = compact.toLowerCase();
+    if (normalized.startsWith('i gave you a title')) {
+      final stripped = compact
+          .replaceFirst(
+            RegExp(
+              r'''^i\s+gave\s+you\s+a\s+title\s*(?:it(?:'s|s|\s+is))?\s*''',
+              caseSensitive: false,
+            ),
+            '',
+          )
+          .trim();
+      return stripped.isEmpty ? null : stripped;
+    }
+    return null;
+  }
 
   static Map<String, dynamic> validatePlan(Map<String, dynamic> value) {
     final kind = value['kind'];
@@ -118,6 +228,89 @@ class MavaeAgentService implements AiService {
     }
     final key = connection.connectionKey;
     final history = request.messages;
+    final userText = history.last.text.trim();
+    final lowered = userText.toLowerCase();
+    if (_wantsResetChannelPreference(lowered)) {
+      await _clearChannelPreferences();
+      return const AiReply(
+        text:
+            'Done. I cleared your saved channel preferences for this profile. I will ask again when there are multiple channel matches.',
+      );
+    }
+    final help = _helpReply(userText);
+    if (help != null) {
+      return help;
+    }
+    if (_isBillingIntent(lowered)) {
+      return _billingStatusReply();
+    }
+    if (_isSupportRequestIntent(lowered)) {
+      return _supportRequestReply(userText);
+    }
+    final ordinal = await _resolveOrdinalSelection(history);
+    if (ordinal != null) {
+      return ordinal;
+    }
+    if (_isOpenPresentedChannelIntent(lowered)) {
+      if (_lastPresentedChannelMatches.isEmpty) {
+        return const AiReply(
+          text:
+              'I do not have a recent channel selection yet. Ask me to find a channel first.',
+        );
+      }
+      if (_lastPresentedChannelMatches.length > 1) {
+        return AiReply(
+          text:
+              'I still have multiple channel options. Say "play the first one" (or second/third) or tap a result.',
+          media: _lastPresentedChannelMatches,
+        );
+      }
+      final only = _lastPresentedChannelMatches.first;
+      return AiReply(
+        text: 'Got it. Tap Open Live TV source to tune ${only.title}.',
+        media: [only],
+      );
+    }
+    final explicitChannelQuery = _extractExplicitChannelQuery(userText);
+    if (explicitChannelQuery != null) {
+      return _channels(explicitChannelQuery, explicitPlay: true);
+    }
+    final explicitMusicQuery = _extractExplicitMusicQuery(userText);
+    if (explicitMusicQuery != null) {
+      return _music(explicitMusicQuery, 'any', explicitPlay: true);
+    }
+    if (_isSportsLookupIntent(lowered)) {
+      return _sportsLookup(
+        query: userText,
+        key: key,
+        connection: connection,
+      );
+    }
+    final catalogIntent = mavaeCatalogIntent(history.last.text);
+    if (catalogIntent.type == CatalogIntentType.explicitAvailability ||
+        catalogIntent.type == CatalogIntentType.catalogSearch) {
+      return catalog.search(
+        catalogIntent.query,
+        mediaType: catalogIntent.mediaType,
+        messages: history,
+        allowAssumptionPreamble: true,
+      );
+    }
+    if (catalogIntent.type == CatalogIntentType.ambiguous) {
+      return const AiReply(
+        text:
+            'I can search your catalog, but I need a specific title, franchise, or character first.',
+      );
+    }
+    final followUpTitle = _catalogFollowUpTitle(history);
+    if (followUpTitle != null) {
+      return catalog.search(
+        followUpTitle,
+        mediaType: 'all',
+        messages: history,
+        allowAssumptionPreamble: true,
+      );
+    }
     var start = history.length > 7 ? history.length - 7 : 0;
     while (start < history.length - 1 &&
         (history.skip(start).any((m) => m.text.length > 4000) ||
@@ -129,7 +322,7 @@ class MavaeAgentService implements AiService {
       'task': 'plan',
       'messages': [
         for (final m in history.skip(start))
-          {'role': m.role.name, 'text': m.text},
+          {'role': m.role.name, 'text': _messageTextWithContext(m)},
       ],
     };
     final data = _planSend != null
@@ -139,12 +332,30 @@ class MavaeAgentService implements AiService {
             payload,
             expectedConnection: key,
           );
-    if (data['mode'] != 'local_plan' ||
-        data['actionsEnabled'] != false ||
-        data['plan'] is! Map) {
+    final mode = data['mode']?.toString();
+    final actionsEnabled = data['actionsEnabled'];
+    final rawPlan = data['plan'];
+    final planMap = rawPlan is Map<String, dynamic>
+        ? rawPlan
+        : (rawPlan is Map ? Map<String, dynamic>.from(rawPlan) : null);
+    if (planMap == null) {
+      final answer = data['answer'];
+      if (answer is String &&
+          answer.trim().isNotEmpty &&
+          answer.length <= 60000) {
+        return AiReply(text: answer.trim());
+      }
       throw const FormatException('Planner response invalid.');
     }
-    final plan = validatePlan(Map<String, dynamic>.from(data['plan'] as Map));
+    final validMode =
+        mode == null ||
+        mode.isEmpty ||
+        mode == 'local_plan' ||
+        mode == 'local_chat';
+    if (!validMode || (actionsEnabled != null && actionsEnabled is! bool)) {
+      throw const FormatException('Planner response invalid.');
+    }
+    final plan = validatePlan(planMap);
     if (_planSend == null && connection.connectionKey != key) {
       throw StateError('Connection changed.');
     }
@@ -173,8 +384,13 @@ class MavaeAgentService implements AiService {
     }
   }
 
-  Future<AiReply> _music(String query, String category) async {
-    final tracks = await MusicService().loadLibraryCache(profileId);
+  Future<AiReply> _music(
+    String query,
+    String category, {
+    bool explicitPlay = false,
+  }) async {
+    final tracks = await _musicLibraryLoader(profileId);
+    final config = await _musicConfigLoader(profileId);
     bool matches(MusicTrack t) {
       final haystack = switch (category) {
         'artist' => t.artist,
@@ -186,10 +402,47 @@ class MavaeAgentService implements AiService {
     }
 
     final found = tracks.where(matches).toList();
+    if (tracks.isEmpty) {
+      return const AiReply(
+        text:
+            'No cached music library is available for this profile. Open Music and load the library, then retry.',
+      );
+    }
+    if (config == null && found.isEmpty) {
+      return const AiReply(
+        text:
+            'I found matches in your cached music library, but the music server is not connected right now. Open Music to reconnect and start playback.',
+      );
+    }
+    if (explicitPlay && found.length == 1) {
+      final only = found.first;
+      final connectivity = config == null
+          ? ' Playback may require reconnecting Music first.'
+          : '';
+      return AiReply(
+        text:
+            'I found one strong match: ${only.title} by ${only.artist}. Tap Open Music to start playback.$connectivity',
+        media: [
+          AiMediaMatch(
+            sourceId: 'music-cache',
+            sourceName: 'Cached music library',
+            mediaId: only.id,
+            title: only.title,
+            mediaType: 'music',
+            cachedAt: DateTime.fromMillisecondsSinceEpoch(0),
+            year: only.year,
+            overview:
+                '${only.artist} • ${only.album.isEmpty ? "Unknown album" : only.album}',
+            genres: [
+              if (only.genre != null && only.genre!.isNotEmpty) only.genre!,
+            ],
+          ),
+        ],
+      );
+    }
     return AiReply(
-      text: tracks.isEmpty
-          ? 'No cached music library is available for this profile. Open Music and load the library, then retry.'
-          : 'Found ${found.length} matching track(s) in the cached music library: ${found.take(12).map((t) => '${t.title} by ${t.artist}').join('; ')}. Artist/album searches return matching tracks; this does not check live server availability.',
+      text:
+          'Found ${found.length} matching track(s) in the cached music library: ${found.take(12).map((t) => '${t.title} by ${t.artist}').join('; ')}.',
       media: [
         for (final t in found.take(12))
           AiMediaMatch(
@@ -208,8 +461,496 @@ class MavaeAgentService implements AiService {
     );
   }
 
-  Future<AiReply> _channels(String query) async {
-    final sources = await HomePreferences().liveTvSources(profileId);
+  Future<AiReply> _channels(String query, {bool explicitPlay = false}) async {
+    final lookup = await _findChannelCards(query, limit: 12);
+    final cards = lookup.cards;
+    final failed = lookup.failed;
+    if (cards.isEmpty) {
+      return AiReply(
+        text:
+            'No matching channels were found.${failed.isEmpty ? '' : '\nCould not check: ${failed.join(', ')}.'}',
+      );
+    }
+    if (explicitPlay) {
+      final alias = _normalizedSearchAlias(query);
+      final preferred = await _preferredChannelMatch(alias, cards);
+      if (preferred != null) {
+        return AiReply(
+          text:
+              'Using your saved preference for "$query": ${preferred.title}. Tap Open Live TV source to tune now.',
+          media: [preferred],
+        );
+      }
+      if (cards.length == 1) {
+        return AiReply(
+          text:
+              'I found ${cards.first.title}. Tap Open Live TV source to tune now.',
+          media: [cards.first],
+        );
+      }
+      _lastPresentedChannelAlias = alias;
+      _lastPresentedChannelMatches = cards.take(8).toList();
+      return AiReply(
+        text:
+            'I found ${cards.length} channel matches for "$query". Say "play the first one" or tap a result.',
+        media: cards.take(8).toList(),
+      );
+    }
+    return AiReply(
+      text:
+          'Found ${cards.length} displayed channel match(es): ${cards.map((c) => c.title).join('; ')}. Showing at most 12.'
+          '${failed.isEmpty ? '' : '\nCould not check: ${failed.join(', ')}.'}',
+      media: cards,
+    );
+  }
+
+  Future<AiReply> _sportsLookup({
+    required String query,
+    required String key,
+    required DeviceConnection connection,
+  }) async {
+    final sender = _sportsSend;
+    final payload = <String, dynamic>{'query': query, 'timeZone': _localTimeZone()};
+    final data = sender != null
+        ? await sender(payload)
+        : await connection.postDevice(
+            '/api/device/ai/sports',
+            payload,
+            expectedConnection: key,
+          );
+    final summary = data['summary']?.toString().trim();
+    final eventsRaw = data['events'];
+    final events = eventsRaw is List ? eventsRaw.cast<dynamic>() : const <dynamic>[];
+    final sourceTitles = <String>[];
+    final sourceRaw = data['sources'];
+    if (sourceRaw is List) {
+      for (final source in sourceRaw.take(3)) {
+        if (source is Map && source['title'] is String) {
+          final title = (source['title'] as String).trim();
+          if (title.isNotEmpty) {
+            sourceTitles.add(title);
+          }
+        }
+      }
+    }
+    final broadcasters = <String>[];
+    for (final event in events) {
+      if (event is! Map) continue;
+      final eventBroadcasters = event['broadcasters'];
+      if (eventBroadcasters is! List) continue;
+      for (final broadcaster in eventBroadcasters) {
+        final value = broadcaster?.toString().trim();
+        if (value != null && value.isNotEmpty && !broadcasters.contains(value)) {
+          broadcasters.add(value);
+        }
+      }
+    }
+    final matchedChannels = <AiMediaMatch>[];
+    final seen = <String>{};
+    for (final broadcaster in broadcasters.take(5)) {
+      final result = await _findChannelCards(broadcaster, limit: 4);
+      for (final channel in result.cards) {
+        final dedupe = '${channel.sourceId}|${channel.mediaId}';
+        if (seen.add(dedupe)) {
+          matchedChannels.add(channel);
+        }
+      }
+    }
+    if (matchedChannels.isNotEmpty) {
+      _lastPresentedChannelAlias = _normalizedSearchAlias(
+        broadcasters.isNotEmpty ? broadcasters.first : query,
+      );
+      _lastPresentedChannelMatches = matchedChannels.take(8).toList();
+    }
+    final baseSummary = (summary == null || summary.isEmpty)
+        ? 'I checked the latest available sports listings for your request.'
+        : summary;
+    final sourceText = sourceTitles.isEmpty
+        ? ''
+        : '\nSources: ${sourceTitles.join('; ')}.';
+    if (matchedChannels.isEmpty) {
+      return AiReply(
+        text:
+            '$baseSummary\nI could not match a broadcaster to an enabled channel yet. Ask me to search channels directly by network name.$sourceText',
+      );
+    }
+    return AiReply(
+      text:
+          '$baseSummary\nMatched channel options: ${matchedChannels.take(6).map((c) => c.title).join('; ')}. '
+          'Say "play the first one" or "open that channel" to continue.$sourceText',
+      media: matchedChannels.take(8).toList(),
+    );
+  }
+
+  static Future<AccountSnapshot?> _defaultBillingSnapshotLoader(
+    int profileId,
+  ) async {
+    final controller = HouseholdBillingController();
+    try {
+      await controller.load();
+      return controller.snapshot;
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  bool _isBillingIntent(String lowered) {
+    return lowered.contains('bill') ||
+        lowered.contains('invoice') ||
+        lowered.contains('balance') ||
+        lowered.contains('owe') ||
+        lowered.contains('due');
+  }
+
+  bool _isSupportRequestIntent(String lowered) {
+    return lowered.contains('request') &&
+        (lowered.contains('status') ||
+            lowered.contains('update') ||
+            lowered.contains('added') ||
+            lowered.contains('ticket'));
+  }
+
+  bool _isSportsLookupIntent(String lowered) {
+    final sportsHints = [
+      'game',
+      'match',
+      'tipoff',
+      'kickoff',
+      'schedule',
+      'who do',
+      'when do',
+      'what channel',
+      'sports',
+      'tonight',
+      'today',
+      'nba',
+      'nfl',
+      'mlb',
+      'nhl',
+      'ncaa',
+      'soccer',
+      'football',
+      'basketball',
+      'baseball',
+      'hockey',
+    ];
+    return sportsHints.any(lowered.contains) && !lowered.contains('song ');
+  }
+
+  bool _isOpenPresentedChannelIntent(String lowered) {
+    return lowered.contains('open that channel') ||
+        lowered.contains('open this channel') ||
+        lowered.contains('play that channel');
+  }
+
+  AiReply? _helpReply(String text) {
+    final lowered = text.toLowerCase();
+    if (!(lowered.contains('how') ||
+        lowered.contains('where') ||
+        lowered.contains('help') ||
+        lowered.startsWith('open '))) {
+      return null;
+    }
+    if (lowered.contains('music')) {
+      return AiReply(
+        text:
+            'Open Music from the home navigation. After it connects, you can browse artists/albums and start playback. If it says disconnected, reconnect first.',
+        media: [_appAction('Music', 'music')],
+      );
+    }
+    if (lowered.contains('guide') || lowered.contains('live tv')) {
+      return AiReply(
+        text:
+            'Open Live TV, then open Guide to browse channels and programs. Use Guide search to filter channels even while EPG is still loading.',
+        media: [_appAction('Live TV', 'channel')],
+      );
+    }
+    if (lowered.contains('bill') || lowered.contains('invoice')) {
+      return AiReply(
+        text:
+            'Open Account to view balance and invoices. You can also open Updates to check billing notifications.',
+        media: [
+          _appAction('Account', 'account'),
+          _appAction('Updates', 'updates'),
+        ],
+      );
+    }
+    if (lowered.contains('request')) {
+      return AiReply(
+        text:
+            'Open Updates to review your support requests and statuses. If there are multiple requests with similar names, I can help narrow them.',
+        media: [_appAction('Updates', 'updates')],
+      );
+    }
+    return null;
+  }
+
+  AiMediaMatch _appAction(String title, String type) {
+    return AiMediaMatch(
+      sourceId: 'app',
+      sourceName: 'MILLITOP TV',
+      mediaId: type,
+      title: title,
+      mediaType: type,
+      cachedAt: DateTime.now(),
+    );
+  }
+
+  Future<AiReply> _billingStatusReply() async {
+    try {
+      final snapshot = await _billingSnapshotLoader(profileId);
+      if (snapshot == null) {
+        return const AiReply(
+          text:
+              'I can’t access billing right now. Open Account and retry after it loads.',
+        );
+      }
+      if (!snapshot.linked) {
+        return const AiReply(
+          text: 'This profile is not linked to a billing account yet.',
+        );
+      }
+      if (snapshot.locked) {
+        return AiReply(
+          text:
+              'Your billing account is locked. Open Account to unlock and view invoice details.',
+          media: [_appAction('Account', 'account')],
+        );
+      }
+      if (!snapshot.financialAvailable) {
+        return AiReply(
+          text:
+              'Billing data is currently unavailable for this account. Open Account for status details.',
+          media: [_appAction('Account', 'account')],
+        );
+      }
+      final outstanding = snapshot.invoices
+          .where((i) => _amountAsDouble(i.remaining) > 0)
+          .toList();
+      if (outstanding.isEmpty) {
+        return AiReply(
+          text: 'Your account shows no payable outstanding invoices right now.',
+          media: [_appAction('Account', 'account')],
+        );
+      }
+      final summary = outstanding
+          .take(5)
+          .map((i) {
+            final due = i.dueDate ?? 'n/a';
+            return '${i.title} — ${i.remaining} ${i.currency.toUpperCase()} due $due';
+          })
+          .join('; ');
+      return AiReply(
+        text:
+            'I found ${outstanding.length} payable invoice(s): $summary. Open Account for full details.',
+        media: [_appAction('Account', 'account')],
+      );
+    } catch (_) {
+      return AiReply(
+        text:
+            'I could not read billing status right now. Open Account and retry.',
+        media: [_appAction('Account', 'account')],
+      );
+    }
+  }
+
+  Future<AiReply> _supportRequestReply(String userText) async {
+    final lowered = userText.toLowerCase();
+    final tokenized = lowered
+        .replaceAll(RegExp(r'[^a-z0-9 ]+'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((t) => t.length >= 3)
+        .where(
+          (t) => !{
+            'status',
+            'request',
+            'added',
+            'update',
+            'ticket',
+            'for',
+            'what',
+            'when',
+            'where',
+            'how',
+            'the',
+            'this',
+            'that',
+            'with',
+            'have',
+          }.contains(t),
+        )
+        .toSet();
+    try {
+      final page = await _supportRequestListLoader();
+      final items = page.items.where((item) {
+        if (tokenized.isEmpty) {
+          return true;
+        }
+        final haystack = '${item.id} ${item.title} ${item.status}'
+            .toLowerCase();
+        return tokenized.every((token) => haystack.contains(token));
+      }).toList();
+      if (items.isEmpty) {
+        return AiReply(
+          text:
+              'I did not find a matching support request in your current list.',
+          media: [_appAction('Updates', 'updates')],
+        );
+      }
+      final top = items
+          .take(4)
+          .map((item) {
+            final updated = item.updatedAt
+                .toLocal()
+                .toString()
+                .split('.')
+                .first;
+            return '#${item.id}: ${item.title} — ${item.status} (updated $updated)';
+          })
+          .join('; ');
+      return AiReply(
+        text:
+            'I found ${items.length} matching request(s): $top. Open Updates for the full request timeline.',
+        media: [_appAction('Updates', 'updates')],
+      );
+    } catch (_) {
+      return AiReply(
+        text:
+            'I could not read support request status right now. Open Updates and retry.',
+        media: [_appAction('Updates', 'updates')],
+      );
+    }
+  }
+
+  String? _extractExplicitMusicQuery(String text) {
+    final lowered = text.toLowerCase();
+    final imperative = RegExp(
+      r'^\s*(?:can you\s+|please\s+)?(?:play|listen to)\b',
+      caseSensitive: false,
+    );
+    if (!imperative.hasMatch(text) ||
+        lowered.contains('channel') ||
+        lowered.contains('live tv') ||
+        _looksLikeSportsScheduleQuestion(lowered) ||
+        lowered.contains(' tv')) {
+      return null;
+    }
+    final match = RegExp(
+      r'^\s*(?:can you\s+|please\s+)?(?:play|listen to)\s+(?:song\s+|track\s+)?(.+)$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final cleaned = _cleanIntentQuery(match?.group(1));
+    if (cleaned == null) {
+      return null;
+    }
+    return cleaned.replaceAll(RegExp(r'\s+by\s+', caseSensitive: false), ' ');
+  }
+
+  String? _extractExplicitChannelQuery(String text) {
+    final lowered = text.toLowerCase();
+    final imperative = RegExp(
+      r'^\s*(?:can you\s+|please\s+)?(?:play|watch|tune(?:\s+to)?|switch(?:\s+to)?|open|put on)\b',
+      caseSensitive: false,
+    );
+    if (!imperative.hasMatch(text)) {
+      return null;
+    }
+    final match = RegExp(
+      r'^\s*(?:can you\s+|please\s+)?(?:play|watch|tune(?:\s+to)?|switch(?:\s+to)?|open|put on)\s+(?:the\s+)?(?:channel\s+)?(.+)$',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final candidate = _cleanIntentQuery(match?.group(1));
+    if (candidate == null) {
+      return null;
+    }
+    final loweredCandidate = candidate.toLowerCase();
+    if (lowered.contains('song ') ||
+        lowered.contains('track ') ||
+        lowered.contains('artist ') ||
+        lowered.contains('album ') ||
+        loweredCandidate.contains(' by ')) {
+      return null;
+    }
+    return candidate;
+  }
+
+  bool _looksLikeSportsScheduleQuestion(String lowered) {
+    return (lowered.contains('play today') ||
+            lowered.contains('play tonight') ||
+            lowered.contains('game today') ||
+            lowered.contains('game tonight') ||
+            lowered.contains('schedule') ||
+            lowered.contains('kickoff') ||
+            lowered.contains('tipoff') ||
+            lowered.contains('what time')) &&
+        (lowered.contains('does ') ||
+            lowered.contains('do ') ||
+            lowered.contains('?'));
+  }
+
+  String? _cleanIntentQuery(String? input) {
+    if (input == null) {
+      return null;
+    }
+    final cleaned = input.trim().replaceAll(RegExp(r'[?.!]+$'), '');
+    return cleaned.isEmpty ? null : cleaned;
+  }
+
+  bool _wantsResetChannelPreference(String lowered) {
+    return lowered.contains('reset') &&
+        lowered.contains('channel') &&
+        lowered.contains('preference');
+  }
+
+  Future<AiReply?> _resolveOrdinalSelection(List<AiMessage> history) async {
+    final text = history.last.text.toLowerCase();
+    final rank = _ordinalRank(text);
+    if (rank == null || _lastPresentedChannelMatches.isEmpty) {
+      return null;
+    }
+    if (rank < 1 || rank > _lastPresentedChannelMatches.length) {
+      return AiReply(
+        text:
+            'I only have ${_lastPresentedChannelMatches.length} channel option(s) from your last search. Please pick one of those.',
+        media: _lastPresentedChannelMatches,
+      );
+    }
+    final chosen = _lastPresentedChannelMatches[rank - 1];
+    if (_lastPresentedChannelAlias != null) {
+      await _recordChannelPreference(_lastPresentedChannelAlias!, chosen);
+    }
+    return AiReply(
+      text: 'Got it. Tap Open Live TV source to tune ${chosen.title}.',
+      media: [chosen],
+    );
+  }
+
+  int? _ordinalRank(String text) {
+    if (text.contains('first') || text.contains('1st')) return 1;
+    if (text.contains('second') || text.contains('2nd')) return 2;
+    if (text.contains('third') || text.contains('3rd')) return 3;
+    if (text.contains('fourth') || text.contains('4th')) return 4;
+    return null;
+  }
+
+  String _normalizedSearchAlias(String query) {
+    return query
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9 ]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  String _localTimeZone() {
+    final zone = DateTime.now().timeZoneName.trim();
+    return zone.isEmpty ? 'UTC' : zone;
+  }
+
+  Future<_ChannelLookupOutcome> _findChannelCards(
+    String query, {
+    required int limit,
+  }) async {
+    final sources = await _liveTvSourcesLoader(profileId);
     final cards = <AiMediaMatch>[];
     final failed = <String>[];
     for (final source in sources) {
@@ -217,9 +958,9 @@ class MavaeAgentService implements AiService {
         continue;
       }
       try {
-        final list = await const LiveTvPlaylistService()
-            .loadFromSource(source)
-            .timeout(const Duration(seconds: 15));
+        final list = await _liveTvPlaylistLoader(
+          source,
+        ).timeout(const Duration(seconds: 15));
         for (final channel in list.channels) {
           if (AdultContent.isAdultLabel(channel.group) ||
               AdultContent.isAdultTitle(channel.title) ||
@@ -229,12 +970,15 @@ class MavaeAgentService implements AiService {
               )) {
             continue;
           }
-          if (cards.length < 12) {
+          if (cards.length < limit) {
+            final channelId = channel.tvgId?.trim().isNotEmpty == true
+                ? 'tvg:${channel.tvgId!.trim()}'
+                : 'name:${channel.title.toLowerCase()}';
             cards.add(
               AiMediaMatch(
                 sourceId: source.id,
                 sourceName: source.name,
-                mediaId: channel.title,
+                mediaId: channelId,
                 title: channel.title,
                 mediaType: 'channel',
                 cachedAt: DateTime.now(),
@@ -248,12 +992,72 @@ class MavaeAgentService implements AiService {
         failed.add(source.name);
       }
     }
-    return AiReply(
-      text:
-          'Found ${cards.length} displayed channel match(es): ${cards.map((c) => c.title).join('; ')}. Showing at most 12. Channel names/groups searched; program guide search and direct tuning are not connected in this client candidate.'
-          '${failed.isEmpty ? '' : '\nCould not check: ${failed.join(', ')}.'}',
-      media: cards,
-    );
+    return _ChannelLookupOutcome(cards: cards, failed: failed);
+  }
+
+  Future<Map<String, dynamic>> _loadChannelPreferenceStore() async {
+    final state = await HomePreferences().liveTvUiState(profileId);
+    final raw = state['mavaeChannelPreferences'];
+    if (raw is Map<String, dynamic>) {
+      return raw;
+    }
+    if (raw is Map) {
+      return Map<String, dynamic>.from(raw);
+    }
+    return <String, dynamic>{};
+  }
+
+  Future<void> _saveChannelPreferenceStore(Map<String, dynamic> prefs) async {
+    final state = await HomePreferences().liveTvUiState(profileId);
+    state['mavaeChannelPreferences'] = prefs;
+    await HomePreferences().saveLiveTvUiState(profileId, state);
+  }
+
+  Future<void> _clearChannelPreferences() async {
+    await _saveChannelPreferenceStore(<String, dynamic>{});
+  }
+
+  Future<void> _recordChannelPreference(
+    String alias,
+    AiMediaMatch chosen,
+  ) async {
+    final prefs = await _loadChannelPreferenceStore();
+    final aliasMap = (prefs[alias] is Map)
+        ? Map<String, dynamic>.from(prefs[alias] as Map)
+        : <String, dynamic>{};
+    final key = '${chosen.sourceId}|${chosen.mediaId}';
+    final current = (aliasMap[key] as num?)?.toInt() ?? 0;
+    aliasMap[key] = current + 1;
+    prefs[alias] = aliasMap;
+    await _saveChannelPreferenceStore(prefs);
+  }
+
+  Future<AiMediaMatch?> _preferredChannelMatch(
+    String alias,
+    List<AiMediaMatch> matches,
+  ) async {
+    final prefs = await _loadChannelPreferenceStore();
+    final aliasMapRaw = prefs[alias];
+    if (aliasMapRaw is! Map) {
+      return null;
+    }
+    final aliasMap = Map<String, dynamic>.from(aliasMapRaw);
+    AiMediaMatch? best;
+    var bestVotes = 0;
+    for (final match in matches) {
+      final key = '${match.sourceId}|${match.mediaId}';
+      final votes = (aliasMap[key] as num?)?.toInt() ?? 0;
+      if (votes > bestVotes) {
+        bestVotes = votes;
+        best = match;
+      }
+    }
+    return bestVotes >= 2 ? best : null;
+  }
+
+  double _amountAsDouble(String amount) {
+    final normalized = amount.replaceAll(RegExp(r'[^0-9.\-]'), '');
+    return double.tryParse(normalized) ?? 0;
   }
 
   String _stateKey() {

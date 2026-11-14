@@ -415,6 +415,44 @@ class HomePreferences {
         'home.appOrder.v1.$profile',
       ) ??
       [];
+
+  Future<Set<String>> hiddenApps(int profile) async =>
+      ((await SharedPreferences.getInstance()).getStringList(
+            'home.hiddenApps.v1.$profile',
+          ) ??
+          const <String>[])
+          .map((item) => item.trim())
+          .where((item) => item.isNotEmpty)
+          .toSet();
+
+  Future<void> setHiddenApps(int profile, Set<String> ids) async {
+    final values = ids
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (!await (await SharedPreferences.getInstance()).setStringList(
+      'home.hiddenApps.v1.$profile',
+      values,
+    )) {
+      throw StateError('Could not save hidden apps.');
+    }
+  }
+
+  Future<void> setAppHidden(int profile, String appId, bool hidden) async {
+    final id = appId.trim();
+    if (id.isEmpty) {
+      throw const FormatException('App ID cannot be empty.');
+    }
+    final values = await hiddenApps(profile);
+    if (hidden) {
+      values.add(id);
+    } else {
+      values.remove(id);
+    }
+    await setHiddenApps(profile, values);
+  }
   Future<void> saveOrder(int profile, List<String> ids) async {
     if (ids.toSet().length != ids.length) {
       throw ArgumentError('Duplicate tile IDs.');
@@ -918,6 +956,32 @@ class HomePreferences {
     return values;
   }
 
+  Future<Map<String, dynamic>?> liveTvProviderCatalog(int profile) async {
+    final raw = (await SharedPreferences.getInstance()).getString(
+      'home.liveTvProviderCatalog.v1.$profile',
+    );
+    if (raw == null || raw.trim().isEmpty) {
+      return null;
+    }
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw const FormatException('Live TV provider catalog is invalid.');
+    }
+    return Map<String, dynamic>.from(decoded);
+  }
+
+  Future<void> saveLiveTvProviderCatalog(
+    int profile,
+    Map<String, dynamic> payload,
+  ) async {
+    if (!await (await SharedPreferences.getInstance()).setString(
+      'home.liveTvProviderCatalog.v1.$profile',
+      jsonEncode(payload),
+    )) {
+      throw StateError('Could not save Live TV provider catalog.');
+    }
+  }
+
   Future<void> saveLiveTvSources(
     int profile,
     List<LiveTvSource> sources,
@@ -1224,6 +1288,63 @@ class HomePreferences {
     }
   }
 
+  Future<Map<String, dynamic>> mavaeVoiceSettings(int profile) async {
+    final raw = (await SharedPreferences.getInstance()).getString(
+      'home.mavaeVoiceSettings.v1.$profile',
+    );
+    if (raw == null || raw.trim().isEmpty) {
+      return const {
+        'speakResponses': false,
+        'speakSensitiveResponses': false,
+        'preferredVoiceId': null,
+        'preferredVoiceName': null,
+        'preferredVoiceLocale': null,
+        'speechRate': 0.48,
+        'speechVolume': 1.0,
+        'speechPitch': 1.0,
+      };
+    }
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw const FormatException('Mavae voice settings format is invalid.');
+    }
+    return <String, dynamic>{
+      'speakResponses': decoded['speakResponses'] == true,
+      'speakSensitiveResponses': decoded['speakSensitiveResponses'] == true,
+      'preferredVoiceId': decoded['preferredVoiceId']?.toString(),
+      'preferredVoiceName': decoded['preferredVoiceName']?.toString(),
+      'preferredVoiceLocale': decoded['preferredVoiceLocale']?.toString(),
+      'speechRate': double.tryParse(decoded['speechRate']?.toString() ?? ''),
+      'speechVolume': double.tryParse(decoded['speechVolume']?.toString() ?? ''),
+      'speechPitch': double.tryParse(decoded['speechPitch']?.toString() ?? ''),
+    };
+  }
+
+  Future<void> saveMavaeVoiceSettings(
+    int profile,
+    Map<String, dynamic> settings,
+  ) async {
+    final payload = {
+      'speakResponses': settings['speakResponses'] == true,
+      'speakSensitiveResponses': settings['speakSensitiveResponses'] == true,
+      'preferredVoiceId': settings['preferredVoiceId']?.toString(),
+      'preferredVoiceName': settings['preferredVoiceName']?.toString(),
+      'preferredVoiceLocale': settings['preferredVoiceLocale']?.toString(),
+      'speechRate': double.tryParse(settings['speechRate']?.toString() ?? ''),
+      'speechVolume': double.tryParse(
+        settings['speechVolume']?.toString() ?? '',
+      ),
+      'speechPitch': double.tryParse(settings['speechPitch']?.toString() ?? ''),
+    };
+    final encoded = jsonEncode(payload);
+    if (!await (await SharedPreferences.getInstance()).setString(
+      'home.mavaeVoiceSettings.v1.$profile',
+      encoded,
+    )) {
+      throw StateError('Could not save Mavae voice settings.');
+    }
+  }
+
   Future<List<LiveTvTmdbOverride>> liveTvTmdbOverrides(int profile) async {
     final raw = (await SharedPreferences.getInstance()).getString(
       'home.liveTvTmdbOverrides.v1.$profile',
@@ -1335,6 +1456,7 @@ class HomePreferences {
     return {
       'visualTheme': await visualTheme(profile),
       'appOrder': await order(profile),
+      'hiddenApps': (await hiddenApps(profile)).toList()..sort(),
       'recentChannels': (await liveTvRecentChannels(
         profile,
       )).map((item) => item.toJson()).toList(),
@@ -1427,6 +1549,19 @@ class HomePreferences {
         ids.add(value);
       }
       await saveOrder(profile, ids);
+    }
+
+    final hiddenAppsRaw = state['hiddenApps'];
+    if (hiddenAppsRaw is List) {
+      final values = <String>{};
+      for (final entry in hiddenAppsRaw) {
+        final id = entry.toString().trim();
+        if (id.isEmpty) {
+          continue;
+        }
+        values.add(id);
+      }
+      await setHiddenApps(profile, values);
     }
 
     final recentChannelsRaw = state['recentChannels'];
@@ -1851,6 +1986,7 @@ class HomePreferences {
       'youtube.v1.$profile',
       'youtube.pipedUrl.v1.$profile',
       'home.appOrder.v1.$profile',
+      'home.hiddenApps.v1.$profile',
       'home.sleepUrl.v1.$profile',
       'home.sleepSoundsPreset.v1.$profile',
       'home.sleepSoundsVolume.v1.$profile',

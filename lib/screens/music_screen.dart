@@ -1834,6 +1834,35 @@ class _MusicScreenState extends State<MusicScreen>
     await _load();
   }
 
+  Future<void> _disconnectMusicProfile({bool hideMusicApp = false}) async {
+    await _clearQueueAndStop();
+    try {
+      await music.clearConfig(widget.profileId);
+    } catch (_) {}
+    if (hideMusicApp) {
+      try {
+        await HomePreferences().setAppHidden(
+          widget.profileId,
+          'native:music',
+          true,
+        );
+      } catch (_) {}
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      config = null;
+      client = null;
+      status = hideMusicApp
+          ? 'Music was disconnected and hidden for this profile.'
+          : 'Music profile disconnected.';
+      error = '';
+      loading = false;
+    });
+    await _syncProfileState();
+  }
+
   Future<void> _search(String text) async {
     final nav = client;
     if (nav == null) {
@@ -5843,6 +5872,40 @@ class _MusicScreenState extends State<MusicScreen>
                       icon: const Icon(Icons.link),
                       label: Text(busy ? 'Connecting...' : 'Connect music'),
                     ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: busy
+                              ? null
+                              : () => unawaited(_exitToAppHome()),
+                          icon: const Icon(Icons.arrow_back),
+                          label: const Text('Back to home'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: busy
+                              ? null
+                              : () => unawaited(_disconnectMusicProfile()),
+                          icon: const Icon(Icons.link_off),
+                          label: const Text('Disconnect saved login'),
+                        ),
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => unawaited(
+                                  _disconnectMusicProfile(hideMusicApp: true),
+                                ),
+                          child: const Text('Disconnect and hide Music app'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Hidden Music can be restored later from App settings.',
+                      style: TextStyle(color: Colors.white70),
+                    ),
                   ],
                 ),
               ),
@@ -8090,12 +8153,7 @@ class _MusicScreenState extends State<MusicScreen>
               tooltip: 'Disconnect music profile',
               onPressed: config == null
                   ? null
-                  : () {
-                      setState(() {
-                        config = null;
-                        client = null;
-                      });
-                    },
+                  : () => unawaited(_disconnectMusicProfile()),
               icon: const Icon(Icons.person_outline),
             ),
           ],

@@ -12,6 +12,7 @@ import { registerListeningSessionRoutes } from './listening-session-routes.mjs';
 import { registerDvrRoutes } from './dvr-routes.mjs';
 import { DvrRecorder, DvrSigner } from './dvr-recorder.mjs';
 import { PgDvrStore } from './dvr-store.mjs';
+import { registerAiRoutes } from './ai-routes.mjs';
 import { registerTelemetryRoutes } from './telemetry-routes.mjs';
 import { PgTelemetryStore } from './telemetry-store.mjs';
 import express from 'express';
@@ -369,6 +370,7 @@ registerTmdbDiscoveryRoutes(app,tmdbDiscovery);
 
 registerMessageRoutes(app, pool);
 registerUpdateRoutes(app, pool);
+registerAiRoutes(app, pool);
 registerListeningSessionRoutes(
   app,
   pool,

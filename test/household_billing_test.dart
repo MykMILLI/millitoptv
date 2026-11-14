@@ -6,6 +6,7 @@ import 'package:millitop_tv/services/billing_models.dart';
 import 'package:millitop_tv/services/household_billing.dart';
 import 'package:millitop_tv/services/billing_checkout.dart';
 import 'package:millitop_tv/screens/customer_account_panel.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Map<String, dynamic> snapshot() => {
   'linked': true,
@@ -174,6 +175,9 @@ class FakeCheckout implements BillingCheckout {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
   test('minor units format without floating point or currency mixing', () {
     expect(formatBillingMoney('USD', '7500'), 'USD 75.00');
     expect(formatBillingMoney('JPY', '7500'), 'JPY 7500');
@@ -423,6 +427,83 @@ void main() {
       expect(find.textContaining('has not been linked'), findsOneWidget);
       expect(find.text('Pay invoice on Square'), findsNothing);
       expect(find.byType(DropdownButton), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      c.dispose();
+    },
+    timeout: const Timeout(Duration(seconds: 20)),
+  );
+  testWidgets(
+    'new unpaid invoice opens a single modal with pay/view/later actions',
+    (tester) async {
+      final checkout = FakeCheckout();
+      final c = HouseholdBillingController(gateway: FakeBilling());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: CustomerAccountPanel(
+                profileId: 1,
+                controller: c,
+                checkout: checkout,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('New bill available'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Pay now'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('View bill'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Later'));
+      await tester.pumpAndSettle();
+      expect(find.text('New bill available'), findsNothing);
+      expect(find.textContaining('New bill:'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      c.dispose();
+    },
+    timeout: const Timeout(Duration(seconds: 20)),
+  );
+  testWidgets(
+    'closing bill modal acknowledges invoice and prevents duplicate modal',
+    (tester) async {
+      final checkout = FakeCheckout();
+      final c = HouseholdBillingController(gateway: FakeBilling());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: CustomerAccountPanel(
+                profileId: 1,
+                controller: c,
+                checkout: checkout,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('New bill available'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('New bill:'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('billing-refresh')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('New bill available'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       c.dispose();
     },

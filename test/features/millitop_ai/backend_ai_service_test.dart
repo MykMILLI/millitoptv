@@ -67,9 +67,23 @@ void main() {
       ),
     );
   });
-  test('unexpected response capabilities are rejected', () async {
+  test('invalid response shape is rejected', () async {
     final service = BackendAiService(
-      send: (_) async => {...validReply(), 'actionsEnabled': true},
+      send: (_) async => {...validReply(), 'actionsEnabled': 'yes'},
+    );
+    await expectLater(
+      service.reply(
+        AiRequest(
+          profileId: 'p',
+          messages: [const AiMessage(role: AiRole.user, text: 'Hello')],
+        ),
+      ),
+      throwsFormatException,
+    );
+  });
+  test('unsupported mode is rejected', () async {
+    final service = BackendAiService(
+      send: (_) async => {...validReply(), 'mode': 'tool_exec'},
     );
     await expectLater(
       service.reply(

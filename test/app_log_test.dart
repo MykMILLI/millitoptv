@@ -27,6 +27,10 @@ void main() {
       'http://h/movie/***/***/123.mp4',
     );
     expect(
+      AppLog.redact('https://infolink.me/api/list/alice/secret/m3u8/livetv'),
+      'https://infolink.me/api/list/***/***/m3u8/livetv',
+    );
+    expect(
       AppLog.redact('/Videos/1/stream?static=true&api_key=abc123'),
       '/Videos/1/stream?static=true&api_key=***',
     );

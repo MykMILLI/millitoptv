@@ -37,6 +37,7 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
   String? syncError;
   bool pairing = false;
   String? pairingError;
+  int _themeSelectionGeneration = 0;
 
   DeviceConnection get connection => DeviceConnection.instance;
 
@@ -439,10 +440,14 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
   }
 
   Future<void> _selectProfile(HouseholdProfile profile) async {
+    final generation = ++_themeSelectionGeneration;
     final prefs = HomePreferences();
     final themeId = MillitopThemeController.fromStorage(
       await prefs.visualTheme(profile.id),
     );
+    if (!mounted || generation != _themeSelectionGeneration) {
+      return;
+    }
     MillitopThemeController.instance.setTheme(themeId);
     if (mounted) {
       setState(() => selected = profile);
