@@ -10,6 +10,9 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 
+// Family Home Hub "home screen" (override at build time with VITE_HOMEHUB_HOME_SCREEN_URL).
+const HOMEHUB_HOME_SCREEN_URL = import.meta.env?.VITE_HOMEHUB_HOME_SCREEN_URL || 'https://hub.millitop.net/home-screen';
+
 const TOKEN_STORAGE_KEY = 'millitop.dashboard.admin.token';
 const EMAIL_STORAGE_KEY = 'millitop.dashboard.admin.email';
 const DASHBOARD_THEME_STORAGE_KEY = 'millitop.dashboard.admin.theme';
@@ -219,6 +222,7 @@ function App() {
           <div className="brand">MILLITOP TV</div>
           <h1>Dashboard sign-in</h1>
           <p>Authorized administrators only.</p>
+          <p><a href={HOMEHUB_HOME_SCREEN_URL}>← Back to the family Home Screen</a></p>
 
           <form onSubmit={login}>
             <label>Email
@@ -280,7 +284,7 @@ function App() {
         <button className="secondary" onClick={()=>{clearSession();setError('');setPage('overview');}}>Sign out</button>
       </div>
     </aside>
-    <div className="workspace-shell"><header className="workspace-header"><div><h1>{navigation.find(([id])=>id===page)?.[1]}</h1><p>{page==='billing'?'Square customer links, account access and project progress':'Millitop TV administration'}</p></div><button className="secondary" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh summary</button></header>
+    <div className="workspace-shell"><header className="workspace-header"><div><h1>{navigation.find(([id])=>id===page)?.[1]}</h1><p>{page==='billing'?'Square customer links, account access and project progress':'Millitop TV administration'}</p></div><div className="workspace-header-actions"><button className="secondary" onClick={()=>window.location.assign(HOMEHUB_HOME_SCREEN_URL)} title="Back to the family Home Screen">🏠 Home Screen</button><button className="secondary" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh summary</button></div></header>
     <main id="workspace" className="workspace" tabIndex={-1}>
       {error&&<div role="alert" className="error">{error}</div>}
       {page==='overview'&&<div className="page-stack">      <section className="stats">

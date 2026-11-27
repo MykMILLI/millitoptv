@@ -606,3 +606,6 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
     grid-template-columns: 1fr;
   }
 }
+
+.workspace-header-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:760px){.workspace-header-actions>button{font-size:12px;padding:10px}}
