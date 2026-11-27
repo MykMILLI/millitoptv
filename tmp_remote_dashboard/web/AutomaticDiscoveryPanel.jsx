@@ -1,0 +1,10 @@
+import React,{useEffect,useState} from 'react';
+export default function AutomaticDiscoveryPanel({request,token}){
+ const [status,S]=useState(null),[error,E]=useState(''),[busy,B]=useState(false);
+ async function load(){S(await request('/api/admin/discovery/status'));}
+ useEffect(()=>{let active=true;const refresh=async()=>{try{const s=await request('/api/admin/discovery/status');if(active){S(s);E('');}}catch(e){if(active)E(e.message);}};refresh();const t=setInterval(refresh,15000);return()=>{active=false;clearInterval(t);};},[token]);
+ async function act(path,body){B(true);E('');try{await request(path,{method:'POST',body:JSON.stringify(body)});await load();}catch(e){E(e.message);}finally{B(false);}}
+ return <section className="panel"><h2>Automatic TMDB discovery</h2><p>Popular movies, popular shows and weekly movie trends refresh centrally every six hours. Only provider-listed official YouTube trailers are selected. Cached results expire after 48 hours.</p>{error&&<p role="alert">{error}</p>}
+ {status&&<><p>{status.enabled?'Enabled':'Disabled'} · {status.refreshing?'Refreshing…':status.stale?'Cached / awaiting refresh':'Current'} · {status.count} suggestions</p><p>Last successful refresh: {status.lastSuccess?new Date(status.lastSuccess).toLocaleString():'Not yet'}</p>{status.lastError&&<p role="alert">{status.lastError}</p>}<p>Language: {status.language}. Adult-flagged titles are excluded, but this is not a child-safety guarantee.</p><button disabled={busy||status.refreshing||!status.enabled} onClick={()=>act('/api/admin/discovery/refresh',{})}>Refresh now</button><button className="secondary" disabled={busy} onClick={()=>{if(window.confirm(status.enabled?'Disable automatic Discover?':'Enable automatic Discover?'))act('/api/admin/discovery/enabled',{enabled:!status.enabled});}}>{status.enabled?'Disable automatic feed':'Enable automatic feed'}</button><p>{status.notice}</p></>}
+ <p>Manual suggestions below are optional additions, not a maintenance requirement. The API credential is kept in the existing server-only secret mount and is never returned here.</p></section>;
+}

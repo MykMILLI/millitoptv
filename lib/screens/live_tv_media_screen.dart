@@ -1,3 +1,4 @@
+import 'package:millitop_tv/services/android_tv_platform.dart';
 // ignore_for_file: deprecated_member_use, use_build_context_synchronously, prefer_collection_literals, unnecessary_brace_in_string_interps, unnecessary_string_interpolations
 
 // ignore_for_file: unused_element
@@ -24,6 +25,7 @@ import '../services/home_preferences.dart';
 import '../services/jellyfin_client.dart';
 import '../services/live_tv_control.dart';
 import '../services/live_tv_playlist.dart';
+import '../services/m3u_series_grouping.dart';
 import '../services/playback_performance.dart';
 import '../services/pip_playback.dart';
 import '../services/playlist_playback.dart';
@@ -35,6 +37,7 @@ import '../services/app_log.dart';
 import 'jellyfin_connect_screen.dart';
 import 'diagnostics_screen.dart';
 import 'media_home_view.dart';
+import '../widgets/tv_media_title_dialog.dart';
 import 'playlists_screen.dart';
 import 'sleep_mode_panel.dart';
 import '../services/subtitle_provider_service.dart';
@@ -392,6 +395,32 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
   final search = TextEditingController();
   final searchFocus = FocusNode();
   final Map<LiveTvMediaItem, _MediaItemSourceOrigin> mediaItemOrigins = {};
+  final Map<String, LiveTvSeriesDetails> _m3uSeriesDetails = {};
+  final Map<String, String> _m3uLegacyParents = {};
+  Future<void>? _metadataProfileSync;
+
+  List<LiveTvMediaItem> _groupSourceSeries(
+    LiveTvSource sourceItem,
+    List<LiveTvMediaItem> values,
+  ) {
+    if (!sourceItem.isM3u) return values;
+    final grouped = groupM3uSeries(sourceItem.id, values);
+    for (final entry in grouped.details.entries) {
+      _m3uSeriesDetails['${sourceItem.id}|${entry.key}'] = entry.value;
+    }
+    for (final entry in grouped.legacyParents.entries) {
+      _m3uLegacyParents['${sourceItem.id}|${entry.key}'] = entry.value;
+    }
+    for (final item in grouped.items) {
+      mediaItemOrigins[item] = _MediaItemSourceOrigin(
+        sourceId: sourceItem.id,
+        sourceName: sourceItem.name,
+        source: sourceItem,
+      );
+    }
+    return grouped.items;
+  }
+
   List<LiveTvSource> sources = [];
   final Map<String, _ManagedCatalogLibrary> managedCatalogBySourceId = {};
   late final MediaCatalogCache catalogCache =
@@ -1007,7 +1036,10 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         'Dashboard library catalog refresh failed',
         error: error,
         stackTrace: stack,
-        details: {'profileId': profileId, 'hasVersion': managedCatalogVersion != null},
+        details: {
+          'profileId': profileId,
+          'hasVersion': managedCatalogVersion != null,
+        },
       );
       return false;
     }
@@ -1229,6 +1261,31 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     });
   }
 
+  Future<List<List<LiveTvSource>>> _discoverCatalogSources({
+    bool forceRefresh = false,
+  }) async {
+    final watch = Stopwatch()..start();
+    final List<List<LiveTvSource>> result;
+    if (AndroidTvPlatform.instance.isTv) {
+      result = await Future.wait([
+        _configuredSources(),
+        _managedSources(widget.profileId, preferCache: !forceRefresh),
+        _jellyfinSources(),
+      ]);
+      AppLog.event(
+        'tv.catalog.discovery',
+        props: {'ms': watch.elapsedMilliseconds},
+      );
+    } else {
+      result = [
+        await _configuredSources(),
+        await _managedSources(widget.profileId, preferCache: !forceRefresh),
+        await _jellyfinSources(),
+      ];
+    }
+    return result;
+  }
+
   Future<void> _initialize() async {
     try {
       // Profile sync (history, favorites, playlists, TMDB key) runs alongside
@@ -1259,6 +1316,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           });
         }
       });
+      _metadataProfileSync = profileSync;
       playbackPerformance = await HomePreferences().playbackPerformance(
         widget.profileId,
       );
@@ -1267,10 +1325,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         'screen.view',
         props: {'screen': 'movies_series', 'adultVisible': showAdult},
       );
-      final configuredSources = await _configuredSources();
-      final managedSources = await _managedSources(widget.profileId);
-      final jellyfinSources = await _jellyfinSources();
-      sources = [...configuredSources, ...managedSources, ...jellyfinSources];
+      final sourceGroups = await _discoverCatalogSources();
+      sources = sourceGroups.expand((group) => group).toList();
       unawaited(_loadJellyfinHome());
       history = await HomePreferences().liveTvRecentMedia(widget.profileId);
       favorites = await HomePreferences().liveTvFavorites(widget.profileId);
@@ -1338,6 +1394,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     final nextAdultMovies = <LiveTvMediaItem>[];
     final nextAdultSeries = <LiveTvMediaItem>[];
     mediaItemOrigins.clear();
+    _m3uSeriesDetails.clear();
+    _m3uLegacyParents.clear();
     for (var i = 0; i < activeSources.length; i++) {
       final sourceItem = activeSources[i];
       final origin = _MediaItemSourceOrigin(
@@ -1354,7 +1412,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           mergedMovies.add(item);
         }
       }
-      for (final item in seriesBySource[i]) {
+      for (final item in _groupSourceSeries(sourceItem, seriesBySource[i])) {
         mediaItemOrigins[item] = origin;
         if (adultSource || AdultContent.isAdult(item)) {
           nextAdultSeries.add(item);
@@ -1461,6 +1519,26 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       return;
     }
     final generation = ++catalogLoadGeneration;
+    final tvMode = AndroidTvPlatform.instance.isTv;
+    final openWatch = Stopwatch()..start();
+    Timer? tvPublishTimer;
+    bool tvFirstPublished = false;
+    void recordFirstAvailable() {
+      if (tvMode &&
+          !tvFirstPublished &&
+          (movies.isNotEmpty || series.isNotEmpty)) {
+        tvFirstPublished = true;
+        AppLog.event(
+          'tv.catalog.first_available',
+          props: {
+            'ms': openWatch.elapsedMilliseconds,
+            'movies': movies.length,
+            'series': series.length,
+          },
+        );
+      }
+    }
+
     setState(() {
       error = '';
       checkingForCatalogUpdates = false;
@@ -1475,24 +1553,18 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       }
     });
     try {
-      final configuredSources = await _configuredSources();
-      final managedSources = await _managedSources(
-        widget.profileId,
-        preferCache: !forceRefresh,
+      final sourceGroups = await _discoverCatalogSources(
+        forceRefresh: forceRefresh,
       );
       if (!mounted || generation != catalogLoadGeneration) {
         return;
       }
-      final jellyfinSources = await _jellyfinSources();
       if (forceRefresh) {
         jellyfinLibraryFetches.clear();
         unawaited(_loadJellyfinHome());
       }
-      if (!mounted || generation != catalogLoadGeneration) {
-        return;
-      }
       final previousSourceId = source?.id;
-      sources = [...configuredSources, ...managedSources, ...jellyfinSources];
+      sources = sourceGroups.expand((group) => group).toList();
       unawaited(
         catalogCache.retainSources(
           widget.profileId,
@@ -1565,6 +1637,29 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       final failures = <String>[];
       Object? firstFailure;
       StackTrace? firstFailureStack;
+      void scheduleTvProgress() {
+        if (!tvMode || tvPublishTimer != null) {
+          return;
+        }
+        tvPublishTimer = Timer(const Duration(milliseconds: 80), () {
+          tvPublishTimer = null;
+          if (!mounted ||
+              generation != catalogLoadGeneration ||
+              (moviesBySource.every((items) => items.isEmpty) &&
+                  seriesBySource.every((items) => items.isEmpty))) {
+            return;
+          }
+          setState(() {
+            _applyCatalog(activeSources, moviesBySource, seriesBySource);
+            loading = false;
+            checkingForCatalogUpdates = true;
+            status =
+                'Available titles are ready. Remaining libraries are loading...';
+          });
+          recordFirstAvailable();
+        });
+      }
+
       Future<void> loadOne(int i) async {
         final activeSource = activeSources[i];
         final entry = cached[activeSource.id];
@@ -1579,11 +1674,14 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
             entry?.series ?? const [],
           );
           enrichQueue[i] = entry == null ? null : _idsOf(entry);
+          scheduleTvProgress();
           return;
         }
         if (entry != null && !forceRefresh) {
           moviesBySource[i] = entry.movies;
           seriesBySource[i] = entry.series;
+          enrichQueue[i] = _idsOf(entry);
+          scheduleTvProgress();
           return;
         }
         final watch = Stopwatch()..start();
@@ -1654,11 +1752,13 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         if (!failures.contains(activeSource.name)) {
           unsaved.add(i);
         }
+        scheduleTvProgress();
       }
 
       await Future.wait([
         for (var i = 0; i < activeSources.length; i++) loadOne(i),
       ]);
+      tvPublishTimer?.cancel();
       if (needsFetch.isNotEmpty) {
         AppLog.info(
           LogCategory.catalog,
@@ -1688,6 +1788,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
             : 'Loaded ${movies.length} movies and ${series.length} series. '
                   'Could not refresh: ${failures.join(', ')} (see Diagnostics).';
       });
+      recordFirstAvailable();
       // Save freshly downloaded lists right away so the next visit is instant
       // even if metadata enrichment is interrupted.
       for (final i in unsaved) {
@@ -1723,8 +1824,11 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         setState(() {
           loading = false;
           error = e.toString().replaceFirst('Bad state: ', '');
+          checkingForCatalogUpdates = false;
         });
       }
+    } finally {
+      tvPublishTimer?.cancel();
     }
   }
 
@@ -1909,6 +2013,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           // Offline or provider hiccup: keep showing the cached list.
         }
       }
+      await _metadataProfileSync;
+      if (stale()) return;
       final tmdbApiKey = await HomePreferences().tmdbApiKey(widget.profileId);
       if (tmdbApiKey.trim().isNotEmpty) {
         for (final i in enrichQueue.keys) {
@@ -1991,33 +2097,13 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     required String tmdbApiKey,
     required int maxItems,
   }) async {
-    if (known == null) {
-      final result = await service.enrichM3uMetadata(
-        items: items,
-        series: series,
-        tmdbApiKey: tmdbApiKey,
-        maxItems: maxItems,
-      );
-      return result;
-    }
-    final newIndexes = [
-      for (var i = 0; i < items.length; i++)
-        if (!known.contains(items[i].id)) i,
-    ];
-    if (newIndexes.isEmpty) {
-      return items;
-    }
-    final enriched = await service.enrichM3uMetadata(
-      items: [for (final i in newIndexes) items[i]],
+    // Missing metadata must be backfilled even for existing cached IDs.
+    return service.enrichM3uMetadata(
+      items: items,
       series: series,
       tmdbApiKey: tmdbApiKey,
       maxItems: maxItems,
     );
-    final updated = [...items];
-    for (var j = 0; j < newIndexes.length; j++) {
-      updated[newIndexes[j]] = enriched[j];
-    }
-    return updated;
   }
 
   Future<void> _tryAutoResume() async {
@@ -2039,7 +2125,14 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         return;
       }
       final catalog = saved.mediaType == 'series' ? series : movies;
-      final matches = catalog.where((v) => v.id == saved.mediaId);
+      final resolvedId =
+          _m3uLegacyParents['${saved.sourceId}|${saved.mediaId}'] ??
+          saved.mediaId;
+      final matches = catalog.where(
+        (v) =>
+            v.id == resolvedId &&
+            mediaItemOrigins[v]?.sourceId == saved.sourceId,
+      );
       if (matches.isEmpty) {
         throw StateError(
           '"${saved.title}" is no longer available from ${saved.sourceName}.',
@@ -2062,10 +2155,13 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     resumedInitial = true;
     final targetType = widget.initialMediaType?.toLowerCase();
     if (targetType == 'series') {
-      final match = [
-        ...series,
-        ...adultSeries,
-      ].where((item) => item.id == targetId).toList();
+      final match = [...series, ...adultSeries].where((item) {
+        final originId = mediaItemOrigins[item]?.sourceId;
+        return (widget.initialSourceId == null ||
+                widget.initialSourceId == originId) &&
+            (item.id == targetId ||
+                _m3uLegacyParents['$originId|$targetId'] == item.id);
+      }).toList();
       if (match.isNotEmpty) {
         await _openSeries(match.first);
       }
@@ -2983,7 +3079,11 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       return [vodHubItem(item)];
     }
     final selectedSource = foundSource.first;
-    var candidates = series;
+    var candidates = series
+        .where(
+          (entry) => mediaItemOrigins[entry]?.sourceId == selectedSource.id,
+        )
+        .toList();
     if (candidates.isEmpty || source?.id != selectedSource.id) {
       if (_isManagedSource(selectedSource)) {
         final managed = managedCatalogBySourceId[selectedSource.id];
@@ -2991,12 +3091,17 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
             ? const <LiveTvMediaItem>[]
             : List<LiveTvMediaItem>.from(managed.series);
       } else {
-        candidates = await _loadSeriesFor(selectedSource);
+        candidates = _groupSourceSeries(
+          selectedSource,
+          await _loadSeriesFor(selectedSource),
+        );
       }
     }
     LiveTvMediaItem? seriesItem;
     for (final candidate in candidates) {
       if (candidate.id == item.mediaId ||
+          candidate.id ==
+              _m3uLegacyParents['${selectedSource.id}|${item.mediaId}'] ||
           candidate.seriesId == item.mediaId ||
           candidate.title.toLowerCase() == item.title.toLowerCase()) {
         seriesItem = candidate;
@@ -3013,6 +3118,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           )
         : isJellyfinSourceId(selectedSource.id)
         ? await _jellyfinSeriesDetails(seriesItem)
+        : selectedSource.isM3u
+        ? _m3uSeriesDetails['${selectedSource.id}|${seriesItem.seriesId ?? seriesItem.id}']
         : await service.loadSeriesDetails(
             selectedSource,
             seriesItem.seriesId ?? seriesItem.id,
@@ -3317,7 +3424,11 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     if (switchedSource) {
       setState(() => source = selectedSource);
     }
-    var candidates = series;
+    var candidates = series
+        .where(
+          (entry) => mediaItemOrigins[entry]?.sourceId == selectedSource.id,
+        )
+        .toList();
     if (switchedSource || series.isEmpty) {
       if (_isManagedSource(selectedSource)) {
         final managed = managedCatalogBySourceId[selectedSource.id];
@@ -3325,11 +3436,19 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
             ? const <LiveTvMediaItem>[]
             : List<LiveTvMediaItem>.from(managed.series);
       } else {
-        candidates = await _loadSeriesFor(selectedSource);
+        candidates = _groupSourceSeries(
+          selectedSource,
+          await _loadSeriesFor(selectedSource),
+        );
       }
     }
     final match = candidates
-        .where((entry) => entry.id == item.mediaId)
+        .where(
+          (entry) =>
+              entry.id == item.mediaId ||
+              entry.id ==
+                  _m3uLegacyParents['${selectedSource.id}|${item.mediaId}'],
+        )
         .toList();
     if (match.isNotEmpty) {
       await _openSeries(match.first);
@@ -3355,7 +3474,56 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     await showSleepModeSheet(context, profileId: widget.profileId);
   }
 
-  Future<void> _showMediaDetails(LiveTvMediaItem item) async {
+  bool _tvTitleDialogOpen = false;
+
+  Future<void> _showTvTitleDetails(LiveTvMediaItem item) async {
+    if (_tvTitleDialogOpen || !mounted) {
+      return;
+    }
+    if (_libraryItemFromMedia(item) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This title changed during refresh. Select it again.'),
+        ),
+      );
+      return;
+    }
+    _tvTitleDialogOpen = true;
+    String? action;
+    try {
+      action = await showDialog<String>(
+        context: context,
+        builder: (_) => TvMediaTitleDialog(
+          title: item.title,
+          description: item.description,
+          isSeries: item.series,
+        ),
+      );
+    } finally {
+      _tvTitleDialogOpen = false;
+    }
+    if (!mounted) {
+      return;
+    }
+    if (action == 'play') {
+      if (item.series) {
+        await _openSeries(item);
+      } else {
+        await _openMovie(item);
+      }
+    } else if (action == 'metadata') {
+      await _showMediaDetails(item, fullMetadata: true);
+    }
+  }
+
+  Future<void> _showMediaDetails(
+    LiveTvMediaItem item, {
+    bool fullMetadata = false,
+  }) async {
+    if (AndroidTvPlatform.instance.isTv && !fullMetadata) {
+      await _showTvTitleDetails(item);
+      return;
+    }
     final libraryItem = _libraryItemFromMedia(item);
     if (libraryItem == null) {
       return;
@@ -4397,6 +4565,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           )
         : isJellyfinSourceId(origin.sourceId)
         ? await _jellyfinSeriesDetails(item)
+        : selected?.isM3u == true
+        ? _m3uSeriesDetails['${origin.sourceId}|${item.seriesId}']
         : await service.loadSeriesDetails(
             selected!,
             item.seriesId!,
@@ -5080,6 +5250,12 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
   }
 
   Future<void> _openSearchKeyboard() async {
+    // ANDROID_TV_INLINE_SEARCH: use the real field and the native TV IME.
+    if (AndroidTvPlatform.instance.isTv) {
+      searchFocus.requestFocus();
+      await SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+      return;
+    }
     final controller = TextEditingController(text: search.text);
     final value = await showDialog<String>(
       context: context,
@@ -5112,6 +5288,12 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
   }
 
   Future<void> _openVoiceSearch() async {
+    // ANDROID_TV_INLINE_SEARCH: use the real field and the native TV IME.
+    if (AndroidTvPlatform.instance.isTv) {
+      searchFocus.requestFocus();
+      await SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+      return;
+    }
     final controller = TextEditingController(text: search.text);
     final value = await showDialog<String>(
       context: context,
@@ -5307,8 +5489,13 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       badge: badge?.label,
       badgeColor: badge?.color,
       icon: item.series ? Icons.tv : Icons.movie_outlined,
-      onTap: () =>
-          unawaited(item.series ? _openSeries(item) : _showMediaDetails(item)),
+      onTap: () => unawaited(
+        AndroidTvPlatform.instance.isTv
+            ? _showMediaDetails(item)
+            : item.series
+            ? _openSeries(item)
+            : _showMediaDetails(item),
+      ),
       onMoreAt: (anchor) {
         final libraryItem = _libraryItemFromMedia(item);
         if (libraryItem == null) {
@@ -6800,32 +6987,34 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           }
           unawaited(_loadCatalog(forceRefresh: true));
         },
-        const SingleActivator(LogicalKeyboardKey.enter): () {
-          if (_isTextInputFocused) {
-            return;
-          }
-          final focused = focusedMediaId;
-          if (focused == null) {
-            return;
-          }
-          final match = items.where((item) => item.id == focused).toList();
-          if (match.isNotEmpty) {
-            unawaited(_showMediaDetails(match.first));
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.select): () {
-          if (_isTextInputFocused) {
-            return;
-          }
-          final focused = focusedMediaId;
-          if (focused == null) {
-            return;
-          }
-          final match = items.where((item) => item.id == focused).toList();
-          if (match.isNotEmpty) {
-            unawaited(_showMediaDetails(match.first));
-          }
-        },
+        if (!AndroidTvPlatform.instance.isTv)
+          const SingleActivator(LogicalKeyboardKey.enter): () {
+            if (_isTextInputFocused) {
+              return;
+            }
+            final focused = focusedMediaId;
+            if (focused == null) {
+              return;
+            }
+            final match = items.where((item) => item.id == focused).toList();
+            if (match.isNotEmpty) {
+              unawaited(_showMediaDetails(match.first));
+            }
+          },
+        if (!AndroidTvPlatform.instance.isTv)
+          const SingleActivator(LogicalKeyboardKey.select): () {
+            if (_isTextInputFocused) {
+              return;
+            }
+            final focused = focusedMediaId;
+            if (focused == null) {
+              return;
+            }
+            final match = items.where((item) => item.id == focused).toList();
+            if (match.isNotEmpty) {
+              unawaited(_showMediaDetails(match.first));
+            }
+          },
         const SingleActivator(LogicalKeyboardKey.slash): () {
           if (_isTextInputFocused) {
             return;

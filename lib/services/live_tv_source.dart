@@ -105,6 +105,7 @@ class LiveTvSource {
   final int? providerRevision;
   final String? providerHost;
   final bool managed;
+  final String? managedEpgTemplate;
 
   const LiveTvSource({
     required this.id,
@@ -121,6 +122,7 @@ class LiveTvSource {
     this.providerRevision,
     this.providerHost,
     this.managed = false,
+    this.managedEpgTemplate,
   });
 
   bool get isM3u => type == 'm3u';
@@ -141,6 +143,7 @@ class LiveTvSource {
     int? providerRevision,
     String? providerHost,
     bool? managed,
+    String? managedEpgTemplate,
   }) => LiveTvSource(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -156,6 +159,7 @@ class LiveTvSource {
     providerRevision: providerRevision ?? this.providerRevision,
     providerHost: providerHost ?? this.providerHost,
     managed: managed ?? this.managed,
+    managedEpgTemplate: managedEpgTemplate ?? this.managedEpgTemplate,
   );
 
   Map<String, dynamic> toJson() => {
@@ -173,6 +177,7 @@ class LiveTvSource {
     if (providerRevision != null) 'providerRevision': providerRevision,
     if (providerHost != null) 'providerHost': providerHost,
     if (managed) 'managed': true,
+    if (managedEpgTemplate != null) 'managedEpgTemplate': managedEpgTemplate,
   };
 
   factory LiveTvSource.fromJson(Map<String, dynamic> data) {
@@ -197,9 +202,7 @@ class LiveTvSource {
     final password = (data['password'] as String?)?.trim();
     final epgUrl = (data['epgUrl'] as String?)?.trim();
     final providerId = (data['providerId'] as String?)?.trim().toLowerCase();
-    final providerHost = (data['providerHost'] as String?)
-        ?.trim()
-        .toLowerCase();
+    final providerHost = (data['providerHost'] as String?)?.trim();
     final providerRevisionRaw = data['providerRevision'];
     final providerRevision = providerRevisionRaw is int
         ? providerRevisionRaw
@@ -249,6 +252,7 @@ class LiveTvSource {
           : null,
       providerHost: providerHost?.isNotEmpty == true ? providerHost : null,
       managed: managed,
+      managedEpgTemplate: data['managedEpgTemplate'] as String?,
     );
   }
 }
@@ -295,7 +299,7 @@ class LiveTvProviderDefinition {
       hosts: (data['hosts'] is List)
           ? List<String>.from(
               (data['hosts'] as List)
-                  .map((entry) => entry.toString().trim().toLowerCase())
+                  .map((entry) => entry.toString().trim())
                   .where((entry) => entry.isNotEmpty),
             )
           : const [],
@@ -345,8 +349,61 @@ String _renderProviderTemplate(
   required String password,
   int? page,
 }) {
-  return raw
-      .replaceAll('{host}', host)
+  var template = raw;
+  var hostValue = host.trim();
+
+  // A full URL is an explicitly selected base, including scheme and prefix.
+  // Bare legacy host values continue using the configured template scheme.
+  if (hostValue.contains('://')) {
+    final base = Uri.tryParse(hostValue);
+    if (base == null ||
+        !base.isAbsolute ||
+        base.host.isEmpty ||
+        base.userInfo.isNotEmpty ||
+        base.hasQuery ||
+        base.hasFragment ||
+        !const {'http', 'https'}.contains(base.scheme.toLowerCase())) {
+      throw const FormatException(
+        'Provider base URL must be HTTP or HTTPS without credentials, query, or fragment.',
+      );
+    }
+
+    final baseUrl = base.toString().replaceFirst(RegExp(r'/+$'), '');
+    final legacyPrefix = RegExp(r'^https?://\{host\}', caseSensitive: false);
+
+    if (template.contains('{baseUrl}')) {
+      template = template.replaceAll('{baseUrl}', baseUrl);
+    } else if (legacyPrefix.hasMatch(template)) {
+      template = template.replaceFirst(legacyPrefix, baseUrl);
+    } else if (template.contains('{host}')) {
+      throw const FormatException(
+        'Provider template must begin with an HTTP(S) {host} base.',
+      );
+    }
+
+    hostValue = base.authority;
+  } else {
+    if (hostValue.isEmpty ||
+        hostValue.contains('?') ||
+        hostValue.contains('#') ||
+        hostValue.contains('@')) {
+      throw const FormatException('Provider host is invalid.');
+    }
+
+    if (template.contains('{baseUrl}')) {
+      final base = Uri.tryParse('https://$hostValue');
+      if (base == null || base.host.isEmpty || base.userInfo.isNotEmpty) {
+        throw const FormatException('Provider host is invalid.');
+      }
+      template = template.replaceAll(
+        '{baseUrl}',
+        base.toString().replaceFirst(RegExp(r'/+$'), ''),
+      );
+    }
+  }
+
+  return template
+      .replaceAll('{host}', hostValue)
       .replaceAll('{username}', Uri.encodeComponent(username))
       .replaceAll('{password}', Uri.encodeComponent(password))
       .replaceAll('{page}', page?.toString() ?? '');
@@ -363,7 +420,7 @@ LiveTvSource buildManagedProviderSource({
   int? seriesStartPage,
   int? seriesEndPage,
 }) {
-  final normalizedHost = host.trim().toLowerCase();
+  final normalizedHost = host.trim();
   final user = username.trim();
   final pass = password.trim();
   if (normalizedHost.isEmpty || user.isEmpty || pass.isEmpty) {
@@ -402,6 +459,7 @@ LiveTvSource buildManagedProviderSource({
       providerRevision: providerRevision,
       providerHost: normalizedHost,
       managed: true,
+      managedEpgTemplate: epgTemplate,
     );
   }
   final liveTemplate = provider.templates['live']?.toString() ?? '';
@@ -462,5 +520,6 @@ LiveTvSource buildManagedProviderSource({
     providerRevision: providerRevision,
     providerHost: normalizedHost,
     managed: true,
+    managedEpgTemplate: epgTemplate,
   );
 }

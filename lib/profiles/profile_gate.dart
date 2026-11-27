@@ -6,6 +6,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../services/device_connection.dart';
+import '../services/startup_guards.dart';
 import '../services/home_preferences.dart';
 import '../services/live_tv_control.dart';
 import '../services/live_tv_source.dart';
@@ -67,7 +68,11 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
   Future<void> load() async {
     try {
       await HouseholdStore.instance.initialize();
-      await connection.start();
+      // Enrollment state is read from local storage; never let a slow server
+      // keep the profile picker off the screen.
+      await waitAtMost(() async {
+        await connection.start();
+      }(), const Duration(seconds: 4));
       final prefs = HomePreferences();
       final lastProfileId = await prefs.lastActiveProfileId();
       if (lastProfileId != null) {
@@ -76,24 +81,49 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
         );
         MillitopThemeController.instance.setTheme(themeId);
       }
-      if (connection.isEnrolled && !connection.isSuspended) {
-        await connection.checkNow();
-      }
-      final remoteAvatarState = await _pullHouseholdProfiles();
       final values = await HouseholdStore.instance.profiles();
-      if (connection.isConnected) {
-        await _backfillMissingRemoteAvatars(values, remoteAvatarState);
-      }
-
       if (mounted) {
         setState(() {
           profiles = values;
           error = null;
         });
       }
+      _restartHouseholdSyncLoop();
+      unawaited(_syncHouseholdInBackground(lastProfileId));
+    } catch (exception) {
+      if (mounted) setState(() => error = exception.toString());
+    }
+  }
+
+  /// Dashboard work that used to block the profile picker. Failures here are
+  /// reported through [syncError]; local profiles stay usable.
+  Future<void> _syncHouseholdInBackground(int? lastProfileId) async {
+    if (_householdSyncRunning) {
+      return;
+    }
+    _householdSyncRunning = true;
+    try {
+      await connection.start();
+      if (connection.isEnrolled && !connection.isSuspended) {
+        await waitAtMost(connection.checkNow(), const Duration(seconds: 15));
+      }
+      if (!mounted) {
+        return;
+      }
+      final remoteAvatarState = await _pullHouseholdProfiles();
+      final values = await HouseholdStore.instance.profiles();
+      if (mounted) {
+        setState(() => profiles = values);
+      }
       if (connection.isConnected) {
+        // A failed pull reports no avatar state; do not push every profile
+        // back to a server that just failed to answer.
+        if (syncError == null) {
+          await _backfillMissingRemoteAvatars(values, remoteAvatarState);
+        }
         await _pullProfileConfig(values);
         if (lastProfileId != null) {
+          final prefs = HomePreferences();
           final themeId = MillitopThemeController.fromStorage(
             await prefs.visualTheme(lastProfileId),
           );
@@ -104,9 +134,12 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
           setState(() => profiles = refreshed);
         }
       }
-      _restartHouseholdSyncLoop();
     } catch (exception) {
-      if (mounted) setState(() => error = exception.toString());
+      if (mounted) {
+        setState(() => syncError = 'Household sync is unavailable: $exception');
+      }
+    } finally {
+      _householdSyncRunning = false;
     }
   }
 
@@ -125,7 +158,9 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
     try {
       final remoteAvatarState = await _pullHouseholdProfiles();
       final refreshed = await HouseholdStore.instance.profiles();
-      await _backfillMissingRemoteAvatars(refreshed, remoteAvatarState);
+      if (syncError == null) {
+        await _backfillMissingRemoteAvatars(refreshed, remoteAvatarState);
+      }
       if (mounted) {
         setState(() => profiles = refreshed);
       }

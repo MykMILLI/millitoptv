@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/firefox_browser.dart';
+import '../services/android_tv_platform.dart';
 import '../services/sleep_mode.dart';
 import 'sleep_mode_panel.dart';
 
@@ -9,11 +10,15 @@ import 'sleep_mode_panel.dart';
 class WebAppScreen extends StatefulWidget {
   final String title, url;
   final int profileId;
+  final String? appId;
+  final AndroidTvPlatform? androidTv;
   const WebAppScreen({
     super.key,
     required this.title,
     required this.url,
     required this.profileId,
+    this.appId,
+    this.androidTv,
   });
 
   /// Height of the top bar Firefox is docked under (logical pixels).
@@ -25,6 +30,109 @@ class WebAppScreen extends StatefulWidget {
 
 class _WebAppScreenState extends State<WebAppScreen> {
   bool _closing = false;
+  bool _tvBusy = false;
+  String? _tvError;
+  AndroidTvPlatform get _tv => widget.androidTv ?? AndroidTvPlatform.instance;
+  bool get _nativeEmby =>
+      useNativeEmbyOnTv(isAndroidTv: _tv.isTv, appId: widget.appId);
+
+  Future<void> _launchTv() async {
+    if (_tvBusy) {
+      return;
+    }
+    setState(() {
+      _tvBusy = true;
+      _tvError = null;
+    });
+    try {
+      final opened = _nativeEmby
+          ? await _tv.launchEmby()
+          : await _tv.openWeb(widget.url);
+      if (!mounted) {
+        return;
+      }
+      if (opened) {
+        Navigator.of(context).pop();
+      } else {
+        setState(
+          () => _tvError = _nativeEmby
+              ? 'No compatible native Emby TV app was found. Install Emby from Google Play, then retry. Emby manages its own sign-in.'
+              : 'No installed Android app could open this website. A compatible TV browser is required.',
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _tvError =
+              'Android could not open this app. Check that it is installed and enabled, then retry.',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _tvBusy = false);
+      }
+    }
+  }
+
+  Future<void> _openEmbyStore() async {
+    try {
+      final opened = await _tv.openEmbyStore();
+      if (!opened && mounted) {
+        setState(
+          () => _tvError =
+              'Google Play could not be opened. Install the official Emby TV app, then return and retry.',
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _tvError = 'Google Play is unavailable on this device.');
+      }
+    }
+  }
+
+  Widget _tvHandoff() => Scaffold(
+    appBar: AppBar(title: Text(widget.title)),
+    body: Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(32),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_tvBusy) const CircularProgressIndicator(),
+              const SizedBox(height: 20),
+              Text(
+                _tvError ?? 'Opening ${widget.title}...',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 24),
+              Wrap(
+                spacing: 16,
+                runSpacing: 16,
+                children: [
+                  if (_nativeEmby && _tvError != null)
+                    FilledButton(
+                      autofocus: true,
+                      onPressed: _tvBusy ? null : _openEmbyStore,
+                      child: const Text('Open Emby in Google Play'),
+                    ),
+                  OutlinedButton(
+                    onPressed: _tvBusy ? null : _launchTv,
+                    child: const Text('Retry'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Back to MILLITOPTV'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 
   @override
   void initState() {
@@ -35,6 +143,10 @@ class _WebAppScreenState extends State<WebAppScreen> {
   }
 
   Future<void> _launch() async {
+    if (_tv.isTv) {
+      await _launchTv();
+      return;
+    }
     await FirefoxBrowser.open(
       context,
       profileId: widget.profileId,
@@ -65,6 +177,9 @@ class _WebAppScreenState extends State<WebAppScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_tv.isTv) {
+      return _tvHandoff();
+    }
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {

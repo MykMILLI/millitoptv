@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { normalizeProviderHost } from './provider-host-config.mjs';
+import { probeProviderHost } from './provider-host-probe.mjs';
 
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -224,7 +226,17 @@ function defaultProviderCatalog() {
       type: 'xtream_api',
       enabled: true,
       order: 20,
-      hosts: [],
+      hosts: [
+        'http://cf.l7i.asia',
+        'http://cf.l7i.cc',
+        'http://cf.l7i.co.uk',
+        'http://cf.l7i.me',
+        'http://cf.l7i.org',
+        'http://cf.l7i.net',
+        'https://cf.layerseveny.com/',
+        'https://cf.layersevenz.com/',
+        'https://cf.layersevenw.com/'
+      ],
       templates: {
         host: 'https://{host}'
       },
@@ -266,11 +278,49 @@ function parseProviderCatalog(value) {
     ids.add(id);
     const templates = item.templates && typeof item.templates === 'object' ? item.templates : {};
     const defaults = item.defaults && typeof item.defaults === 'object' ? item.defaults : {};
+    const rawMigrations = defaults.hostMigrations ?? {};
+    if (
+      !rawMigrations ||
+      typeof rawMigrations !== 'object' ||
+      Array.isArray(rawMigrations) ||
+      Object.keys(rawMigrations).length > 50
+    ) {
+      throw new Error(`Provider "${id}" has invalid host migrations.`);
+    }
+    const migrationEntries = Object.entries(rawMigrations).map(([before, after]) => {
+      const oldBase = normalizeProviderHost(before);
+      const newBase = normalizeProviderHost(after);
+      if (!/^https?:\/\//.test(oldBase) || !/^https?:\/\//.test(newBase)) {
+        throw new Error('Host migrations require full HTTP(S) base URLs.');
+      }
+      if (oldBase === newBase) {
+        throw new Error('A host migration must change the destination.');
+      }
+      return [oldBase, newBase];
+    });
+    if (new Set(migrationEntries.map(([before]) => before)).size !== migrationEntries.length) {
+      throw new Error('Host migration origins must be unique.');
+    }
+    const hostMigrations = Object.fromEntries(migrationEntries);
+    for (const origin of Object.keys(hostMigrations)) {
+      const visited = new Set();
+      let current = origin;
+      while (Object.hasOwn(hostMigrations, current)) {
+        if (visited.has(current)) {
+          throw new Error('Host migrations cannot contain a cycle.');
+        }
+        visited.add(current);
+        current = hostMigrations[current];
+      }
+    }
+    if (item.hosts != null && !Array.isArray(item.hosts)) {
+      throw new Error(`Provider "${id}" hosts must be an array.`);
+    }
+    if (Array.isArray(item.hosts) && item.hosts.length > 50) {
+      throw new Error(`Provider "${id}" has too many hosts.`);
+    }
     const hosts = Array.isArray(item.hosts)
-      ? item.hosts
-          .map(host => String(host ?? '').trim().toLowerCase())
-          .filter(host => /^[a-z0-9.-]{1,255}$/.test(host))
-          .slice(0, 50)
+      ? [...new Set(item.hosts.map(normalizeProviderHost))]
       : [];
     const templateKeys = Object.keys(templates);
     if (type === 'templated_m3u' && !templateKeys.includes('live')) {
@@ -318,7 +368,8 @@ function parseProviderCatalog(value) {
         ...templates
       },
       defaults: {
-        ...defaults
+        ...defaults,
+        hostMigrations
       }
     };
   });
@@ -664,6 +715,17 @@ function detectDestinationChanges(previousProviders, nextProviders) {
     if (!previous) {
       continue;
     }
+    const oldMigrations = previous.defaults?.hostMigrations ?? {};
+    for (const [before, after] of Object.entries(provider.defaults?.hostMigrations ?? {})) {
+      if (oldMigrations[before] !== after) {
+        changed.push({
+          providerId: provider.id,
+          beforeHost: before,
+          afterHost: after,
+          reason: 'Explicit account host migration added or changed.'
+        });
+      }
+    }
     const beforeHost = String(previous.hosts?.[0] ?? '').trim().toLowerCase();
     const afterHost = String(provider.hosts?.[0] ?? '').trim().toLowerCase();
     if (beforeHost !== afterHost) {
@@ -811,11 +873,10 @@ async function readProviderCatalog(connection, householdId) {
 }
 
 async function cachedHostChecks(connection, hosts, { force = false } = {}) {
-  const uniqueHosts = [...new Set(
-    hosts
-      .map(host => String(host ?? '').trim().toLowerCase())
-      .filter(host => /^[a-z0-9.-]{1,255}$/.test(host))
-  )];
+  if (!Array.isArray(hosts) || hosts.length > 50) {
+    throw new Error('Host checks require an array of at most 50 hosts.');
+  }
+  const uniqueHosts = [...new Set(hosts.map(normalizeProviderHost))];
   const checks = [];
   for (const host of uniqueHosts) {
     let cached = null;
@@ -825,6 +886,7 @@ async function cachedHostChecks(connection, hosts, { force = false } = {}) {
          FROM millitop_tv.live_tv_provider_host_checks
          WHERE host = $1
            AND checked_at > now() - interval '10 minutes'
+           AND detail LIKE '[probe-v2]%'
          LIMIT 1`,
         [host]
       );
@@ -843,40 +905,9 @@ async function cachedHostChecks(connection, hosts, { force = false } = {}) {
       });
       continue;
     }
-    let status = 'offline';
-    let httpStatus = null;
-    let detail = '';
-    const url = `https://${host}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
-    try {
-      let response = await fetch(url, {
-        method: 'HEAD',
-        redirect: 'follow',
-        signal: controller.signal
-      });
-      if (response.status === 405) {
-        response = await fetch(url, {
-          method: 'GET',
-          redirect: 'follow',
-          signal: controller.signal,
-          headers: { accept: 'text/plain,text/html,*/*' }
-        });
-      }
-      httpStatus = response.status;
-      if (response.status >= 200 && response.status < 400) {
-        status = 'online';
-        detail = 'Reachable';
-      } else {
-        status = 'degraded';
-        detail = `HTTP ${response.status}`;
-      }
-    } catch (error) {
-      status = 'offline';
-      detail = String(error?.message ?? 'Unreachable');
-    } finally {
-      clearTimeout(timer);
-    }
+    const probe = await probeProviderHost(host);
+    const { status, httpStatus } = probe;
+    const detail = `[probe-v2] ${probe.detail}`;
     const upserted = await connection.query(
       `INSERT INTO millitop_tv.live_tv_provider_host_checks
          (host, status, http_status, detail, checked_at)
@@ -1440,6 +1471,36 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
         return res.status(401).json({ error: 'Device authentication required.' });
       }
       const action = String(req.body?.action ?? '').trim().toLowerCase();
+      if (action === 'host_status') {
+        const catalog = await readProviderCatalog(connection, device.household_id);
+        const hosts = [...new Set(
+          catalog.providers
+            .filter(provider => provider.enabled !== false)
+            .flatMap(provider => provider.hosts)
+            .map(normalizeProviderHost)
+        )].slice(0, 50);
+
+        const result = hosts.length
+          ? await connection.query(
+              `SELECT host, status, http_status, checked_at, detail
+               FROM millitop_tv.live_tv_provider_host_checks
+               WHERE host = ANY($1::text[])
+                 AND detail LIKE '[probe-v2]%'
+               LIMIT 50`,
+              [hosts]
+            )
+          : { rows: [] };
+
+        await connection.query('COMMIT');
+        return res.json({
+          checks: result.rows.map(row => ({
+            host: row.host,
+            status: row.status,
+            httpStatus: row.http_status,
+            checkedAtUtc: new Date(row.checked_at).toISOString(),
+          })),
+        });
+      }
       if (action !== 'get') {
         await connection.query('ROLLBACK');
         return res.status(400).json({ error: 'Unsupported provider action.' });

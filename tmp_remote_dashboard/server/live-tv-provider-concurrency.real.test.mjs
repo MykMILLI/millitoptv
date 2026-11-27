@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { providerTestDbConfig } from './provider-test-db-config.mjs';
 import { Pool } from 'pg';
 
 import { registerLiveTvRoutes } from './live-tv-routes.mjs';
@@ -51,16 +51,7 @@ async function invokeRoute(routes, key, req) {
 const shouldRun = process.env.LIVE_TV_PROVIDER_REAL_DB_TEST === '1';
 
 test('provider revision writers are concurrency-safe on real database', { skip: !shouldRun }, async () => {
-  const pool = new Pool({
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT),
-    database: process.env.DB_NAME,
-    user: process.env.DB_USER,
-    password: readFileSync('/run/secrets/db_password', 'utf8').trim(),
-    ssl: false,
-    max: 16,
-    connectionTimeoutMillis: 10000,
-  });
+  const pool = new Pool(providerTestDbConfig());
   const routes = createRouteHarness(pool);
   const admin = { id: '00000000-0000-0000-0000-000000000001' };
   const startedAtUtc = new Date();

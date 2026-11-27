@@ -312,6 +312,23 @@ class AppLog {
   static void event(String name, {Map<String, Object?> props = const {}}) =>
       instance.log(LogLevel.info, LogCategory.analytics, name, details: props);
 
+  /// Stable diagnostic stage IDs only. Never pass typed text or payment URLs.
+  static void breadcrumb(
+    String stage, {
+    Map<String, Object?> props = const {},
+  }) {
+    instance.log(
+      LogLevel.info,
+      LogCategory.audit,
+      'diagnostic.$stage',
+      details: props,
+    );
+    if (kDebugMode ||
+        (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)) {
+      debugPrintSynchronously('MILLITOP_DIAG ${redact(stage)}');
+    }
+  }
+
   // ---- Core ----------------------------------------------------------------
 
   void log(
@@ -345,8 +362,11 @@ class AppLog {
     while (_buffer.length > bufferSize) {
       _buffer.removeFirst();
     }
-    if (kDebugMode && level.index >= LogLevel.warn.index) {
-      debugPrint(entry.toDisplayString());
+    if (level.index >= LogLevel.warn.index &&
+        (kDebugMode ||
+            (!kIsWeb && defaultTargetPlatform == TargetPlatform.android))) {
+      // Emit an already-redacted entry without waiting for another UI frame.
+      debugPrintSynchronously(entry.toDisplayString());
     }
     if (_directory != null) {
       _pendingLines.add(jsonEncode(entry.toJson()));
@@ -426,7 +446,7 @@ class AppLog {
     (
       RegExp(r'(/api/list/)[^/\s]+/[^/\s]+(/m3u8/)', caseSensitive: false),
       r'$1***/***$2',
-    ),    // username=...&password=... handled above; also user=
+    ), // username=...&password=... handled above; also user=
     (RegExp(r'((?:username|user)=)[^&\s"]+', caseSensitive: false), r'$1***'),
   ];
 
@@ -649,13 +669,10 @@ class AppLog {
     }
     final wait = delay ?? const Duration(seconds: 45);
     _nextUploadAttemptUtc = clock().toUtc().add(wait);
-    _uploadTimer = Timer(
-      wait,
-      () {
-        _nextUploadAttemptUtc = null;
-        unawaited(uploadPending());
-      },
-    );
+    _uploadTimer = Timer(wait, () {
+      _nextUploadAttemptUtc = null;
+      unawaited(uploadPending());
+    });
   }
 
   /// Sends queued entries now. Failures keep them queued.
@@ -764,4 +781,3 @@ class AppLogNavigatorObserver extends NavigatorObserver {
     }
   }
 }
-

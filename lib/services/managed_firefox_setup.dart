@@ -64,7 +64,7 @@ class NativeFirefoxSetupRunner implements FirefoxSetupRunner {
           'profileId': profile,
           'purpose': purpose,
           'manifest': manifest.path,
-          'consent': action == 'ensure',
+          'consent': false,
         }),
         flush: true,
       );
@@ -182,6 +182,7 @@ class ManagedFirefoxSetup {
   final FirefoxSetupRunner runner;
   ManagedFirefoxSetup({FirefoxSetupRunner? runner})
     : runner = runner ?? NativeFirefoxSetupRunner();
+
   Future<FirefoxSetupStatus> inspect(
     int profile, {
     String purpose = 'media',
@@ -205,10 +206,13 @@ class ManagedFirefoxSetup {
     int profile, {
     String purpose = 'media',
   }) async {
+    if (profile < 1 || !const ['media', 'payments'].contains(purpose)) {
+      throw const FirefoxSetupException('Invalid browser profile or purpose.');
+    }
     final status = await inspect(profile, purpose: purpose);
     if (status.sessionActive) {
       throw const FirefoxSetupException(
-        'Close the existing Millitop Firefox window, then quit and reopen Millitop before retrying.',
+        'Close the existing Millitop Firefox window before opening another.',
         recovery: true,
       );
     }
@@ -218,148 +222,21 @@ class ManagedFirefoxSetup {
     if (!context.mounted) {
       return null;
     }
-    final approved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          purpose == 'payments'
-              ? 'Prepare payment browser'
-              : 'Prepare Firefox for Millitop',
-        ),
-        content: Text(
-          purpose == 'payments'
-              ? 'Millitop will prepare a separate Mozilla-signed Firefox for payment pages, without media extensions. Browser data remains separate. Windows security approval may be required.'
-              : 'Firefox and the required AdBlocker Ultimate and SponsorBlock extensions are needed. Millitop will prepare its own browser without changing your personal Firefox or default browser. Your selected app opens after setup. Windows security approval may be required.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Not now'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(
-              status.installed ? 'Prepare and open' : 'Install and open',
-            ),
-          ),
-        ],
-      ),
+    // Only create a new isolated profile from installer-prepared extension
+    // files. This action cannot download Firefox or install extensions online.
+    final data = await runner.call(
+      'activate-profile',
+      profile,
+      purpose,
+      (_, percent) {},
     );
-    if (approved != true || !context.mounted) {
-      return null;
-    }
-    final outcome = await showDialog<_SetupOutcome>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) =>
-          _SetupDialog(runner: runner, profile: profile, purpose: purpose),
-    );
-    if (outcome?.error != null) {
-      throw outcome!.error!;
-    }
-    return outcome?.path;
-  }
-}
-
-class _SetupOutcome {
-  final String? path;
-  final FirefoxSetupException? error;
-  const _SetupOutcome({this.path, this.error});
-}
-
-class _SetupDialog extends StatefulWidget {
-  final FirefoxSetupRunner runner;
-  final int profile;
-  final String purpose;
-  const _SetupDialog({
-    required this.runner,
-    required this.profile,
-    required this.purpose,
-  });
-  @override
-  State<_SetupDialog> createState() => _SetupDialogState();
-}
-
-class _SetupDialogState extends State<_SetupDialog> {
-  String message = 'Preparing the browser...';
-  int percent = -1;
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        unawaited(_start());
-      }
-    });
-  }
-
-  Future<void> _start() async {
-    try {
-      final data = await widget.runner.call(
-        'ensure',
-        widget.profile,
-        widget.purpose,
-        (text, value) {
-          if (mounted) {
-            setState(() {
-              message = text;
-              percent = value;
-            });
-          }
-        },
+    if (data['type'] != 'prepared' ||
+        data['executable'] is! String ||
+        data['extensionsReady'] != true) {
+      throw const FirefoxSetupException(
+        'Browser components are not ready. Rerun the MILLITOPTV installer to repair them. Your existing browser data will be preserved.',
       );
-      if (data['type'] != 'prepared' ||
-          data['executable'] is! String ||
-          data['extensionsReady'] != true) {
-        throw const FirefoxSetupException(
-          'Browser setup did not report readiness.',
-        );
-      }
-      if (mounted) {
-        Navigator.pop(
-          context,
-          _SetupOutcome(path: data['executable'] as String),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        Navigator.pop(
-          context,
-          _SetupOutcome(
-            error: e is FirefoxSetupException
-                ? e
-                : const FirefoxSetupException(
-                    'Browser setup failed. Check internet access and Windows security prompts.',
-                  ),
-          ),
-        );
-      }
     }
+    return data['executable'] as String;
   }
-
-  @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: false,
-    child: AlertDialog(
-      title: const Text('Setting up Firefox'),
-      content: SizedBox(
-        width: 450,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            LinearProgressIndicator(
-              value: percent >= 0 ? percent.clamp(0, 100) / 100 : null,
-            ),
-            const SizedBox(height: 16),
-            Text(message),
-            const SizedBox(height: 12),
-            const Text(
-              'Keep Millitop open. The first setup can take several minutes. No personal Firefox window is terminated.',
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
 }

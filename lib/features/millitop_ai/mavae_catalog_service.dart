@@ -3,6 +3,7 @@ import '../../services/device_connection.dart';
 import '../../services/home_preferences.dart';
 import '../../services/jellyfin_client.dart';
 import '../../services/live_tv_playlist.dart';
+import '../../services/m3u_series_grouping.dart';
 import '../../services/live_tv_source.dart';
 import '../../services/media_catalog_cache.dart';
 import 'ai_models.dart';
@@ -37,13 +38,12 @@ String? mavaeTitleQuery(String input) {
   return null;
 }
 
-String mavaeNormalizeTitle(String text) =>
-    _normalizeFractions(text)
-        .toLowerCase()
-        .replaceAll('&', ' and ')
-        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+String mavaeNormalizeTitle(String text) => _mavaeCanonicalFractionTitle(text)
+    .toLowerCase()
+    .replaceAll('&', ' and ')
+    .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
 
 bool mavaeMatchesTitle(String title, String query) {
   final score = _matchScore(title, query);
@@ -101,7 +101,8 @@ CatalogIntent mavaeCatalogIntent(String input) {
     );
   }
 
-  final catalogish = lowered.contains('catalog') ||
+  final catalogish =
+      lowered.contains('catalog') ||
       lowered.contains('library') ||
       lowered.contains('do i have') ||
       lowered.contains('are there any') ||
@@ -202,7 +203,11 @@ class MavaeCatalogService implements AiService {
       if (source.id != match.sourceId) continue;
       final entry = await cache.source(profileId, source);
       if (entry == null) return false;
-      final items = match.mediaType == 'series' ? entry.series : entry.movies;
+      final items = match.mediaType == 'series'
+          ? (source.isM3u
+                ? groupM3uSeries(source.id, entry.series).items
+                : entry.series)
+          : entry.movies;
       return items.any(
         (item) => item.id == match.mediaId && !AdultContent.isAdult(item),
       );
@@ -244,7 +249,8 @@ class MavaeCatalogService implements AiService {
     final cleanedQuery = _cleanQuery(query);
     if (cleanedQuery.isEmpty) {
       return const AiReply(
-        text: 'Please share a specific title, franchise, or character to search.',
+        text:
+            'Please share a specific title, franchise, or character to search.',
       );
     }
     final context = _conversationContext(messages);
@@ -292,9 +298,12 @@ class MavaeCatalogService implements AiService {
             continue;
           }
           final exact = probes.any(
-            (probe) => mavaeNormalizeTitle(match.title) == mavaeNormalizeTitle(probe),
+            (probe) =>
+                mavaeNormalizeTitle(match.title) == mavaeNormalizeTitle(probe),
           );
-          candidates.add(_CatalogCandidate(match: match, score: score, exact: exact));
+          candidates.add(
+            _CatalogCandidate(match: match, score: score, exact: exact),
+          );
         }
       } catch (_) {
         missing.add(source.name);
@@ -328,7 +337,10 @@ class MavaeCatalogService implements AiService {
       if (byYear != 0) return byYear;
       return a.match.title.toLowerCase().compareTo(b.match.title.toLowerCase());
     });
-    final top = unique.take(12).map((entry) => entry.match).toList(growable: false);
+    final top = unique
+        .take(12)
+        .map((entry) => entry.match)
+        .toList(growable: false);
     final checkedAny = checked.isNotEmpty;
 
     String summary;
@@ -367,7 +379,10 @@ class MavaeCatalogService implements AiService {
     required String mediaTypeFilter,
     required DateTime cachedAt,
   }) sync* {
-    for (final item in items) {
+    final searchable = source.isM3u && items.any((item) => item.series)
+        ? groupM3uSeries(source.id, items).items
+        : items;
+    for (final item in searchable) {
       if (AdultContent.isAdult(item)) {
         continue;
       }
@@ -422,7 +437,8 @@ class MavaeCatalogService implements AiService {
               continue;
             }
             final item = Map<String, dynamic>.from(rawItem);
-            final kind = item['mediaKind']?.toString().trim().toLowerCase() ?? '';
+            final kind =
+                item['mediaKind']?.toString().trim().toLowerCase() ?? '';
             if (kind == 'series') {
               continue;
             }
@@ -439,7 +455,8 @@ class MavaeCatalogService implements AiService {
               continue;
             }
             final exact = probes.any(
-              (probe) => mavaeNormalizeTitle(title) == mavaeNormalizeTitle(probe),
+              (probe) =>
+                  mavaeNormalizeTitle(title) == mavaeNormalizeTitle(probe),
             );
             yield _CatalogCandidate(
               score: score,
@@ -520,7 +537,8 @@ _CatalogContext _conversationContext(List<AiMessage> messages) {
       ? messages.sublist(messages.length - 6)
       : messages;
   final joined = recent.map((message) => message.text).join(' ').toLowerCase();
-  final horrorLikely = joined.contains('halloween') ||
+  final horrorLikely =
+      joined.contains('halloween') ||
       joined.contains('horror') ||
       joined.contains('slasher') ||
       joined.contains('friday the 13th');
@@ -549,7 +567,16 @@ List<String> _queryCandidates(
     base,
     base.replaceAll('&', 'and'),
     base.replaceAll(' and ', ' & '),
-    base.replaceAll(RegExp(r'\b(the|movie|movies|film|films|show|shows|series)\b', caseSensitive: false), ' ').replaceAll(RegExp(r'\s+'), ' ').trim(),
+    base
+        .replaceAll(
+          RegExp(
+            r'\b(the|movie|movies|film|films|show|shows|series)\b',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim(),
   }..removeWhere((value) => value.isEmpty);
 
   final normalized = mavaeNormalizeTitle(base);
@@ -595,9 +622,20 @@ String? _assumptionPreamble(
 }
 
 String _cleanQuery(String value) {
-  return _normalizeFractions(value)
+  var cleaned = _normalizeFractions(
+    value,
+  ).replaceAll(RegExp(r'[?.!]+$'), '').trim();
+
+  cleaned = cleaned.replaceFirst(
+    RegExp(
+      r'\s+(?:in|from)\s+(?:my|the)\s+(?:library|catalog|collection)\s*$',
+      caseSensitive: false,
+    ),
+    '',
+  );
+
+  return cleaned
       .replaceAll(RegExp(r'''^["']|["']$'''), '')
-      .replaceAll(RegExp(r'[?.!]+$'), '')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 }
@@ -611,42 +649,46 @@ String _normalizeFractions(String value) {
 
 int _matchScore(String title, String query) {
   final t = mavaeNormalizeTitle(title);
-  final q = mavaeNormalizeTitle(query);
-  if (t.isEmpty || q.isEmpty) {
-    return 0;
-  }
-  if (t == q) {
-    return 100;
-  }
-  if (t.contains(q)) {
-    return 90;
-  }
-  final titleTokens = t.split(' ').where((token) => token.isNotEmpty).toSet();
+  final q = mavaeNormalizeTitle(_cleanQuery(query));
+  if (t.isEmpty || q.isEmpty) return 0;
+  if (t == q) return 100;
+
+  const ignored = {
+    'the',
+    'a',
+    'an',
+    'and',
+    'of',
+    'in',
+    'my',
+    'library',
+    'catalog',
+    'collection',
+    'movie',
+    'movies',
+    'film',
+    'films',
+    'show',
+    'shows',
+    'series',
+  };
+
   final queryTokens = q
       .split(' ')
-      .where((token) => token.isNotEmpty)
-      .where((token) => token != 'the')
-      .toList();
-  if (queryTokens.isEmpty) {
-    return 0;
-  }
-  var tokenMatches = 0;
-  for (final token in queryTokens) {
-    if (titleTokens.contains(token) ||
-        titleTokens.any((part) => part.startsWith(token))) {
-      tokenMatches++;
-    }
-  }
-  final ratio = tokenMatches / queryTokens.length;
-  if (ratio == 1) {
-    return 80;
-  }
-  if (ratio >= 0.75) {
-    return 68;
-  }
-  if (ratio >= 0.5) {
-    return 56;
-  }
+      .where((token) => token.isNotEmpty && !ignored.contains(token))
+      .toSet();
+
+  if (queryTokens.isEmpty) return 0;
+
+  // Match whole words, not fragments such as "it" inside "with".
+  if (' $t '.contains(' $q ')) return 90;
+
+  final titleTokens = t.split(' ').where((token) => token.isNotEmpty).toSet();
+
+  // All distinguishing query words must be present. Common words and
+  // partial overlap must never turn an unrelated title into a match.
+  if (queryTokens.every(titleTokens.contains)) return 80;
+
   return 0;
 }
 
@@ -660,3 +702,13 @@ String _seriesSlug(String text) {
 }
 
 int _max(int a, int b) => a > b ? a : b;
+
+// Canonicalize equivalent fraction spellings without weakening title matching.
+String _mavaeCanonicalFractionTitle(String text) {
+  final fractions = text
+      .replaceAll('\u00bd', ' half ')
+      .replaceAll(RegExp(r'\b1\s*[/\u2044]\s*2\b'), ' half ');
+  return _normalizeFractions(
+    fractions,
+  ).replaceAll(RegExp(r'\b(?:a|one)\s+half\b', caseSensitive: false), 'half');
+}

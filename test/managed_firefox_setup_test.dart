@@ -3,7 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:millitop_tv/services/managed_firefox_setup.dart';
 
 class FakeSetup implements FirefoxSetupRunner {
-  bool ready = false, fail = false;
+  bool ready = false;
+  bool installed = true;
+  bool fail = false;
+  bool active = false;
   final calls = <String>[];
   final purposes = <String>[];
   @override
@@ -17,14 +20,19 @@ class FakeSetup implements FirefoxSetupRunner {
     purposes.add(purpose);
     if (action == 'inspect') {
       return {
-        'installed': ready,
+        'installed': installed,
         'ready': ready,
-        'executable': ready ? r'C:\Managed\firefox.exe' : null,
+        'sessionActive': active,
+        'executable': installed ? r'C:\Managed\firefox.exe' : null,
       };
     }
-    progress('Preparing required extensions...', 50);
-    if (fail) {
-      throw const FirefoxSetupException('Test setup failure');
+    if (action != 'activate-profile') {
+      throw StateError('Runtime install attempted');
+    }
+    if (fail || !installed) {
+      throw const FirefoxSetupException(
+        'Rerun MILLITOPTV setup to repair browser components.',
+      );
     }
     return {
       'type': 'prepared',
@@ -34,144 +42,119 @@ class FakeSetup implements FirefoxSetupRunner {
   }
 }
 
-void main() {
-  testWidgets('ready browser opens without repeat consent', (tester) async {
-    final runner = FakeSetup()..ready = true;
-    final setup = ManagedFirefoxSetup(runner: runner);
-    String? path;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async {
-                path = await setup.ensure(context, 1);
-              },
-              child: const Text('Launch'),
-            ),
+Future<void> launch(
+  WidgetTester tester,
+  ManagedFirefoxSetup setup,
+  void Function(String?, Object?) completed, {
+  String purpose = 'media',
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async {
+              try {
+                completed(
+                  await setup.ensure(context, 2, purpose: purpose),
+                  null,
+                );
+              } catch (error) {
+                completed(null, error);
+              }
+            },
+            child: const Text('Launch'),
           ),
         ),
       ),
+    ),
+  );
+  await tester.tap(find.text('Launch'));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('prepared browser returns without any setup UI or preparation', (
+    tester,
+  ) async {
+    final runner = FakeSetup()..ready = true;
+    String? path;
+    await launch(
+      tester,
+      ManagedFirefoxSetup(runner: runner),
+      (value, _) => path = value,
     );
-    await tester.tap(find.text('Launch'));
-    await tester.pump();
     expect(path, r'C:\Managed\firefox.exe');
     expect(runner.calls, ['inspect']);
-    expect(find.text('Install and open'), findsNothing);
-  }, timeout: const Timeout(Duration(seconds: 20)));
-  testWidgets(
-    'first use asks once then prepares and returns signed browser path',
-    (tester) async {
-      final runner = FakeSetup();
-      final setup = ManagedFirefoxSetup(runner: runner);
-      String? path;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => TextButton(
-                onPressed: () async {
-                  path = await setup.ensure(context, 2);
-                },
-                child: const Text('Launch'),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('Launch'));
-      await tester.pumpAndSettle();
-      expect(find.text('Install and open'), findsOneWidget);
-      await tester.tap(find.text('Install and open'));
-      await tester.pumpAndSettle();
-      expect(path, r'C:\Managed\firefox.exe');
-      expect(runner.calls, ['inspect', 'ensure']);
-      expect(runner.purposes, ['media', 'media']);
-    },
-    timeout: const Timeout(Duration(seconds: 20)),
-  );
-  testWidgets('declining first use never downloads or prepares', (
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+  testWidgets('fresh profile uses only offline installer-state activation', (
     tester,
   ) async {
     final runner = FakeSetup();
-    final setup = ManagedFirefoxSetup(runner: runner);
-    String? path = 'unchanged';
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async {
-                path = await setup.ensure(context, 1);
-              },
-              child: const Text('Launch'),
-            ),
-          ),
-        ),
-      ),
+    String? path;
+    await launch(
+      tester,
+      ManagedFirefoxSetup(runner: runner),
+      (value, _) => path = value,
     );
-    await tester.tap(find.text('Launch'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Not now'));
-    await tester.pumpAndSettle();
-    expect(path, isNull);
-    expect(runner.calls, ['inspect']);
-  }, timeout: const Timeout(Duration(seconds: 20)));
-  testWidgets(
-    'payment setup uses separate purpose and no media extension message',
-    (tester) async {
-      final runner = FakeSetup();
-      final setup = ManagedFirefoxSetup(runner: runner);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => TextButton(
-                onPressed: () => setup.ensure(context, 1, purpose: 'payments'),
-                child: const Text('Pay'),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('Pay'));
-      await tester.pumpAndSettle();
-      expect(find.text('Prepare payment browser'), findsOneWidget);
-      expect(runner.purposes, ['payments']);
-      await tester.tap(find.text('Not now'));
-      await tester.pumpAndSettle();
-    },
-    timeout: const Timeout(Duration(seconds: 20)),
-  );
-  testWidgets('failed provisioning never returns a browser path', (
+    expect(path, r'C:\Managed\firefox.exe');
+    expect(runner.calls, ['inspect', 'activate-profile']);
+    expect(runner.calls, isNot(contains('ensure')));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Install and open'), findsNothing);
+  });
+  testWidgets('missing installation returns a repair error not an installer', (
+    tester,
+  ) async {
+    final runner = FakeSetup()..installed = false;
+    Object? error;
+    await launch(
+      tester,
+      ManagedFirefoxSetup(runner: runner),
+      (_, value) => error = value,
+    );
+    expect(error, isA<FirefoxSetupException>());
+    expect(runner.calls, ['inspect', 'activate-profile']);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
+  testWidgets('failed offline activation never supplies an executable', (
     tester,
   ) async {
     final runner = FakeSetup()..fail = true;
-    final setup = ManagedFirefoxSetup(runner: runner);
+    String? path;
     Object? error;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async {
-                try {
-                  await setup.ensure(context, 1);
-                } catch (e) {
-                  error = e;
-                }
-              },
-              child: const Text('Launch'),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('Launch'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Install and open'));
-    await tester.pumpAndSettle();
+    await launch(tester, ManagedFirefoxSetup(runner: runner), (value, failure) {
+      path = value;
+      error = failure;
+    });
+    expect(path, isNull);
     expect(error, isA<FirefoxSetupException>());
-    expect(runner.calls, ['inspect', 'ensure']);
-  }, timeout: const Timeout(Duration(seconds: 20)));
+  });
+  testWidgets('active session prevents another profile preparation', (
+    tester,
+  ) async {
+    final runner = FakeSetup()..active = true;
+    Object? error;
+    await launch(
+      tester,
+      ManagedFirefoxSetup(runner: runner),
+      (_, value) => error = value,
+    );
+    expect(error, isA<FirefoxSetupException>());
+    expect(runner.calls, ['inspect']);
+  });
+  testWidgets('payment profiles retain their separate provisioning purpose', (
+    tester,
+  ) async {
+    final runner = FakeSetup();
+    await launch(
+      tester,
+      ManagedFirefoxSetup(runner: runner),
+      (_, __) {},
+      purpose: 'payments',
+    );
+    expect(runner.purposes, ['payments', 'payments']);
+    expect(find.byType(AlertDialog), findsNothing);
+  });
 }

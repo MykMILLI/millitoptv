@@ -14,9 +14,14 @@ import '../services/playlist_hub.dart';
 import '../services/live_tv_epg.dart';
 import '../services/live_tv_playlist.dart';
 import '../services/live_tv_source.dart';
+import '../services/live_tv_provider_reconcile.dart';
 import '../services/live_tv_sync.dart';
 import '../services/live_tv_control.dart';
+import '../services/startup_guards.dart';
 import '../services/playback_performance.dart';
+import '../services/android_tv_platform.dart';
+import '../widgets/live_tv_viewport_layout.dart';
+import '../widgets/live_tv_remote_view.dart';
 import '../services/pip_playback.dart';
 import '../services/sleep_mode.dart';
 import '../services/viewing_sessions.dart';
@@ -142,7 +147,6 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Timer? playbackStatusTimer;
   final Map<int, String> playbackEngineStatusByPane = {};
   bool _shortcutTypingSuppressed = false;
-  bool _searchKeyboardOpening = false;
   PlaybackPerformanceSettings playbackPerformance =
       const PlaybackPerformanceSettings();
   bool playbackTuningWarningShown = false;
@@ -686,29 +690,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   void _handleGlobalFocusChanged() {
     final next = _isTextInputFocused;
-    if (next == _shortcutTypingSuppressed || !mounted) {
-      if (searchFocusNode.hasFocus &&
-          !_searchKeyboardOpening &&
-          _shouldAutoOpenOnScreenKeyboard) {
-        _searchKeyboardOpening = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) async {
-          try {
-            if (mounted && searchFocusNode.hasFocus) {
-              await _openSearchKeyboard();
-            }
-          } finally {
-            _searchKeyboardOpening = false;
-          }
-        });
-      }
+    if (!mounted || next == _shortcutTypingSuppressed) {
       return;
     }
     setState(() => _shortcutTypingSuppressed = next);
-  }
-
-  bool get _shouldAutoOpenOnScreenKeyboard {
-    return defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.windows;
   }
 
   Future<Player> _createConfiguredPlayer() async {
@@ -768,14 +753,47 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     });
   }
 
+  String _sourcesSignature() =>
+      sources.map((item) => item.toJson().toString()).join('|');
+
+  /// Dashboard refresh that used to gate channel loading. If it changes the
+  /// source list, channels reload; otherwise nothing visible happens.
+  Future<void> _refreshDashboardData(
+    Future<void> remotePull,
+    String before,
+  ) async {
+    try {
+      await remotePull;
+      if (!mounted) {
+        return;
+      }
+      await _loadSources();
+      if (!mounted) {
+        return;
+      }
+      if (_sourcesSignature() != before && source != null) {
+        await _loadChannels();
+      }
+    } catch (error, stack) {
+      AppLog.warn(
+        LogCategory.sync,
+        'Background dashboard refresh failed',
+        error: error,
+        stackTrace: stack,
+      );
+    }
+  }
+
   Future<void> _initialize() async {
-    await _pullRemoteProfileSnapshot();
+    // Local data first: dashboard calls must not delay channel loading.
+    final remotePull = _pullRemoteProfileSnapshot();
     playbackPerformance = await HomePreferences().playbackPerformance(
       widget.profileId,
     );
     await _loadLocalRecent();
     await _loadUiState();
-    await _loadSources();
+    await _loadSources(refreshProviders: false);
+    unawaited(_refreshDashboardData(remotePull, _sourcesSignature()));
     if (source != null) {
       await _loadChannels();
       if (widget.openGuideOnStart && mounted && selected != null) {
@@ -1026,9 +1044,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     } catch (_) {}
   }
 
-  Future<void> _loadSources() async {
+  Future<void> _loadSources({bool refreshProviders = true}) async {
     var next = await HomePreferences().liveTvSources(widget.profileId);
-    next = await _reconcileManagedSources(next);
+    next = await _reconcileManagedSources(
+      next,
+      refreshProviders: refreshProviders,
+    );
     Set<String>? savedFavorites;
     try {
       savedFavorites = await channelFavoriteKeys(widget.profileId);
@@ -1071,21 +1092,26 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   Future<List<LiveTvSource>> _reconcileManagedSources(
-    List<LiveTvSource> current,
-  ) async {
+    List<LiveTvSource> current, {
+    bool refreshProviders = true,
+  }) async {
     if (current.isEmpty) {
       return current;
     }
     final prefs = HomePreferences();
     LiveTvProviderCatalog? catalog;
+    LiveTvProviderCatalog? previousCatalog;
     try {
       final cached = await prefs.liveTvProviderCatalog(widget.profileId);
       if (cached != null) {
         catalog = LiveTvProviderCatalog.fromJson(cached);
+        previousCatalog = catalog;
       }
     } catch (_) {}
     final connection = DeviceConnection.instance.connectionKey;
-    if (connection.isNotEmpty && DeviceConnection.instance.isConnected) {
+    if (refreshProviders &&
+        connection.isNotEmpty &&
+        DeviceConnection.instance.isConnected) {
       try {
         final remote = await controlService.pullProviderCatalog(
           expectedConnection: connection,
@@ -1128,33 +1154,23 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         updated.add(source);
         continue;
       }
-      final username = source.username?.trim() ?? '';
-      final password = source.password?.trim() ?? '';
-      final host = source.providerHost?.trim().toLowerCase() ??
-          (provider.hosts.isNotEmpty ? provider.hosts.first : '');
-      if (username.isEmpty || password.isEmpty || host.isEmpty) {
-        updated.add(source);
-        continue;
-      }
       try {
-        final rebuilt = buildManagedProviderSource(
+        LiveTvProviderDefinition? previousProvider;
+        if (previousCatalog?.revision == source.providerRevision) {
+          for (final candidate in previousCatalog!.providers) {
+            if (candidate.id == source.providerId) {
+              previousProvider = candidate;
+              break;
+            }
+          }
+        }
+
+        final next = reconcileManagedProviderSource(
+          source: source,
           provider: provider,
           providerRevision: catalog.revision,
-          sourceId: source.id,
-          sourceName: source.name,
-          host: provider.hosts.isNotEmpty ? provider.hosts.first : host,
-          username: username,
-          password: password,
-          seriesStartPage: source.m3uSeriesUrls.isEmpty ? null : 1,
-          seriesEndPage: source.m3uSeriesUrls.length,
+          previousProvider: previousProvider,
         );
-        final preservedEpg =
-            source.epgUrl != null &&
-                source.epgUrl!.trim().isNotEmpty &&
-                rebuilt.epgUrl != source.epgUrl
-            ? source.epgUrl
-            : rebuilt.epgUrl;
-        final next = rebuilt.copyWith(epgUrl: preservedEpg);
         if (next.toJson().toString() != source.toJson().toString()) {
           changed = true;
         }
@@ -1294,12 +1310,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       var mergedCount = 0;
       var failed = 0;
       final total = activeSources.length;
-      final merged = <LiveTvChannel>[];
-      for (final activeSource in activeSources) {
-        if (!mounted ||
-            !liveTvGenerationMatches(generation, _channelLoadGeneration)) {
-          return;
-        }
+      final bySource = List<List<LiveTvChannel>>.filled(
+        total,
+        const <LiveTvChannel>[],
+      );
+      List<LiveTvChannel> mergeInSourceOrder() => [
+        for (final part in bySource) ...part,
+      ];
+      Future<void> loadOne(int index) async {
+        final activeSource = activeSources[index];
         try {
           final loaded = await service
               .loadFromSource(activeSource)
@@ -1331,10 +1350,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               )
               .toList();
           completed++;
-          merged.addAll(mapped);
+          bySource[index] = mapped;
           mergedCount += mapped.length;
           _setState(() {
-            channels = List<LiveTvChannel>.from(merged);
+            channels = mergeInSourceOrder();
             loading = completed < total;
             status =
                 'Loaded $completed/$total sources · $mergedCount channels so far';
@@ -1359,10 +1378,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           });
         }
       }
+
+      // Up to three providers at once: one slow source no longer holds the
+      // others back, and the device is not flooded with every playlist.
+      await runBounded(total, 3, loadOne);
       if (!mounted ||
           !liveTvGenerationMatches(generation, _channelLoadGeneration)) {
         return;
       }
+      final merged = mergeInSourceOrder();
       _setState(() {
         channels = List<LiveTvChannel>.from(merged);
         loading = false;
@@ -2870,61 +2894,64 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                 : Video(controller: controller, controls: NoVideoControls),
           ),
         ),
-        Positioned(
-          top: 8,
-          left: 8,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0xAA000000),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Text(
-                channel == null
-                    ? '${_paneLabel(pane)} · No channel'
-                    : '${_paneLabel(pane)} · ${channel.title}\n${_sourceTag(channel)}${nowProgram == null ? '' : ' · ${nowProgram.title}'}',
-                style: const TextStyle(
-                  fontSize: 12.5,
-                  height: 1.3,
-                  fontWeight: FontWeight.w600,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+        if (!fullScreenVideo || fullScreenControlsVisible)
+          Positioned(
+            top: 8,
+            left: 8,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xAA000000),
+                borderRadius: BorderRadius.circular(8),
               ),
-            ),
-          ),
-        ),
-        Positioned(
-          top: 8,
-          right: 56,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0xAA000000),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Text(
-                playbackEngineStatusByPane[pane] ?? 'GPU decode: checking...',
-                style: const TextStyle(
-                  fontSize: 12,
-                  height: 1.3,
-                  fontWeight: FontWeight.w600,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Text(
+                  channel == null
+                      ? '${_paneLabel(pane)} · No channel'
+                      : '${_paneLabel(pane)} · ${channel.title}\n${_sourceTag(channel)}${nowProgram == null ? '' : ' · ${nowProgram.title}'}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.3,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ),
           ),
-        ),
-        Positioned(
-          top: 8,
-          right: 8,
-          child: IconButton.filledTonal(
-            tooltip: 'Stop stream',
-            onPressed: () => unawaited(_stopPaneStream(pane)),
-            icon: const Icon(Icons.close),
+        if (!fullScreenVideo || fullScreenControlsVisible)
+          Positioned(
+            top: 8,
+            right: 56,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xAA000000),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Text(
+                  playbackEngineStatusByPane[pane] ?? 'GPU decode: checking...',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    height: 1.3,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
+        if (!fullScreenVideo || fullScreenControlsVisible)
+          Positioned(
+            top: 8,
+            right: 8,
+            child: IconButton.filledTonal(
+              tooltip: 'Stop stream',
+              onPressed: () => unawaited(_stopPaneStream(pane)),
+              icon: const Icon(Icons.close),
+            ),
+          ),
       ],
     );
   }
@@ -2940,7 +2967,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               Expanded(child: _buildPaneContent(1)),
             ],
           ),
-          if (fullScreenVideo)
+          if (fullScreenVideo && !AndroidTvPlatform.instance.isTv)
             Positioned(
               top: 12,
               right: 12,
@@ -2972,7 +2999,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               Expanded(child: _buildPaneContent(2)),
             ],
           ),
-          if (fullScreenVideo)
+          if (fullScreenVideo && !AndroidTvPlatform.instance.isTv)
             Positioned(
               top: 12,
               right: 12,
@@ -3017,7 +3044,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             ),
           ],
         ),
-        if (fullScreenVideo)
+        if (fullScreenVideo && !AndroidTvPlatform.instance.isTv)
           Positioned(
             top: 12,
             right: 12,
@@ -3039,7 +3066,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   void _showEpgGuide() {
-    final channel = _channelForPane(splitScreen ? focusedPane : 0);
+    final channel =
+        _channelForPane(splitScreen ? focusedPane : 0) ??
+        (defaultTargetPlatform == TargetPlatform.android &&
+                AndroidTvPlatform.instance.isTv
+            ? _focusedChannel
+            : null);
     if (channel == null) {
       return;
     }
@@ -3132,39 +3164,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   Future<void> _openSearchKeyboard() async {
-    final controller = TextEditingController(text: search.text);
-    final value = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Channel search'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textInputAction: TextInputAction.search,
-          decoration: const InputDecoration(
-            labelText: 'Search channels',
-            hintText: 'Type channel, group, or program',
-          ),
-          onSubmitted: (text) => Navigator.pop(ctx, text),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: const Text('Apply'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (value == null) {
+    if (!mounted) {
       return;
     }
-    search.text = value;
-    _recomputeChannelViews();
+    // Edit the existing field. Never open a second search dialog.
+    searchFocusNode.requestFocus();
+    await SystemChannels.textInput.invokeMethod<void>('TextInput.show');
   }
 
   Future<void> _openVoiceSearch() async {
@@ -3228,9 +3233,187 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (defaultTargetPlatform == TargetPlatform.android &&
+        AndroidTvPlatform.instance.isTv) {
+      final tvChannels = visibleChannels;
+      final active = _channelForPane(splitScreen ? focusedPane : 0);
+      final selectedIndex = active == null
+          ? -1
+          : tvChannels.indexWhere(
+              (item) => _channelKey(item) == _channelKey(active),
+            );
+      return LiveTvRemoteView(
+        channelCount: tvChannels.length,
+        initialIndex: selectedIndex < 0 ? focusedChannelIndex : selectedIndex,
+        channelRevision: tvChannels,
+        channelAt: (index) {
+          final channel = tvChannels[index];
+          return TvRemoteChannel(
+            channel.title,
+            _sourceTag(channel),
+            playing:
+                active != null && _channelKey(channel) == _channelKey(active),
+            favorite: _favorite(channel),
+          );
+        },
+        onChannelFocused: (index) => focusedChannelIndex = index,
+        onChannelSelected: (index) =>
+            unawaited(_openFocusedPane(tvChannels[index])),
+        query: search.text,
+        onSearch: (value) {
+          // A stale Recent/Favorites/category filter must not hide the requested channel.
+          _setState(() {
+            filterMode = _ChannelFilterMode.all;
+            selectedGroup = 'All';
+            selectedGroupByScope[_sourceId()] = 'All';
+          });
+          search.text = value;
+          _recomputeChannelViews();
+          unawaited(_scheduleProfileSync());
+        },
+        filters: [
+          TvRemoteFilter(
+            title: 'Show',
+            value: filterMode.name,
+            options: const [
+              (id: 'all', label: 'All channels'),
+              (id: 'us', label: 'US channels'),
+              (id: 'favorites', label: 'Favorites'),
+              (id: 'recent', label: 'Recent'),
+            ],
+            apply: (value) {
+              _setState(() {
+                filterMode = _ChannelFilterMode.values.firstWhere(
+                  (item) => item.name == value,
+                );
+                if (filterMode == _ChannelFilterMode.us) {
+                  preferUsChannelView = true;
+                }
+              });
+              _recomputeChannelViews();
+              unawaited(_scheduleProfileSync());
+            },
+          ),
+          TvRemoteFilter(
+            title: 'Category',
+            value: selectedGroup,
+            options: [
+              for (final group in groupOptions) (id: group, label: group),
+            ],
+            apply: (value) {
+              _setState(() {
+                selectedGroup = value;
+                selectedGroupByScope[_sourceId()] = value;
+              });
+              _pinCategorySelection(value);
+              _recomputeChannelViews();
+              unawaited(_scheduleProfileSync());
+            },
+          ),
+          TvRemoteFilter(
+            title: 'Source',
+            value: allSourcesSelected ? 'all' : source?.id ?? 'all',
+            options: [
+              (id: 'all', label: 'All sources'),
+              for (final item in sources) (id: item.id, label: item.name),
+            ],
+            apply: (value) async {
+              if (loading || opening) return;
+              if (value == 'all') {
+                _setState(() {
+                  allSourcesSelected = true;
+                  selectedGroup = selectedGroupByScope[_sourceId()] ?? 'All';
+                });
+              } else {
+                if (!sources.any((item) => item.id == value)) return;
+                final next = sources.firstWhere((item) => item.id == value);
+                _setState(() {
+                  source = next;
+                  allSourcesSelected = false;
+                  selectedGroup = selectedGroupByScope[_sourceId()] ?? 'All';
+                });
+              }
+              await _scheduleProfileSync();
+              await _loadChannels();
+            },
+          ),
+        ],
+        moreActions: [
+          TvRemoteAction('Toggle favorite for highlighted channel', () async {
+            final channel = _focusedChannel;
+            if (channel != null) await _toggleFavorite(channel);
+          }),
+          TvRemoteAction('Clear search and filters', () {
+            _setState(() {
+              filterMode = _ChannelFilterMode.all;
+              selectedGroup = 'All';
+              selectedGroupByScope[_sourceId()] = 'All';
+            });
+            search.clear();
+            _recomputeChannelViews();
+            unawaited(_scheduleProfileSync());
+          }),
+          TvRemoteAction('Manage sources', () async {
+            if (!opening) await _manageSources();
+          }),
+          TvRemoteAction('Channel scope', _manageChannelScope),
+          TvRemoteAction('Reload channels', () async {
+            if (!loading && !opening && sources.isNotEmpty) {
+              await _loadChannels();
+            }
+          }),
+          TvRemoteAction(
+            screenCount == 4
+                ? 'Return to single screen'
+                : 'Enable ${screenCount + 1}-screen layout',
+            () async {
+              if (!loading && !opening) await _toggleSplitScreen();
+            },
+          ),
+          if (screenCount > 1)
+            TvRemoteAction(
+              'Choose next playback pane',
+              () => _setFocusedPane((focusedPane + 1) % screenCount),
+            ),
+          TvRemoteAction('Record / stop recording', _toggleDvr),
+          TvRemoteAction('Schedule DVR from guide', _scheduleDvrFromGuide),
+          TvRemoteAction('Stop current channel', _stopCurrentChannel),
+          TvRemoteAction('Sleep timer', () async {
+            await showSleepModeSheet(context, profileId: widget.profileId);
+          }),
+        ],
+        onGuide: _showEpgGuide,
+        onBack: () => unawaited(_minimizeToPipAndGoHome()),
+        onPlayPause: () => unawaited(_togglePlayPause()),
+        onFullscreen: (value) {
+          _setState(() {
+            fullScreenVideo = value;
+            fullScreenControlsVisible = false;
+          });
+          unawaited(_applyPlatformFullscreen(value));
+        },
+        onChromeVisibility: (value) =>
+            _setState(() => fullScreenControlsVisible = value),
+        video: splitScreen ? _buildSplitLayout() : _buildPaneContent(0),
+        trailing: const WatchPartyIconButton(),
+        nowPlaying: active == null
+            ? ''
+            : '${active.title} · ${_paneLabel(focusedPane)}',
+        message: error.isNotEmpty
+            ? error
+            : status.isNotEmpty
+            ? status
+            : syncStatus,
+        loading: loading || opening,
+      );
+    }
     final themeTokens = context.millitopTheme;
     final preset = themeTokens.layoutPreset;
     final viewport = MediaQuery.sizeOf(context);
+    final viewportLayout = LiveTvViewportLayout.resolve(
+      viewport,
+      isAndroidTv: AndroidTvPlatform.instance.isTv,
+    );
     final compact = viewport.width < 900;
     final shortScreen = viewport.height < 500;
     final channelRailOnRight =
@@ -3627,9 +3810,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                     if (!fullScreenVideo)
                       ConstrainedBox(
                         constraints: BoxConstraints(
-                          maxHeight: compact
-                              ? (shortScreen ? 80 : 160)
-                              : double.infinity,
+                          maxHeight: viewportLayout.controlsMaxHeight,
                         ),
                         child: SingleChildScrollView(
                           child: Column(
@@ -3952,35 +4133,38 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                       Row(
                                         children: [
                                           Expanded(
-                                            child: SwitchListTile.adaptive(
-                                              dense: true,
-                                              contentPadding: EdgeInsets.zero,
-                                              title: const Text(
-                                                'Prefer US-focused browsing',
-                                              ),
-                                              subtitle: const Text(
-                                                'Keeps US cross-source view one tap away; all channels remain available.',
-                                              ),
-                                              value: preferUsChannelView,
-                                              onChanged: (value) {
-                                                _setState(
-                                                  () => preferUsChannelView =
-                                                      value,
-                                                );
-                                                if (value &&
-                                                    filterMode ==
-                                                        _ChannelFilterMode
-                                                            .all) {
+                                            child: Material(
+                                              type: MaterialType.transparency,
+                                              child: SwitchListTile.adaptive(
+                                                dense: true,
+                                                contentPadding: EdgeInsets.zero,
+                                                title: const Text(
+                                                  'Prefer US-focused browsing',
+                                                ),
+                                                subtitle: const Text(
+                                                  'Keeps US cross-source view one tap away; all channels remain available.',
+                                                ),
+                                                value: preferUsChannelView,
+                                                onChanged: (value) {
                                                   _setState(
-                                                    () => filterMode =
-                                                        _ChannelFilterMode.us,
+                                                    () => preferUsChannelView =
+                                                        value,
                                                   );
-                                                }
-                                                _recomputeChannelViews();
-                                                unawaited(
-                                                  _scheduleProfileSync(),
-                                                );
-                                              },
+                                                  if (value &&
+                                                      filterMode ==
+                                                          _ChannelFilterMode
+                                                              .all) {
+                                                    _setState(
+                                                      () => filterMode =
+                                                          _ChannelFilterMode.us,
+                                                    );
+                                                  }
+                                                  _recomputeChannelViews();
+                                                  unawaited(
+                                                    _scheduleProfileSync(),
+                                                  );
+                                                },
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -4006,7 +4190,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                             Directionality(
                               textDirection: TextDirection.ltr,
                               child: Container(
-                                width: compact ? double.infinity : 470,
+                                width: compact
+                                    ? double.infinity
+                                    : viewportLayout.channelRailWidth,
                                 height: compact
                                     ? (shortScreen ? 96 : 160)
                                     : null,
@@ -5270,7 +5456,17 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
       type: 'xtream_api',
       enabled: true,
       order: 20,
-      hosts: [],
+      hosts: [
+        'http://cf.l7i.asia',
+        'http://cf.l7i.cc',
+        'http://cf.l7i.co.uk',
+        'http://cf.l7i.me',
+        'http://cf.l7i.org',
+        'http://cf.l7i.net',
+        'https://cf.layerseveny.com/',
+        'https://cf.layersevenz.com/',
+        'https://cf.layersevenw.com/',
+      ],
       templates: {'host': 'https://{host}'},
       defaults: {
         'epgTemplate':
@@ -5289,10 +5485,8 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
       );
       if (cached != null) {
         final parsed = LiveTvProviderCatalog.fromJson(cached);
-        if (parsed.providers.isNotEmpty) {
-          providers = parsed.providers;
-          revision = parsed.revision;
-        }
+        providers = parsed.providers;
+        revision = parsed.revision;
       }
     } catch (_) {}
     if (connection.isNotEmpty && DeviceConnection.instance.isConnected) {
@@ -5300,7 +5494,7 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
         final catalog = await _controlService.pullProviderCatalog(
           expectedConnection: connection,
         );
-        if (catalog.providers.isNotEmpty) {
+        {
           providers = catalog.providers;
           revision = catalog.revision;
           await HomePreferences().saveLiveTvProviderCatalog(widget.profileId, {
@@ -5329,6 +5523,60 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
       providerError =
           'Connect this device to dashboard to use managed provider definitions.';
     }
+    if (providers.isEmpty) {
+      if (mounted) {
+        setState(() {
+          error =
+              'No managed providers are enabled or assigned to this '
+              'household. Use manual setup or contact your administrator.';
+        });
+      }
+      return;
+    }
+
+    final hostChecks = <String, Map<String, dynamic>>{};
+    String statusKey(String value) =>
+        value.trim().replaceFirst(RegExp(r'/+$'), '');
+
+    if (connection.isNotEmpty && DeviceConnection.instance.isConnected) {
+      try {
+        final checks = await _controlService.pullProviderHostStatus(
+          expectedConnection: connection,
+        );
+        for (final check in checks) {
+          final value = check['host']?.toString() ?? '';
+          if (value.isNotEmpty) {
+            hostChecks[statusKey(value)] = check;
+          }
+        }
+      } catch (_) {
+        // Status failure must not prevent source setup.
+      }
+    }
+
+    String hostStatus(String value) {
+      final check = hostChecks[statusKey(value)];
+      if (check == null) return 'Unknown';
+      final checked = DateTime.tryParse(
+        check['checkedAtUtc']?.toString() ?? '',
+      );
+      if (checked == null) return 'Unknown';
+      final age = DateTime.now().toUtc().difference(checked.toUtc());
+      if (age.isNegative || age > const Duration(minutes: 10)) {
+        return 'Stale';
+      }
+      switch (check['status']) {
+        case 'online':
+          return 'Online';
+        case 'degraded':
+          return 'Reachable; unverified';
+        case 'offline':
+          return 'Unavailable';
+        default:
+          return 'Unknown';
+      }
+    }
+
     final name = TextEditingController();
     final importUrl = TextEditingController();
     final host = TextEditingController();
@@ -5338,6 +5586,7 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
     final seriesEnd = TextEditingController(text: '10');
     String localError = providerError;
     LiveTvProviderDefinition selected = providers.first;
+    host.text = selected.hosts.isNotEmpty ? selected.hosts.first : '';
     try {
       if (!mounted) {
         return;
@@ -5369,7 +5618,16 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
                           (entry) => entry.id == value,
                           orElse: () => selected,
                         );
-                        setLocal(() => selected = next);
+                        setLocal(() {
+                          selected = next;
+                          host.text = next.hosts.isNotEmpty
+                              ? next.hosts.first
+                              : '';
+                          seriesStart.text =
+                              '${next.defaults['seriesStartPage'] ?? 1}';
+                          seriesEnd.text =
+                              '${next.defaults['seriesEndPage'] ?? 10}';
+                        });
                       },
                     ),
                     const SizedBox(height: 10),
@@ -5385,7 +5643,7 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
                         if (parsed == null) {
                           return;
                         }
-                        host.text = parsed.host;
+                        host.text = parsed.baseUrl;
                         username.text = parsed.username;
                         password.text = parsed.password;
                         final matching = providers.where(
@@ -5408,13 +5666,73 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
                       ),
                     ),
                     const SizedBox(height: 10),
+                    if (selected.hosts.isNotEmpty) ...[
+                      DropdownButtonFormField<String>(
+                        key: ValueKey(
+                          'provider-host-${selected.id}-${host.text}',
+                        ),
+                        initialValue: selected.hosts.contains(host.text)
+                            ? host.text
+                            : null,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Configured provider host',
+                        ),
+                        items: selected.hosts.toSet().map((value) {
+                          return DropdownMenuItem<String>(
+                            value: value,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.circle,
+                                  size: 10,
+                                  color: hostStatus(value) == 'Online'
+                                      ? Colors.green
+                                      : hostStatus(value) == 'Unavailable'
+                                      ? Colors.red
+                                      : Colors.grey,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    value,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  hostStatus(value),
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (value) {
+                          if (value != null) {
+                            setLocal(() => host.text = value);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     TextField(
                       controller: host,
                       decoration: const InputDecoration(
-                        labelText: 'Provider host',
-                        hintText: 'provider.example.com',
+                        labelText: 'Provider base URL / custom host',
+                        hintText: 'https://provider.example.com',
                       ),
+                      onChanged: (_) => setLocal(() {}),
                     ),
+                    if (host.text.trim().toLowerCase().startsWith('http://'))
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text(
+                          'This host uses HTTP. Your provider credentials '
+                          'will be sent without HTTPS encryption.',
+                          style: TextStyle(color: Colors.orangeAccent),
+                        ),
+                      ),
                     const SizedBox(height: 10),
                     TextField(
                       controller: username,
@@ -5456,7 +5774,9 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
                     const Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        'Available providers and templates depend on your dashboard provider catalog for this household.',
+                        'Providers are managed by your dashboard. Host status reflects '
+                        'the latest dashboard check, not account or playback validity. '
+                        'Unknown or stale status does not prevent connecting.',
                       ),
                     ),
                     if (localError.isNotEmpty)
@@ -5479,7 +5799,7 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
               FilledButton(
                 onPressed: () {
                   try {
-                    final normalizedHost = host.text.trim().toLowerCase();
+                    final normalizedHost = host.text.trim();
                     final cleanedUser = username.text.trim();
                     final cleanedPass = password.text.trim();
                     if (normalizedHost.isEmpty ||
@@ -5855,5 +6175,3 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
     ],
   );
 }
-
-

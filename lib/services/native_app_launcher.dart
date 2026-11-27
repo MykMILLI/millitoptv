@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'viewing_sessions.dart';
+import 'android_tv_platform.dart';
 import 'device_connection.dart';
 import 'opening_indicator.dart';
 import 'dart:convert';
@@ -63,6 +64,18 @@ class NativeAppLauncher {
     required String title,
     String? mediaPath,
   }) async {
+    if (AndroidTvPlatform.instance.isTv) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              "This desktop application helper is not available on Android TV. Use MILLITOPTV's built-in media screens.",
+            ),
+          ),
+        );
+      }
+      return;
+    }
     if (mediaPath != null &&
         (appKey != 'vlc' || !await File(mediaPath).exists())) {
       throw StateError(

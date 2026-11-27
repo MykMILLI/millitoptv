@@ -32,6 +32,10 @@ import 'services/music_mini_player.dart';
 import 'services/audio_background_service.dart';
 import 'services/deep_link_service.dart';
 import 'services/platform_shortcuts_service.dart';
+import 'services/android_tv_platform.dart';
+import 'widgets/tv_input_scope.dart';
+import 'widgets/global_pip_overlay.dart';
+import 'widgets/billing_notice_dialog.dart';
 import 'services/shared_family_album_service.dart';
 import 'services/media_catalog_warmup.dart';
 import 'screens/music_screen.dart';
@@ -105,6 +109,7 @@ Future<void> _main() async {
     await windowManager.ensureInitialized();
   }
 
+  await AndroidTvPlatform.instance.initialize();
   runApp(const MillitopApp());
   unawaited(DeviceConnection.instance.start());
   unawaited(WebAppCatalog.instance.start());
@@ -235,9 +240,26 @@ class _MillitopAppState extends State<MillitopApp> {
           onPointerDown: (_) => DeviceConnection.instance.noteInteraction(),
           onPointerHover: (_) => DeviceConnection.instance.noteInteraction(),
           onPointerSignal: (_) => DeviceConnection.instance.noteInteraction(),
-          child: OvernightWindowGuard(
-            child: WatchPartyOverlay(
-              child: AppUpdateOverlay(child: child ?? const SizedBox.shrink()),
+          child: TvInputScope(
+            onInteraction: DeviceConnection.instance.noteInteraction,
+            child: OvernightWindowGuard(
+              child: AppPipOverlay(
+                onExpand: (session) async {
+                  final navigator = overnightNavigatorKey.currentState;
+                  if (navigator != null) {
+                    await navigator.push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _PipExpandedScreen(session: session),
+                      ),
+                    );
+                  }
+                },
+                child: WatchPartyOverlay(
+                  child: AppUpdateOverlay(
+                    child: child ?? const SizedBox.shrink(),
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -287,6 +309,7 @@ class _TvButtonState extends State<TvButton> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.millitopTheme;
+    final tvFocused = AndroidTvPlatform.instance.isTv && focused;
     return Semantics(
       button: true,
       label: widget.label,
@@ -330,7 +353,9 @@ class _TvButtonState extends State<TvButton> {
           if (key == LogicalKeyboardKey.enter ||
               key == LogicalKeyboardKey.numpadEnter ||
               key == LogicalKeyboardKey.space ||
-              key == LogicalKeyboardKey.select) {
+              key == LogicalKeyboardKey.select ||
+              (AndroidTvPlatform.instance.isTv &&
+                  key == LogicalKeyboardKey.gameButtonA)) {
             if (event is KeyDownEvent) {
               widget.onPressed();
             }
@@ -359,8 +384,8 @@ class _TvButtonState extends State<TvButton> {
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 140),
                     height: widget.height,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: AndroidTvPlatform.instance.isTv ? 10 : 20,
                       vertical: 12,
                     ),
                     decoration: BoxDecoration(
@@ -371,7 +396,9 @@ class _TvButtonState extends State<TvButton> {
                           : panel,
                       borderRadius: BorderRadius.circular(tokens.buttonRadius),
                       border: Border.all(
-                        color: (focused || hovered)
+                        color: tvFocused
+                            ? Colors.white
+                            : (focused || hovered)
                             ? tokens.accentColor
                             : Colors.transparent,
                         width: 3,
@@ -464,12 +491,24 @@ class Launcher extends StatefulWidget {
   State<Launcher> createState() => _LauncherState();
 }
 
-enum _BillNoticeAction { later, viewBill, pay, close }
-
 class _LauncherState extends State<Launcher>
     with SingleTickerProviderStateMixin {
   static const bool _sharedFamilyAlbumEnabled = false;
-  final pages = ['Home', 'Playlists', 'DVR', 'Account', 'Updates'];
+  // Stable page IDs: Account remains 3 and DVR remains 2.
+  final pages = ['Home', 'Discover', 'DVR', 'Account', 'Updates', 'Playlist'];
+  int _navigationPageAt(int index) => const [0, 1, 5, 2, 3, 4][index];
+  void _closeProfilePip() {
+    final previous = PipPlaybackController.instance.session;
+    if (previous == null) {
+      return;
+    }
+    scheduleMicrotask(() {
+      if (identical(PipPlaybackController.instance.session, previous)) {
+        unawaited(PipPlaybackController.instance.close());
+      }
+    });
+  }
+
   final liveTvControl = LiveTvControlService();
   int page = 0;
   DateTime now = DateTime.now();
@@ -487,6 +526,7 @@ class _LauncherState extends State<Launcher>
         store: BillingNoticeStore(),
       );
   bool _billingNoticeDialogOpen = false;
+  bool _billingPaymentOpening = false;
   Offset pipMiniPlayerOffset = const Offset(0, 0);
   StreamSubscription<String>? shortcutSub;
   StreamSubscription<DeepLinkAction>? deepLinkSub;
@@ -541,7 +581,9 @@ class _LauncherState extends State<Launcher>
         setState(() {});
         _evaluateLoginActionOverlay();
       }
-      unawaited(MediaCatalogWarmupService.instance.warmProfile(widget.profileId));
+      unawaited(
+        MediaCatalogWarmupService.instance.warmProfile(widget.profileId),
+      );
     } catch (_) {}
   }
 
@@ -590,6 +632,7 @@ class _LauncherState extends State<Launcher>
   void didUpdateWidget(covariant Launcher oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.profileId != widget.profileId) {
+      _closeProfilePip();
       welcomeSayingIndex = RotatingWelcomeMessage.nextInitialIndex();
       unawaited(_loadHomePreferences());
       _billingNotices.onProfileChanged(widget.profileId);
@@ -600,6 +643,7 @@ class _LauncherState extends State<Launcher>
 
   @override
   void dispose() {
+    _closeProfilePip();
     if (PodcastPlayback.instance.profileId == widget.profileId) {
       unawaited(
         PodcastPlayback.instance.stop().catchError((Object error) {
@@ -1164,70 +1208,41 @@ class _LauncherState extends State<Launcher>
       return;
     }
     _billingNoticeDialogOpen = true;
-    final invoice = candidate.invoice;
-    final action = await showDialog<_BillNoticeAction>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('New bill available'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(invoice.title),
-            const SizedBox(height: 8),
-            Text('Invoice #${invoice.number.isEmpty ? invoice.id : invoice.number}'),
-            const SizedBox(height: 4),
-            Text('Remaining: ${formatBillingMoney(invoice.currency, invoice.remaining)}'),
-            if (invoice.dueDate != null && invoice.dueDate!.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text('Due: ${invoice.dueDate}'),
-            ],
-            if (candidate.pendingCount > 1) ...[
-              const SizedBox(height: 10),
-              Text('${candidate.pendingCount} unpaid invoices are available.'),
-            ],
-          ],
+    AppLog.breadcrumb('billing.notice.shown');
+    BillingNoticeAction? action;
+    try {
+      action = await showDialog<BillingNoticeAction>(
+        context: context,
+        traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+        builder: (dialogContext) => BillingNoticeDialog(
+          candidate: candidate,
+          autofocusLater: AndroidTvPlatform.instance.isTv,
+          onChoose: (chosen) {
+            AppLog.breadcrumb('billing.notice.action.${chosen.name}');
+            Navigator.of(dialogContext).pop(chosen);
+          },
         ),
-        actions: [
-          TextButton(
-            onPressed: () =>
-                Navigator.of(context).pop(_BillNoticeAction.later),
-            child: const Text('Later'),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.of(context).pop(_BillNoticeAction.viewBill),
-            child: const Text('View bill'),
-          ),
-          if (invoice.canPay)
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(_BillNoticeAction.pay),
-              child: const Text('Pay now'),
-            ),
-          FilledButton.tonal(
-            onPressed: () => Navigator.of(context).pop(_BillNoticeAction.close),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-    _billingNoticeDialogOpen = false;
+      );
+    } finally {
+      _billingNoticeDialogOpen = false;
+      AppLog.breadcrumb('billing.notice.dismissed');
+    }
     if (!mounted) {
       return;
     }
     switch (action) {
-      case _BillNoticeAction.viewBill:
+      case BillingNoticeAction.viewBill:
         _billingNotices.dismissForNow(candidate);
         setState(() => page = 3);
         break;
-      case _BillNoticeAction.pay:
+      case BillingNoticeAction.pay:
         _billingNotices.dismissForNow(candidate);
         await _payInvoiceFromNotice(candidate.invoice);
         break;
-      case _BillNoticeAction.close:
+      case BillingNoticeAction.close:
         await _billingNotices.acknowledge(candidate);
         break;
-      case _BillNoticeAction.later:
+      case BillingNoticeAction.later:
       case null:
         _billingNotices.dismissForNow(candidate);
         break;
@@ -1236,24 +1251,64 @@ class _LauncherState extends State<Launcher>
   }
 
   Future<void> _payInvoiceFromNotice(AccountInvoice invoice) async {
-    final link = await _billingController.paymentLink(invoice);
-    if (link == null) {
-      if (mounted) {
+    if (_billingPaymentOpening) {
+      return;
+    }
+    _billingPaymentOpening = true;
+    AppLog.breadcrumb('billing.checkout.requested');
+    try {
+      final link = await _billingController.paymentLink(invoice);
+      if (!mounted) {
+        return;
+      }
+      if (link == null) {
         await notice(
           'Billing',
           _billingController.error.isNotEmpty
               ? _billingController.error
               : 'Could not open this invoice right now.',
         );
+        return;
       }
-      return;
+      final opened = await _billingCheckout.open(link);
+      AppLog.breadcrumb(
+        opened
+            ? 'billing.checkout.handoff_dispatched'
+            : 'billing.checkout.no_handler',
+      );
+      if (!opened && mounted) {
+        await notice(
+          'Billing',
+          'Could not open the payment page. Check that a compatible browser is installed.',
+        );
+      }
+      await _billingController.load();
+    } catch (error, stack) {
+      AppLog.error(
+        LogCategory.app,
+        'Billing checkout handoff failed',
+        error: StateError('Checkout failed (${error.runtimeType})'),
+        stackTrace: stack,
+      );
+      if (mounted) {
+        await notice(
+          'Billing',
+          'The payment page could not be opened. You can retry from Account.',
+        );
+      }
+    } finally {
+      try {
+        await _billingCheckout.restore();
+      } catch (error, stack) {
+        AppLog.warn(
+          LogCategory.app,
+          'Checkout window restoration failed',
+          error: StateError('Restore failed (${error.runtimeType})'),
+          stackTrace: stack,
+        );
+      }
+      _billingPaymentOpening = false;
     }
-    final opened = await _billingCheckout.open(link);
-    if (!opened && mounted) {
-      await notice('Billing', 'Could not open the payment page.');
-    }
-    await _billingCheckout.restore();
-    await _billingController.load();
   }
 
   Future<void> _refreshHomeFromPullDown() async {
@@ -1787,6 +1842,31 @@ class _LauncherState extends State<Launcher>
             ),
           ];
 
+    if (AndroidTvPlatform.instance.isTv) {
+      return ExcludeFocus(
+        excluding: serviceLocked,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            HomeAppTiles(profileId: widget.profileId),
+            const SizedBox(height: 12),
+            ExpansionTile(
+              key: PageStorageKey('tv-home-more-${widget.profileId}'),
+              title: const Text('More from MILLITOP'),
+              subtitle: const Text('Weather, messages and other Home actions'),
+              childrenPadding: const EdgeInsets.all(12),
+              children: [
+                hero,
+                const SizedBox(height: 16),
+                ...infoBlocks,
+                const SizedBox(height: 16),
+                ...actionButtons,
+              ],
+            ),
+          ],
+        ),
+      );
+    }
     final contentOrder = <Widget>[
       hero,
       SizedBox(height: compact ? 20 : 32),
@@ -2446,6 +2526,59 @@ class _LauncherState extends State<Launcher>
   }
 
   Widget _navigationHeader(bool compact, MillitopLayoutPreset preset) {
+    if (AndroidTvPlatform.instance.isTv) {
+      return SizedBox(
+        height: 58,
+        child: Row(
+          children: [
+            const SizedBox(
+              width: 118,
+              child: Text(
+                'MILLITOP TV',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+            ),
+            for (var i = 0; i < pages.length; i++)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: TvButton(
+                    label: pages[_navigationPageAt(i)],
+                    height: 54,
+                    selected: page == _navigationPageAt(i),
+                    onPressed: () => _selectPage(_navigationPageAt(i)),
+                  ),
+                ),
+              ),
+            IconButton(
+              key: const ValueKey('launcher-settings'),
+              onPressed: _openSettings,
+              tooltip: 'Settings',
+              icon: const Icon(Icons.settings),
+            ),
+            IconButton(
+              key: const ValueKey('launcher-themes'),
+              onPressed: () => unawaited(_openThemePicker()),
+              tooltip: 'Themes',
+              icon: const Icon(Icons.palette_outlined),
+            ),
+            AnimatedBuilder(
+              animation: PipPlaybackController.instance,
+              builder: (_, _) => IconButton(
+                key: const ValueKey('tv-header-stop-pip'),
+                tooltip: 'Stop playback and close PiP',
+                icon: const Icon(Icons.stop_circle_outlined),
+                onPressed: PipPlaybackController.instance.hasVisibleMiniPlayer
+                    ? () => unawaited(PipPlaybackController.instance.close())
+                    : null,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     if (compact) {
       return Column(
         children: [
@@ -2486,9 +2619,9 @@ class _LauncherState extends State<Launcher>
               itemBuilder: (context, i) => SizedBox(
                 width: 118,
                 child: TvButton(
-                  label: pages[i],
-                  selected: page == i,
-                  onPressed: () => _selectPage(i),
+                  label: pages[_navigationPageAt(i)],
+                  selected: page == _navigationPageAt(i),
+                  onPressed: () => _selectPage(_navigationPageAt(i)),
                 ),
               ),
             ),
@@ -2503,10 +2636,10 @@ class _LauncherState extends State<Launcher>
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: TvButton(
-              label: pages[i],
+              label: pages[_navigationPageAt(i)],
               height: 58,
-              selected: page == i,
-              onPressed: () => _selectPage(i),
+              selected: page == _navigationPageAt(i),
+              onPressed: () => _selectPage(_navigationPageAt(i)),
             ),
           ),
         ),
@@ -2552,10 +2685,10 @@ class _LauncherState extends State<Launcher>
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 2),
                       child: TvButton(
-                        label: pages[i],
-                        selected: page == i,
+                        label: pages[_navigationPageAt(i)],
+                        selected: page == _navigationPageAt(i),
                         height: 56,
-                        onPressed: () => _selectPage(i),
+                        onPressed: () => _selectPage(_navigationPageAt(i)),
                       ),
                     ),
                 ],
@@ -2660,10 +2793,10 @@ class _LauncherState extends State<Launcher>
                   SizedBox(
                     width: 180,
                     child: TvButton(
-                      label: pages[i],
-                      selected: page == i,
+                      label: pages[_navigationPageAt(i)],
+                      selected: page == _navigationPageAt(i),
                       height: 54,
-                      onPressed: () => _selectPage(i),
+                      onPressed: () => _selectPage(_navigationPageAt(i)),
                     ),
                   ),
               ],
@@ -2712,7 +2845,7 @@ class _LauncherState extends State<Launcher>
           IgnorePointer(
             ignoring: serviceLocked && page != 3,
             child: switch (page) {
-              1 => const SizedBox(height: 400),
+              1 || 5 => const SizedBox(height: 400),
               2 => dvr(),
               3 => account(),
               4 => updates(),
@@ -2805,11 +2938,14 @@ class _LauncherState extends State<Launcher>
                       Expanded(
                         child: FocusTraversalGroup(
                           policy: ReadingOrderTraversalPolicy(),
-                          child: page == 1 && !serviceLocked
+                          child: (page == 1 || page == 5) && !serviceLocked
                               ? PlaylistsScreen(
-                                  key: ValueKey(widget.profileId),
+                                  key: ValueKey('${widget.profileId}:$page'),
                                   profileId: widget.profileId,
                                   embedded: true,
+                                  view: page == 5
+                                      ? PlaylistHubView.playlists
+                                      : PlaylistHubView.discover,
                                 )
                               : page == 0
                               ? RefreshIndicator(
@@ -2820,205 +2956,6 @@ class _LauncherState extends State<Launcher>
                                 )
                               : _pagedScrollBody(alwaysScrollable: false),
                         ),
-                      ),
-                      AnimatedBuilder(
-                        animation: PipPlaybackController.instance,
-                        builder: (context, _) {
-                          final session =
-                              PipPlaybackController.instance.session;
-                          if (session == null ||
-                              !PipPlaybackController
-                                  .instance
-                                  .hasVisibleMiniPlayer) {
-                            return const SizedBox.shrink();
-                          }
-                          return LayoutBuilder(
-                            builder: (context, constraints) {
-                              const miniWidth = 360.0;
-                              const miniHeight = 255.0;
-                              const edgePadding = 8.0;
-                              final maxX = (constraints.maxWidth - miniWidth)
-                                  .clamp(0.0, double.infinity);
-                              final maxY = (miniHeight + 20.0).clamp(
-                                0.0,
-                                double.infinity,
-                              );
-                              final clampedOffset = Offset(
-                                pipMiniPlayerOffset.dx.clamp(0.0, maxX),
-                                pipMiniPlayerOffset.dy.clamp(0.0, maxY),
-                              );
-                              if (clampedOffset != pipMiniPlayerOffset) {
-                                pipMiniPlayerOffset = clampedOffset;
-                              }
-                              return SizedBox(
-                                width: double.infinity,
-                                height: miniHeight + 20,
-                                child: Stack(
-                                  children: [
-                                    Positioned(
-                                      left: clampedOffset.dx,
-                                      top: clampedOffset.dy,
-                                      child: GestureDetector(
-                                        onPanUpdate: (details) {
-                                          setState(() {
-                                            pipMiniPlayerOffset = Offset(
-                                              (pipMiniPlayerOffset.dx +
-                                                      details.delta.dx)
-                                                  .clamp(0.0, maxX),
-                                              (pipMiniPlayerOffset.dy +
-                                                      details.delta.dy)
-                                                  .clamp(0.0, maxY),
-                                            );
-                                          });
-                                        },
-                                        child: SizedBox(
-                                          width: miniWidth,
-                                          child: Card(
-                                            elevation: 10,
-                                            child: Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                AspectRatio(
-                                                  aspectRatio: 16 / 9,
-                                                  child: ClipRRect(
-                                                    borderRadius:
-                                                        const BorderRadius.vertical(
-                                                          top: Radius.circular(
-                                                            12,
-                                                          ),
-                                                        ),
-                                                    child: DecoratedBox(
-                                                      decoration:
-                                                          const BoxDecoration(
-                                                            color: Colors.black,
-                                                          ),
-                                                      child: Video(
-                                                        controller:
-                                                            session.video,
-                                                        controls:
-                                                            NoVideoControls,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.fromLTRB(
-                                                        10,
-                                                        edgePadding,
-                                                        edgePadding,
-                                                        edgePadding,
-                                                      ),
-                                                  child: Row(
-                                                    children: [
-                                                      Expanded(
-                                                        child: Column(
-                                                          crossAxisAlignment:
-                                                              CrossAxisAlignment
-                                                                  .start,
-                                                          children: [
-                                                            Text(
-                                                              session.title,
-                                                              maxLines: 1,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                              style: const TextStyle(
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w700,
-                                                              ),
-                                                            ),
-                                                            if (session.subtitle !=
-                                                                    null &&
-                                                                session
-                                                                    .subtitle!
-                                                                    .trim()
-                                                                    .isNotEmpty)
-                                                              Text(
-                                                                session
-                                                                    .subtitle!,
-                                                                maxLines: 1,
-                                                                overflow:
-                                                                    TextOverflow
-                                                                        .ellipsis,
-                                                                style: const TextStyle(
-                                                                  color: Colors
-                                                                      .white70,
-                                                                  fontSize: 12,
-                                                                ),
-                                                              ),
-                                                            const Text(
-                                                              'Drag mini player',
-                                                              style: TextStyle(
-                                                                color: Colors
-                                                                    .white54,
-                                                                fontSize: 11,
-                                                              ),
-                                                            ),
-                                                          ],
-                                                        ),
-                                                      ),
-                                                      IconButton(
-                                                        tooltip: 'Expand',
-                                                        onPressed: () async {
-                                                          final active =
-                                                              await PipPlaybackController
-                                                                  .instance
-                                                                  .beginExpand();
-                                                          if (active == null ||
-                                                              !context
-                                                                  .mounted) {
-                                                            return;
-                                                          }
-                                                          await Navigator.of(
-                                                            context,
-                                                          ).push<void>(
-                                                            MaterialPageRoute<
-                                                              void
-                                                            >(
-                                                              builder: (_) =>
-                                                                  _PipExpandedScreen(
-                                                                    session:
-                                                                        active,
-                                                                  ),
-                                                            ),
-                                                          );
-                                                          PipPlaybackController
-                                                              .instance
-                                                              .endExpand();
-                                                        },
-                                                        icon: const Icon(
-                                                          Icons.open_in_full,
-                                                        ),
-                                                      ),
-                                                      IconButton(
-                                                        tooltip:
-                                                            'Close mini player',
-                                                        onPressed: () => unawaited(
-                                                          PipPlaybackController
-                                                              .instance
-                                                              .close(),
-                                                        ),
-                                                        icon: const Icon(
-                                                          Icons.close,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          );
-                        },
                       ),
                       const SizedBox(height: 10),
                       ValueListenableBuilder<AppUpdateView>(

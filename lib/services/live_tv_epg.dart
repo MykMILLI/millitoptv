@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 class LiveTvProgram {
   final String title;
@@ -55,10 +57,9 @@ class LiveTvEpg {
     if (byNormalized != null) {
       return byNormalized;
     }
-    final variants = _titleVariants(channelTitle)
-        .map(_normalizeKey)
-        .where((value) => value.isNotEmpty)
-        .toSet();
+    final variants = _titleVariants(
+      channelTitle,
+    ).map(_normalizeKey).where((value) => value.isNotEmpty).toSet();
     for (final variant in variants) {
       for (final entry in channelIdByDisplayName.entries) {
         final key = entry.key;
@@ -131,22 +132,17 @@ class LiveTvEpgService {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw StateError('EPG server returned HTTP ${response.statusCode}.');
       }
-      final bytes = await response.fold<List<int>>(
-        <int>[],
-        (list, chunk) => list..addAll(chunk),
+      final buffer = await response.fold<BytesBuilder>(
+        BytesBuilder(copy: false),
+        (builder, chunk) => builder..add(chunk),
       );
-      final gzipHeader =
-          bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
       final gzByPath = uri.path.toLowerCase().endsWith('.gz');
       final gzByHeader =
           (response.headers.value(HttpHeaders.contentTypeHeader) ?? '')
               .toLowerCase()
               .contains('gzip');
-      final bodyBytes = (gzipHeader || gzByPath || gzByHeader)
-          ? gzip.decode(bytes)
-          : bytes;
-      final xml = utf8.decode(bodyBytes, allowMalformed: true);
-      return _parseXmltv(xml);
+      final payload = TransferableTypedData.fromList([buffer.takeBytes()]);
+      return await _decodeLiveTvXmltvAwayFromUi(payload, gzByPath, gzByHeader);
     } on TimeoutException {
       throw StateError('EPG request timed out.');
     } on SocketException {
@@ -307,4 +303,34 @@ Set<String> _titleVariants(String title) {
 String _normalizeHttpUrl(String value) {
   final trimmed = value.trim();
   return trimmed.contains('://') ? trimmed : 'https://$trimmed';
+}
+
+// Keep the isolate closure separate from the HTTP method so it can capture only
+// the transferable payload and flags, never the live HttpClient/response.
+const String _xmltvWorkerName = 'xmltv-epg';
+
+Future<LiveTvEpg> _decodeLiveTvXmltvAwayFromUi(
+  TransferableTypedData payload,
+  bool gzByPath,
+  bool gzByHeader,
+) => Isolate.run(
+  () => _decodeLiveTvXmltvWorker(payload, gzByPath, gzByHeader),
+  debugName: _xmltvWorkerName,
+);
+
+LiveTvEpg _decodeLiveTvXmltvWorker(
+  TransferableTypedData payload,
+  bool gzByPath,
+  bool gzByHeader,
+) {
+  // Debug/test regression guard: decoding and parsing must not run on the UI
+  // isolate. Isolate.run supplies this explicit worker name.
+  assert(Isolate.current.debugName == _xmltvWorkerName);
+  final bytes = payload.materialize().asUint8List();
+  final gzipHeader = bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
+  final bodyBytes = (gzipHeader || gzByPath || gzByHeader)
+      ? gzip.decode(bytes)
+      : bytes;
+  final xml = utf8.decode(bodyBytes, allowMalformed: true);
+  return const LiveTvEpgService()._parseXmltv(xml);
 }

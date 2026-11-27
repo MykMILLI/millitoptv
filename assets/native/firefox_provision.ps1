@@ -42,6 +42,59 @@ function Active-Extensions([string]$Profile,$Required){
   return $true
  }catch{return $false}
 }
+
+# INSTALLER_BROWSER_STATE_V2: runtime may materialize a fresh profile offline,
+# but may never download or execute a browser installer from a tile click.
+function Read-InstallerState {
+ $receipt=Join-Path $env:LOCALAPPDATA 'MILLITOPTV\managed-browser\install-ready-v2.json'
+ if(-not(Test-Path -LiteralPath $receipt -PathType Leaf)){throw 'Browser components were not prepared by the MILLITOPTV installer. Rerun the installer to repair them.'}
+ if((Get-Item -LiteralPath $receipt).Length -gt 131072){throw 'Invalid browser installation receipt.'}
+ $s=Get-Content -LiteralPath $receipt -Raw -Encoding UTF8|ConvertFrom-Json
+ $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+ if($s.protocol -ne 2 -or $s.userSid -cne $sid){throw 'Browser installation belongs to a different Windows user. Run MILLITOPTV setup as the intended user.'}
+ return $s
+}
+function Activate-InstallerProfile([string]$Purpose,[string]$Target,[string]$Exe,$Required) {
+ $s=Read-InstallerState
+ $entry=$s.purposes.$Purpose
+ if(-not $entry -or -not(Mozilla-Signed $Exe)){throw 'The app-owned browser is missing or its Mozilla signature is invalid. Repair MILLITOPTV.'}
+ $root=Join-Path $env:LOCALAPPDATA ('MILLITOPTV\managed-browser\'+$Purpose)
+ $template=Join-Path $root 'installer-template'
+ $seed=Join-Path $root 'installer-seed'
+ $policy=Join-Path $root 'current\distribution\policies.json'
+ if(-not(Test-Path -LiteralPath $policy) -or (Get-FileHash -LiteralPath $policy -Algorithm SHA256).Hash -cne $entry.policyHash){throw 'Browser policy changed. Rerun MILLITOPTV setup to repair the managed browser.'}
+ if((Get-Item -LiteralPath $Exe).VersionInfo.ProductVersion -cne $entry.version){throw 'Browser version changed. Rerun MILLITOPTV setup to refresh its prepared profiles.'}
+ if(Test-Path -LiteralPath $Target){
+  if(@(Get-ChildItem -LiteralPath $Target -Force).Count -gt 0){throw 'This browser profile needs repair. Rerun MILLITOPTV setup; existing browsing data will not be overwritten.'}
+ }
+ $files=@($entry.files)
+ if($files.Count -gt 8){throw 'Unexpected browser template file count.'}
+ foreach($file in $files){
+  if([string]$file.name -notmatch '^(extensions\.json|extensions[\\/][^\\/:]+\.xpi)$'){throw 'Invalid template path.'}
+  $source=Join-Path $template ([string]$file.name)
+  if(-not(Test-Path -LiteralPath $source -PathType Leaf) -or (Get-Item -LiteralPath $source).Length -gt 67108864 -or (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -cne $file.sha256){throw 'Prepared browser extension files failed verification. Repair MILLITOPTV.'}
+ }
+ if($Purpose -eq 'media'){
+  foreach($extension in $Required){
+   if(@($files|Where-Object{$_.name -ceq ('extensions\'+$extension.id+'.xpi')}).Count -ne 1){throw 'A required prepared extension is missing. Repair MILLITOPTV.'}
+  }
+ }
+ New-Item -ItemType Directory -Path $Target -Force|Out-Null
+ foreach($file in $files){
+  $dest=Join-Path $Target ([string]$file.name)
+  New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force|Out-Null
+  if($file.name -ceq 'extensions.json'){
+   $json=[IO.File]::ReadAllText((Join-Path $template 'extensions.json'))
+   $from=($seed|ConvertTo-Json -Compress);$to=($Target|ConvertTo-Json -Compress)
+   $json=$json.Replace($from.Substring(1,$from.Length-2),$to.Substring(1,$to.Length-2))
+   $json=$json.Replace(([Uri]($seed+'\')).AbsoluteUri,([Uri]($Target+'\')).AbsoluteUri)
+   [IO.File]::WriteAllText($dest,$json,(New-Object Text.UTF8Encoding($false)))
+  }else{Copy-Item -LiteralPath (Join-Path $template $file.name) -Destination $dest}
+ }
+ if(-not(Active-Extensions $Target $Required)){throw 'Prepared extension state could not be materialized. Repair MILLITOPTV.'}
+ Write-Json (Join-Path $Target 'millitop-browser-ready.json') @{protocol=2;version=$entry.version;policyHash=$entry.policyHash;preparedFromInstaller=$true;checkedUtc=[DateTime]::UtcNow.ToString('o')}
+}
+
 $lock=$null;$bootstrap=$null;$extractor=$null;$stage=$null;$browserMayBeOpen=$false
 try{
  $r=Get-Content -LiteralPath $RequestPath -Raw -Encoding UTF8|ConvertFrom-Json
@@ -51,6 +104,10 @@ try{
  $base=Join-Path $env:LOCALAPPDATA 'MILLITOPTV\managed-browser'
  $root=Join-Path $base $purpose;$current=Join-Path $root 'current';$exe=Join-Path $current 'firefox.exe'
  $profile=Join-Path $env:LOCALAPPDATA ('MILLITOPTV\firefox\'+$(if($purpose -eq 'payments'){'payments-profile-'}else{'profile-'})+$profileId)
+ if($r.templateOnly -eq $true){
+  if($r.action -ne 'ensure' -or $r.installApproved -ne $true){throw 'Browser seed preparation is installer-only.'}
+  $profile=Join-Path $root 'installer-seed'
+ }
  $required=@()
  if($purpose -eq 'media'){
   $manifest=Get-Content -LiteralPath $r.manifest -Raw -Encoding UTF8|ConvertFrom-Json
@@ -65,10 +122,15 @@ try{
  $marker=Join-Path $profile 'millitop-browser-ready.json'
  $installed=Mozilla-Signed $exe
  $existingSessions=@(Get-CimInstance Win32_Process -Filter "Name='firefox.exe'"|Where-Object{$_.ExecutablePath -and $_.ExecutablePath.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)})
+ if($r.action -eq 'activate-profile'){
+  if($existingSessions.Count -gt 0){$browserMayBeOpen=$true;throw 'Close the app-owned Firefox session before preparing another profile.'}
+  Activate-InstallerProfile $purpose $profile $exe $required
+  [Console]::Out.WriteLine((@{type='prepared';executable=$exe;profile=$profile;purpose=$purpose;extensionsReady=$true;offlineProfileMaterialization=$true}|ConvertTo-Json -Compress));exit 0
+ }
  if($r.action -eq 'inspect'){
   [Console]::Out.WriteLine((@{type='inspected';installed=$installed;sessionActive=($existingSessions.Count -gt 0);executable=$(if($installed){$exe}else{$null});ready=($installed -and (Test-Path -LiteralPath $marker) -and (Active-Extensions $profile $required))}|ConvertTo-Json -Compress));exit 0
  }
- if($r.action -ne 'ensure' -or $r.consent -ne $true){throw 'Browser setup requires the user-approved first-use action.'}
+ if($r.action -ne 'ensure' -or $r.consent -ne $true -or $r.installApproved -ne $true){throw 'Browser setup requires the installer-approved preparation action. Runtime downloads are disabled.'}
  New-Item -ItemType Directory -Force -Path $base,$root,$profile|Out-Null
  try{$lock=[IO.File]::Open((Join-Path $base 'setup.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}catch{throw 'Another Millitop browser setup is running. Wait and retry.'}
  $active=@(Get-CimInstance Win32_Process -Filter "Name='firefox.exe'"|Where-Object{$_.ExecutablePath -and $_.ExecutablePath.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)})

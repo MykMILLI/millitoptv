@@ -28,7 +28,7 @@ class PipPlaybackController extends ChangeNotifier {
 
   PipPlaybackSession? _session;
   bool _expanding = false;
-  bool _closing = false;
+  final Map<Player, Future<void>> _disposing = Map.identity();
 
   PipPlaybackSession? get session => _session;
   bool get expanding => _expanding;
@@ -39,7 +39,7 @@ class PipPlaybackController extends ChangeNotifier {
     _session = session;
     _expanding = false;
     notifyListeners();
-    if (previous != null) {
+    if (previous != null && !identical(previous.player, session.player)) {
       await _disposeSession(previous);
     }
   }
@@ -68,29 +68,32 @@ class PipPlaybackController extends ChangeNotifier {
   }
 
   Future<void> close() async {
-    if (_closing) {
-      return;
-    }
     final current = _session;
     if (current == null) {
       return;
     }
-    _closing = true;
     _session = null;
     _expanding = false;
     notifyListeners();
-    try {
-      await _disposeSession(current);
-    } finally {
-      _closing = false;
-    }
+    await _disposeSession(current);
   }
 
-  Future<void> _disposeSession(PipPlaybackSession session) async {
-    if (session.onClose != null) {
-      await session.onClose!.call();
-      return;
+  Future<void> _disposeSession(PipPlaybackSession session) {
+    final running = _disposing[session.player];
+    if (running != null) {
+      return running;
     }
-    await session.player.dispose();
+    final task =
+        Future<void>.sync(() async {
+          if (session.onClose != null) {
+            await session.onClose!.call();
+          } else {
+            await session.player.dispose();
+          }
+        }).whenComplete(() {
+          _disposing.remove(session.player);
+        });
+    _disposing[session.player] = task;
+    return task;
   }
 }

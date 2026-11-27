@@ -1,4 +1,6 @@
 import 'dart:async';
+import '../services/android_tv_platform.dart';
+import '../widgets/tv_home_destination_grid.dart';
 import 'dart:math' as math;
 import '../services/home_preferences.dart';
 import 'package:flutter/material.dart';
@@ -97,6 +99,8 @@ class _HomeAppTilesState extends State<HomeAppTiles>
   Set<String> hiddenApps = {};
   bool arranging = false, savingOrder = false;
   String? hoveredTileId;
+  bool _tvShowExtras = false;
+  final Map<String, TvHomeDestination> _tvDestinations = {};
   @override
   void initState() {
     super.initState();
@@ -133,6 +137,8 @@ class _HomeAppTilesState extends State<HomeAppTiles>
       lastPodcastLibrary = null;
     }
     if (oldWidget.profileId != widget.profileId) {
+      _tvShowExtras = false;
+      _tvDestinations.clear();
       recentPodcasts = [];
       podcastError = '';
       lastPodcastLibrary = null;
@@ -983,6 +989,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
             builder: (_) => WebAppScreen(
               title: current.title,
               url: current.url,
+              appId: current.id,
               profileId: widget.profileId,
             ),
           ),
@@ -1005,6 +1012,19 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     WebAppDefinition? app,
     IconData? iconData,
   }) {
+    if (AndroidTvPlatform.instance.isTv && !_tvShowExtras) {
+      _tvDestinations[tileId] = TvHomeDestination(
+        id: tileId,
+        title: title,
+        icon:
+            iconData ??
+            (tileId == 'native:iptvnator'
+                ? Icons.live_tv_rounded
+                : Icons.apps_rounded),
+        onPressed: launch,
+      );
+      return const SizedBox.shrink();
+    }
     final isHovered = hoveredTileId == tileId;
     final tilt = isHovered ? -0.008 : 0.0;
     return MouseRegion(
@@ -1299,6 +1319,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
 
   @override
   Widget build(BuildContext context) {
+    _tvDestinations.clear();
     final screenWidth = MediaQuery.sizeOf(context).width;
     final compact = screenWidth < 700;
     final tileWidth = compact
@@ -1366,6 +1387,30 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     };
     tiles.removeWhere((id, _) => hiddenApps.contains(id));
     final order = mergeAppOrder(tiles.keys.toList(), savedOrder);
+    if (AndroidTvPlatform.instance.isTv && !_tvShowExtras) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TvHomeDestinationGrid(
+            key: ValueKey('tv-home-grid-${widget.profileId}'),
+            storageId: 'tv-home-grid-${widget.profileId}',
+            destinations: [for (final id in order) _tvDestinations[id]!],
+          ),
+          OutlinedButton.icon(
+            onPressed: () => setState(() => _tvShowExtras = true),
+            icon: const Icon(Icons.more_horiz),
+            label: const Text('Recent activity & app management'),
+          ),
+          if (error.isNotEmpty)
+            Text(error, style: const TextStyle(color: Colors.orangeAccent)),
+          if (podcastError.isNotEmpty)
+            Text(
+              podcastError,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
+      );
+    }
     Widget arrange(String id, int index) => DragTarget<String>(
       onWillAcceptWithDetails: (details) => !savingOrder && details.data != id,
       onAcceptWithDetails: (details) =>
@@ -1419,6 +1464,12 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (AndroidTvPlatform.instance.isTv)
+          OutlinedButton.icon(
+            onPressed: () => setState(() => _tvShowExtras = false),
+            icon: const Icon(Icons.apps),
+            label: const Text('Back to TV apps'),
+          ),
         if (recentLiveTv.isNotEmpty ||
             recentMedia.isNotEmpty ||
             recentMusicAvailable ||

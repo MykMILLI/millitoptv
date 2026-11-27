@@ -561,3 +561,285 @@ test('admin save_draft picks next global revision when draft already exists', as
   assert.equal(res.body.saved, true);
   assert.equal(pool.state.draft.revision, 3);
 });
+
+
+test('admin draft preserves explicit host URLs and path case', async () => {
+  const pool = createPool({});
+  const harness = appHarness();
+  registerLiveTvRoutes(harness.app, pool, (_req, _res, next) => next());
+  const chain = harness.routes.get('POST /api/admin/live-tv/providers');
+
+  const req = request({
+    body: {
+      action: 'save_draft',
+      providers: [{
+        id: 'xtream',
+        name: 'XC',
+        type: 'xtream_api',
+        enabled: true,
+        order: 20,
+        hosts: [
+          'http://Provider.Example:8080/CaseSensitive/',
+          'https://Other.Example/OtherPath/',
+        ],
+        templates: { host: 'https://{host}' },
+        defaults: {
+          epgTemplate:
+            'https://{host}/xmltv.php?username={username}&password={password}',
+        },
+      }],
+      assignments: { mode: 'households', householdIds: [] },
+    },
+  });
+
+  const res = response();
+  let caught;
+  await chain[chain.length - 1](req, res, error => { caught = error; });
+  assert.ifError(caught);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.saved, true);
+  assert.deepEqual(pool.state.draft.providers[0].hosts, [
+    'http://provider.example:8080/CaseSensitive',
+    'https://other.example/OtherPath',
+  ]);
+});
+
+test('unpublished default catalog includes all nine XC hosts', async () => {
+  const pool = createPool({});
+  const harness = appHarness();
+  registerLiveTvRoutes(harness.app, pool, (_req, _res, next) => next());
+  const chain = harness.routes.get('GET /api/admin/live-tv/providers');
+  const res = response();
+
+  let caught;
+  await chain[chain.length - 1](request({}), res, error => { caught = error; });
+  assert.ifError(caught);
+  assert.equal(res.code, 200);
+
+  const provider = res.body.published.providers.find(p => p.id === 'xtream');
+  assert.ok(provider);
+  assert.deepEqual(provider.hosts, [
+    'http://cf.l7i.asia',
+    'http://cf.l7i.cc',
+    'http://cf.l7i.co.uk',
+    'http://cf.l7i.me',
+    'http://cf.l7i.org',
+    'http://cf.l7i.net',
+    'https://cf.layerseveny.com',
+    'https://cf.layersevenz.com',
+    'https://cf.layersevenw.com',
+  ]);
+});
+
+test('explicit host migration requires destination review', async () => {
+  const baseline = {
+    id: 'xtream',
+    name: 'XC',
+    type: 'xtream_api',
+    enabled: true,
+    order: 20,
+    hosts: ['old.example'],
+    templates: { host: 'https://{host}' },
+    defaults: {
+      epgTemplate:
+        'https://{host}/xmltv.php?username={username}&password={password}',
+    },
+  };
+
+  const pool = createPool({
+    revisions: [{ revision: 1, providers: [baseline] }],
+  });
+  const harness = appHarness();
+  registerLiveTvRoutes(harness.app, pool, (_req, _res, next) => next());
+  const chain = harness.routes.get('POST /api/admin/live-tv/providers');
+
+  const changed = structuredClone(baseline);
+  changed.defaults.hostMigrations = {
+    'https://old.example': 'https://new.example',
+  };
+
+  const res = response();
+  let caught;
+  await chain[chain.length - 1](
+    request({
+      body: {
+        action: 'validate',
+        providers: [changed],
+        assignments: { mode: 'all', householdIds: [] },
+        destinationReview: [],
+      },
+    }),
+    res,
+    error => { caught = error; }
+  );
+
+  assert.ifError(caught);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.requiresDestinationReview, true);
+  assert.ok(res.body.destinationChanges.some(change =>
+    change.beforeHost === 'https://old.example' &&
+    change.afterHost === 'https://new.example'
+  ));
+});
+
+test('cyclic host migrations are rejected before saving', async () => {
+  const pool = createPool({});
+  const harness = appHarness();
+  registerLiveTvRoutes(harness.app, pool, (_req, _res, next) => next());
+  const chain = harness.routes.get('POST /api/admin/live-tv/providers');
+
+  const res = response();
+  let caught;
+  await chain[chain.length - 1](
+    request({
+      body: {
+        action: 'save_draft',
+        providers: [{
+          id: 'xtream',
+          name: 'XC',
+          type: 'xtream_api',
+          hosts: ['provider.example'],
+          templates: { host: 'https://{host}' },
+          defaults: {
+            hostMigrations: {
+              'https://a.example': 'https://b.example',
+              'https://b.example': 'https://a.example',
+            },
+          },
+        }],
+      },
+    }),
+    res,
+    error => { caught = error; }
+  );
+
+  assert.ok(caught);
+  assert.match(caught.message, /cycle/);
+  assert.equal(pool.state.draft, null);
+});
+
+function statusProviderFixture() {
+  return {
+    id: 'xtream',
+    name: 'XC status fixture',
+    type: 'xtream_api',
+    enabled: true,
+    order: 1,
+    hosts: ['http://provider.example:8080/CaseSensitive'],
+    templates: { host: 'https://{host}' },
+    defaults: {},
+  };
+}
+
+function recordStatusQueries(pool) {
+  const calls = [];
+  const connect = pool.connect.bind(pool);
+  pool.connect = async () => {
+    const connection = await connect();
+    return {
+      ...connection,
+      async query(sql, args) {
+        calls.push({ sql, args });
+        return connection.query(sql, args);
+      },
+    };
+  };
+  return calls;
+}
+
+test('device host status requires device authentication', async () => {
+  const pool = createPool({});
+  const harness = appHarness();
+  registerLiveTvRoutes(harness.app, pool, (_req, _res, next) => next());
+  const chain = harness.routes.get('POST /api/device/live-tv/providers');
+  const res = response();
+  let caught;
+
+  await chain[chain.length - 1](
+    request({ body: { action: 'host_status' } }),
+    res,
+    error => { caught = error; }
+  );
+
+  assert.ifError(caught);
+  assert.equal(res.code, 401);
+});
+
+test('device host status ignores caller targets and uses assigned catalog', async () => {
+  const pool = createPool({
+    revisions: [{
+      revision: 10,
+      providers: [statusProviderFixture()],
+      assignments: {
+        mode: 'households',
+        householdIds: ['11111111-1111-1111-1111-111111111111'],
+      },
+    }],
+  });
+  const calls = recordStatusQueries(pool);
+  const harness = appHarness();
+  registerLiveTvRoutes(harness.app, pool, (_req, _res, next) => next());
+  const chain = harness.routes.get('POST /api/device/live-tv/providers');
+  const res = response();
+  let caught;
+
+  await chain[chain.length - 1](
+    request({
+      body: {
+        action: 'host_status',
+        hosts: ['http://unapproved.example'],
+      },
+      headers: { authorization: `Bearer ${token}` },
+    }),
+    res,
+    error => { caught = error; }
+  );
+
+  assert.ifError(caught);
+  assert.equal(res.code, 200);
+  assert.deepEqual(res.body.checks, []);
+
+  const query = calls.find(item =>
+    item.sql.includes('FROM millitop_tv.live_tv_provider_host_checks')
+  );
+  assert.ok(query);
+  assert.deepEqual(query.args, [
+    ['http://provider.example:8080/CaseSensitive'],
+  ]);
+  assert.match(query.sql, /probe-v2/);
+});
+
+test('unassigned household cannot retrieve catalog host checks', async () => {
+  const pool = createPool({
+    revisions: [{
+      revision: 10,
+      providers: [statusProviderFixture()],
+      assignments: {
+        mode: 'households',
+        householdIds: ['22222222-2222-2222-2222-222222222222'],
+      },
+    }],
+  });
+  const calls = recordStatusQueries(pool);
+  const harness = appHarness();
+  registerLiveTvRoutes(harness.app, pool, (_req, _res, next) => next());
+  const chain = harness.routes.get('POST /api/device/live-tv/providers');
+  const res = response();
+  let caught;
+
+  await chain[chain.length - 1](
+    request({
+      body: { action: 'host_status' },
+      headers: { authorization: `Bearer ${token}` },
+    }),
+    res,
+    error => { caught = error; }
+  );
+
+  assert.ifError(caught);
+  assert.equal(res.code, 200);
+  assert.deepEqual(res.body.checks, []);
+  assert.equal(calls.some(item =>
+    item.sql.includes('FROM millitop_tv.live_tv_provider_host_checks')
+  ), false);
+});

@@ -667,10 +667,11 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: Launcher(profileId: 1)));
     await tester.pumpAndSettle();
     expect(find.text('Files'), findsNothing);
-    expect(find.text('Playlists'), findsOneWidget);
+    expect(find.text('Discover'), findsOneWidget);
+    expect(find.text('Playlist'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 2500));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Playlists'));
+    await tester.tap(find.text('Discover'));
     await tester.pumpAndSettle();
     expect(find.byType(PlaylistsScreen), findsOneWidget);
     await tester.pumpWidget(
@@ -678,9 +679,18 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Files'));
-    await tester.tap(find.text('Files'));
+    // Scrolling changes layout on the next frame. Do not tap stale coordinates.
+    await tester.pumpAndSettle();
+    final filesControl = find.text('Files').hitTestable();
+    expect(filesControl, findsOneWidget);
+    await tester.tap(filesControl);
     await tester.pumpAndSettle();
     expect(find.byType(MediaLibraryHome), findsOneWidget);
+    final filesHome = tester.widget<MediaLibraryHome>(
+      find.byType(MediaLibraryHome),
+    );
+    expect(filesHome.profileId, 1);
+    expect(filesHome.recordings, isFalse);
   });
 
   for (final size in [

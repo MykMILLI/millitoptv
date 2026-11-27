@@ -83,10 +83,30 @@ class LiveTvControlService {
   Future<LiveTvProviderCatalog> pullProviderCatalog({
     required String expectedConnection,
   }) async {
-    final response = await connection.postDevice('/api/device/live-tv/providers', {
-      'action': 'get',
-    }, expectedConnection: expectedConnection);
+    final response = await connection.postDevice(
+      '/api/device/live-tv/providers',
+      {'action': 'get'},
+      expectedConnection: expectedConnection,
+    );
     return LiveTvProviderCatalog.fromJson(response);
+  }
+
+  Future<List<Map<String, dynamic>>> pullProviderHostStatus({
+    required String expectedConnection,
+  }) async {
+    final response = await connection.postDevice(
+      '/api/device/live-tv/providers',
+      {'action': 'host_status'},
+      expectedConnection: expectedConnection,
+    );
+    final checks = response['checks'];
+    if (checks is! List) {
+      return [];
+    }
+    return checks
+        .whereType<Map>()
+        .map((entry) => Map<String, dynamic>.from(entry))
+        .toList();
   }
 
   Future<Map<String, dynamic>> pullHouseholdProfiles({

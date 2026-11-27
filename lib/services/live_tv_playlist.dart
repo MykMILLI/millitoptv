@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show compute;
 import 'app_log.dart';
 import 'live_tv_epg.dart';
 import 'live_tv_source.dart';
+import 'media_title_parser.dart';
 
 class LiveTvChannel {
   final String title;
@@ -555,83 +556,81 @@ class LiveTvPlaylistService {
     int maxItems = 220,
   }) async {
     final key = tmdbApiKey.trim();
-    if (key.isEmpty || items.isEmpty) {
-      return items;
-    }
-    final candidates = <int>[];
+    if (key.isEmpty || items.isEmpty || maxItems <= 0) return items;
+    bool missing(String? value) => value == null || value.trim().isEmpty;
+    bool labelOnly(LiveTvMediaItem item) =>
+        missing(item.description) ||
+        normalizeLiveTvMetadataTitle(item.description!) ==
+            normalizeLiveTvMetadataTitle(item.title);
+
+    // Budget per distinct show/movie, not per episode. Apply one show's
+    // successful result to every matching episode in the supplied list.
+    final candidates = <String, List<int>>{};
     for (var i = 0; i < items.length; i++) {
       final item = items[i];
-      final missingPoster =
-          item.posterUrl == null || item.posterUrl!.trim().isEmpty;
-      final missingOverview =
-          item.description == null || item.description!.trim().isEmpty;
-      final missingGenres = item.genres.isEmpty;
-      if (missingPoster || missingOverview || missingGenres) {
-        candidates.add(i);
+      if (!missing(item.posterUrl) &&
+          !labelOnly(item) &&
+          item.genres.isNotEmpty) {
+        continue;
       }
-      if (candidates.length >= maxItems) {
-        break;
+      final query = _normalizeMediaLookupTitle(item.title);
+      if (query.isEmpty) continue;
+      if (!candidates.containsKey(query) && candidates.length >= maxItems) {
+        continue;
       }
+      candidates.putIfAbsent(query, () => []).add(i);
     }
-    if (candidates.isEmpty) {
-      return items;
-    }
-    final updated = [...items];
+    if (candidates.isEmpty) return items;
+    List<LiveTvMediaItem>? updated;
     final client = HttpClient();
     try {
-      for (final index in candidates) {
-        final item = updated[index];
-        final query = _normalizeMediaLookupTitle(item.title);
-        if (query.isEmpty) {
-          continue;
-        }
+      for (final entry in candidates.entries) {
         final result = await _searchTmdb(
           client: client,
           apiKey: key,
-          query: query,
+          query: entry.key,
           series: series,
         );
-        if (result == null) {
-          continue;
-        }
-        List<String> genres = item.genres;
-        if (genres.isEmpty) {
-          final details = await _loadTmdbDetailPayload(
-            client: client,
-            apiKey: key,
-            mediaId: result.mediaId,
-            series: series,
+        if (result == null) continue;
+        final needsGenres = entry.value.any((i) => items[i].genres.isEmpty);
+        final genres = needsGenres
+            ? _genresFromTmdbPayload(
+                await _loadTmdbDetailPayload(
+                  client: client,
+                  apiKey: key,
+                  mediaId: result.mediaId,
+                  series: series,
+                ),
+              )
+            : const <String>[];
+        updated ??= [...items];
+        for (final index in entry.value) {
+          final item = items[index];
+          updated[index] = LiveTvMediaItem(
+            id: item.id,
+            title: item.title,
+            streamUrl: item.streamUrl,
+            posterUrl: missing(item.posterUrl)
+                ? result.posterUrl
+                : item.posterUrl,
+            description: labelOnly(item) ? result.overview : item.description,
+            backdropUrl: missing(item.backdropUrl)
+                ? result.backdropUrl
+                : item.backdropUrl,
+            group: item.group,
+            series: item.series,
+            seriesId: item.seriesId,
+            year: item.year ?? result.year,
+            genres: item.genres.isEmpty ? genres : item.genres,
+            releaseDate: item.releaseDate ?? result.releaseDate,
+            addedAt: item.addedAt,
           );
-          genres = _genresFromTmdbPayload(details);
         }
-        updated[index] = LiveTvMediaItem(
-          id: item.id,
-          title: item.title,
-          streamUrl: item.streamUrl,
-          posterUrl: (item.posterUrl == null || item.posterUrl!.trim().isEmpty)
-              ? result.posterUrl
-              : item.posterUrl,
-          description:
-              (item.description == null || item.description!.trim().isEmpty)
-              ? result.overview
-              : item.description,
-          backdropUrl:
-              (item.backdropUrl == null || item.backdropUrl!.trim().isEmpty)
-              ? result.backdropUrl
-              : item.backdropUrl,
-          group: item.group,
-          series: item.series,
-          seriesId: item.seriesId,
-          year: item.year ?? result.year,
-          genres: genres,
-          releaseDate: item.releaseDate ?? result.releaseDate,
-          addedAt: item.addedAt,
-        );
       }
     } finally {
       client.close(force: true);
     }
-    return updated;
+    return updated ?? items;
   }
 
   Future<LiveTvMetadataDetails?> loadTmdbMetadataDetails({
@@ -1419,7 +1418,7 @@ class LiveTvPlaylistService {
       maxResults: 1,
     );
     final first = results.isEmpty ? null : results.first;
-    _tmdbCache[cacheKey] = first;
+    if (first != null) _tmdbCache[cacheKey] = first;
     return first;
   }
 
@@ -1450,6 +1449,11 @@ class LiveTvPlaylistService {
         const Duration(seconds: 12),
       );
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        AppLog.warn(
+          LogCategory.catalog,
+          'TMDB search returned an HTTP error',
+          details: {'status': response.statusCode, 'series': series},
+        );
         return const [];
       }
       final payload = await utf8.decoder.bind(response).join();
@@ -1472,7 +1476,8 @@ class LiveTvPlaylistService {
         if (parsedId == null) {
           continue;
         }
-        final title = (series
+        final title =
+            (series
                 ? item['name']?.toString().trim()
                 : item['title']?.toString().trim()) ??
             '';
@@ -1596,23 +1601,8 @@ class LiveTvPlaylistService {
     );
   }
 
-  String _normalizeMediaLookupTitle(String title) {
-    var cleaned = title.trim();
-    if (cleaned.isEmpty) {
-      return '';
-    }
-    cleaned = cleaned.replaceAll(RegExp(r'\[[^\]]+\]'), ' ');
-    cleaned = cleaned.replaceAll(RegExp(r'\([^\)]*\d{4}[^\)]*\)'), ' ');
-    cleaned = cleaned.replaceAll(
-      RegExp(
-        r'\b(uhd|fhd|hd|sd|hevc|x265|x264|h264|h265|web-dl|webrip|web rip|bluray|brrip|dvdrip|hdrip|remux|dubbed|multi|xvid|aac|ac3|dts|proper|repack|yify|rarbg|1080p|720p|2160p|480p)\b',
-        caseSensitive: false,
-      ),
-      ' ',
-    );
-    cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
-    return cleaned;
-  }
+  String _normalizeMediaLookupTitle(String title) =>
+      normalizeLiveTvMetadataTitle(title);
 
   Future<List<LiveTvPersonCredit>> _loadTmdbCast({
     required HttpClient client,
@@ -1805,14 +1795,13 @@ class LiveTvPlaylistService {
     try {
       final data = await _getJson(client, uri);
       if (data is! Map) {
-        _tmdbDetailCache[cacheKey] = null;
         return null;
       }
       final payload = Map<String, dynamic>.from(data);
       _tmdbDetailCache[cacheKey] = payload;
       return payload;
     } catch (_) {
-      _tmdbDetailCache[cacheKey] = null;
+      // Do not cache a failed request as a permanent metadata miss.
       return null;
     }
   }
@@ -1900,8 +1889,9 @@ class LiveTvPlaylistService {
       return results
           .whereType<Map>()
           .map((entry) {
-            final title =
-                (entry['title'] ?? entry['name'] ?? '').toString().trim();
+            final title = (entry['title'] ?? entry['name'] ?? '')
+                .toString()
+                .trim();
             if (title.isEmpty) {
               return null;
             }

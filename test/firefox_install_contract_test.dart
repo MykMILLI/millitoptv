@@ -30,7 +30,7 @@ void main() {
       expect(text, contains("installation_mode='force_installed'"));
       expect(text, contains(r"if($purpose -eq 'payments')"));
       expect(text, contains("installation_mode='blocked'"));
-      expect(text, contains('user-approved first-use action'));
+      expect(text, contains('installer-approved preparation action'));
       expect(text, isNot(contains("/ExtractDir=\"")));
     },
   );

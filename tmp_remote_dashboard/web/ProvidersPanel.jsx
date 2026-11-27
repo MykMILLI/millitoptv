@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 function defaultProvider() {
   return {
@@ -8,6 +8,8 @@ function defaultProvider() {
     enabled: true,
     order: 10,
     hostsText: '',
+    hostMigrationsText: '',
+    extraDefaults: {},
     liveTemplate: '',
     moviesTemplate: '',
     seriesTemplate: '',
@@ -28,6 +30,9 @@ function toEditor(provider) {
     enabled: provider.enabled !== false,
     order: String(provider.order ?? 10),
     hostsText: Array.isArray(provider.hosts) ? provider.hosts.join('\n') : '',
+    hostMigrationsText: Object.entries(defaults.hostMigrations ?? {})
+      .map(([before, after]) => `${before} -> ${after}`).join('\n'),
+    extraDefaults: defaults,
     liveTemplate: templates.live ?? '',
     moviesTemplate: templates.movies ?? '',
     seriesTemplate: templates.series ?? '',
@@ -41,8 +46,23 @@ function toEditor(provider) {
 function fromEditor(row) {
   const hosts = row.hostsText
     .split(/\r?\n/)
-    .map(item => item.trim().toLowerCase())
+    .map(item => item.trim())
     .filter(Boolean);
+  const migrationEntries = String(row.hostMigrationsText ?? '')
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => {
+      const parts = line.split(/\s+->\s+/);
+      if (parts.length !== 2 || !parts[0] || !parts[1]) {
+        throw new Error('Use one host migration per line: old URL -> new URL');
+      }
+      return parts;
+    });
+  if (new Set(migrationEntries.map(([before]) => before)).size !== migrationEntries.length) {
+    throw new Error('Host migration origins must be unique.');
+  }
+  const hostMigrations = Object.fromEntries(migrationEntries);
   const order = Number.parseInt(row.order, 10);
   const seriesStartPage = Number.parseInt(row.seriesStartPage, 10);
   const seriesEndPage = Number.parseInt(row.seriesEndPage, 10);
@@ -68,6 +88,8 @@ function fromEditor(row) {
     hosts,
     templates,
     defaults: {
+      ...row.extraDefaults,
+      hostMigrations,
       seriesStartPage: Number.isFinite(seriesStartPage) ? seriesStartPage : 1,
       seriesEndPage: Number.isFinite(seriesEndPage) ? seriesEndPage : 10,
       epgTemplate: row.epgTemplate.trim(),
@@ -117,7 +139,7 @@ export default function ProvidersPanel({ request, households }) {
     };
   }, []);
 
-  const payload = useMemo(() => {
+  function buildPayload() {
     const providers = rows.map(fromEditor);
     return {
       providers,
@@ -126,7 +148,7 @@ export default function ProvidersPanel({ request, households }) {
         : { mode: 'all', householdIds: [] },
       destinationReview: reviewRows,
     };
-  }, [rows, assignMode, assignedHouseholds, reviewRows]);
+  }
 
   async function runAction(action, extra = {}) {
     setBusy(true);
@@ -134,9 +156,11 @@ export default function ProvidersPanel({ request, households }) {
     try {
       const result = await request('/api/admin/live-tv/providers', {
         method: 'POST',
-        body: JSON.stringify({ action, ...payload, ...extra }),
+        body: JSON.stringify({ action, ...(action === 'rollback' ? {} : buildPayload()), ...extra }),
       });
-      await load();
+      if (action !== 'validate') {
+        await load();
+      }
       return result;
     } catch (exception) {
       setError(exception.message);
@@ -274,7 +298,7 @@ export default function ProvidersPanel({ request, households }) {
               </label>
               <label>Order<input value={row.order} onChange={event => updateProvider(index, 'order', event.target.value)} /></label>
             </div>
-            <label>Hosts (one per line)
+            <label>Provider base URLs (one per line; include http:// or https://)
               <textarea rows={3} value={row.hostsText} onChange={event => updateProvider(index, 'hostsText', event.target.value)} />
             </label>
             {row.type === 'xtream_api' ? (
@@ -293,6 +317,21 @@ export default function ProvidersPanel({ request, households }) {
             <label>Default/derived EPG template
               <input value={row.epgTemplate} onChange={event => updateProvider(index, 'epgTemplate', event.target.value)} />
             </label>
+            <label>Approved host migrations (optional)
+              <textarea
+                rows={3}
+                placeholder="https://old.example -> https://new.example"
+                value={row.hostMigrationsText}
+                onChange={event => updateProvider(
+                  index, 'hostMigrationsText', event.target.value
+                )}
+              />
+            </label>
+            <p>
+              Credentials move only through explicitly published mappings.
+              Keep earlier mappings when adding another replacement.
+              Update the selectable host list separately.
+            </p>
             <label className="ack-option">
               <input type="checkbox" checked={row.enabled !== false} onChange={event => updateProvider(index, 'enabled', event.target.checked)} />
               Enabled

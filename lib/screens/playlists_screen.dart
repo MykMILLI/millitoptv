@@ -105,15 +105,19 @@ IconData _mediaIcon(HubMediaType type) => switch (type) {
   HubMediaType.youtube => Icons.play_circle_outline,
 };
 
+enum PlaylistHubView { legacy, discover, playlists }
+
 class PlaylistsScreen extends StatefulWidget {
   final int profileId;
   final bool embedded;
+  final PlaylistHubView view;
   final PlaylistHubRepository? repository;
   final Future<void> Function(int profile, HubItem item)? onOpenItem;
   const PlaylistsScreen({
     super.key,
     required this.profileId,
     this.embedded = false,
+    this.view = PlaylistHubView.legacy,
     this.repository,
     this.onOpenItem,
   });
@@ -549,6 +553,8 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final showDiscovery = widget.view != PlaylistHubView.playlists;
+    final showPlaylists = widget.view != PlaylistHubView.discover;
     final personal = data.forYou;
     final personalKeys = personal.map((v) => v.key).toSet();
     final remaining =
@@ -595,16 +601,21 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                         runSpacing: 8,
                         children: [
                           Text(
-                            'Your Playlists',
+                            widget.view == PlaylistHubView.discover
+                                ? 'Discover'
+                                : widget.view == PlaylistHubView.playlists
+                                ? 'Playlist'
+                                : 'Your Playlists',
                             style: Theme.of(context).textTheme.headlineSmall,
                           ),
-                          FilledButton.icon(
-                            onPressed: loading || busy
-                                ? null
-                                : () => unawaited(_create()),
-                            icon: const Icon(Icons.playlist_add),
-                            label: const Text('New playlist'),
-                          ),
+                          if (showPlaylists)
+                            FilledButton.icon(
+                              onPressed: loading || busy
+                                  ? null
+                                  : () => unawaited(_create()),
+                              icon: const Icon(Icons.playlist_add),
+                              label: const Text('New playlist'),
+                            ),
                           IconButton(
                             tooltip: 'Refresh collections',
                             onPressed: busy
@@ -615,14 +626,20 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Your saved media, across your connected apps. Suggestions learn from your existing favorites and history; saved playlists only change when you choose.',
+                      Text(
+                        showDiscovery
+                            ? 'Your saved media and recommendations across your connected apps.'
+                            : 'Your playlists across connected apps. Play, create and manage them here.',
                       ),
                       const SizedBox(height: 12),
                       TextField(
                         controller: search,
-                        decoration: const InputDecoration(
-                          labelText: 'Search playlists and favorites',
+                        decoration: InputDecoration(
+                          labelText: widget.view == PlaylistHubView.discover
+                              ? 'Search Discover and favorites'
+                              : widget.view == PlaylistHubView.playlists
+                              ? 'Search playlists'
+                              : 'Search playlists and favorites',
                           prefixIcon: Icon(Icons.search),
                           border: OutlineInputBorder(),
                         ),
@@ -692,13 +709,18 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                 ],
               ),
             ),
-            TabBar(
-              onTap: (value) => setState(() => tab = value),
-              tabs: [
-                Tab(text: 'Playlists (${data.playlists.length})'),
-                Tab(text: 'Favorites (${data.favorites.length})'),
-              ],
-            ),
+            if (showDiscovery)
+              TabBar(
+                onTap: (value) => setState(() => tab = value),
+                tabs: [
+                  Tab(
+                    text: widget.view == PlaylistHubView.discover
+                        ? 'Discover'
+                        : 'Playlists (${data.playlists.length})',
+                  ),
+                  Tab(text: 'Favorites (${data.favorites.length})'),
+                ],
+              ),
             if (loading || busy) const LinearProgressIndicator(),
             Expanded(
               child: ListView(
@@ -719,7 +741,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                         ),
                       ),
                     ),
-                  if (tab == 1) ...[
+                  if (showDiscovery && tab == 1) ...[
                     const Text(
                       'Favorites · sorted for you',
                       style: TextStyle(
@@ -736,7 +758,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                       ),
                     ...favorites.map(_row),
                   ] else ...[
-                    if (personal.any(_matches)) ...[
+                    if (showDiscovery && personal.any(_matches)) ...[
                       const Text(
                         'For you',
                         style: TextStyle(
@@ -747,7 +769,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                       ...personal.where(_matches).take(4).map(_row),
                       const SizedBox(height: 16),
                     ],
-                    if (data.recent.any(_matches)) ...[
+                    if (showDiscovery && data.recent.any(_matches)) ...[
                       const Text(
                         'Recently enjoyed',
                         style: TextStyle(
@@ -758,21 +780,23 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                       ...data.recent.where(_matches).take(6).map(_row),
                       const SizedBox(height: 16),
                     ],
-                    const Text(
-                      'Saved playlists',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w600,
+                    if (showPlaylists)
+                      const Text(
+                        'Saved playlists',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                    ),
-                    if (!loading && collections.isEmpty)
+                    if (showPlaylists && !loading && collections.isEmpty)
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 24),
                         child: Text(
                           'No matching playlists. Create a mixed-media playlist or save one in Music, Movies & TV, Podcasts or YouTube.',
                         ),
                       ),
-                    for (final list in collections)
+                    for (final list
+                        in showPlaylists ? collections : <HubPlaylist>[])
                       Card(
                         child: ListTile(
                           leading: const Icon(Icons.playlist_play),
@@ -835,7 +859,13 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
         ? focusableBody
         : Scaffold(
             appBar: AppBar(
-              title: const Text('Playlists'),
+              title: Text(
+                widget.view == PlaylistHubView.discover
+                    ? 'Discover'
+                    : widget.view == PlaylistHubView.playlists
+                    ? 'Playlist'
+                    : 'Playlists',
+              ),
               actions: [
                 IconButton(
                   tooltip: 'Sleep timer',
@@ -1114,7 +1144,9 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
 
   Future<void> _removeSeriesGroup(String groupId) async {
     await _change(
-      playlist.items.where((item) => _seriesGroup(item)?.id != groupId).toList(),
+      playlist.items
+          .where((item) => _seriesGroup(item)?.id != groupId)
+          .toList(),
     );
   }
 
@@ -1222,129 +1254,136 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
             builder: (context) {
               final rows = _rows();
               return ListView.builder(
-            padding: const EdgeInsets.all(12),
-            itemCount: playlist.items.isEmpty ? 1 : rows.length,
-            itemBuilder: (context, index) {
-              if (playlist.items.isEmpty) {
-                return const Text(
-                  'This playlist is empty. Add saved media using the button above.',
-                );
-              }
-              final row = rows[index];
-              final group = row.group;
-              if (group == null) {
-                final item = row.items.first;
-                return Column(
-                  children: [
-                    _HubItemTile(
-                      item: item,
-                      favorite: widget.isFavorite(item),
-                      onOpen: () => unawaited(widget.onOpen(item)),
-                      onFavorite: () => unawaited(
-                        widget.onFavorite(item).then((_) {
-                          if (mounted) setState(() {});
-                        }),
-                      ),
-                      onAdd: () => unawaited(widget.onAdd(item)),
-                    ),
-                    if (widget.onSave != null)
-                      _editableRowActions(row.startIndex, item),
-                  ],
-                );
-              }
-              final expanded = expandedSeriesGroups.contains(group.id);
-              return Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Column(
-                    children: [
-                      ListTile(
-                        leading: const Icon(Icons.video_library_outlined),
-                        title: Text(group.title),
-                        subtitle: Text(
-                          '${row.items.length} episodes${expanded ? ' · expanded' : ''}',
+                padding: const EdgeInsets.all(12),
+                itemCount: playlist.items.isEmpty ? 1 : rows.length,
+                itemBuilder: (context, index) {
+                  if (playlist.items.isEmpty) {
+                    return const Text(
+                      'This playlist is empty. Add saved media using the button above.',
+                    );
+                  }
+                  final row = rows[index];
+                  final group = row.group;
+                  if (group == null) {
+                    final item = row.items.first;
+                    return Column(
+                      children: [
+                        _HubItemTile(
+                          item: item,
+                          favorite: widget.isFavorite(item),
+                          onOpen: () => unawaited(widget.onOpen(item)),
+                          onFavorite: () => unawaited(
+                            widget.onFavorite(item).then((_) {
+                              if (mounted) setState(() {});
+                            }),
+                          ),
+                          onAdd: () => unawaited(widget.onAdd(item)),
                         ),
-                        onTap: () {
-                          setState(() {
-                            if (expanded) {
-                              expandedSeriesGroups.remove(group.id);
-                            } else {
-                              expandedSeriesGroups.add(group.id);
-                            }
-                          });
-                        },
-                        trailing: Wrap(
-                          spacing: 4,
-                          children: [
-                            if (widget.onSave != null && !expanded)
-                              IconButton(
-                                tooltip: 'Remove entire series from playlist',
-                                onPressed: busy
-                                    ? null
-                                    : () => unawaited(
-                                        _removeSeriesGroup(group.id),
-                                      ),
-                                icon: const Icon(Icons.delete_outline),
-                              ),
-                            IconButton(
-                              tooltip: expanded
-                                  ? 'Collapse series episodes'
-                                  : 'Expand series episodes',
-                              onPressed: () {
-                                setState(() {
-                                  if (expanded) {
-                                    expandedSeriesGroups.remove(group.id);
-                                  } else {
-                                    expandedSeriesGroups.add(group.id);
-                                  }
-                                });
-                              },
-                              icon: Icon(
-                                expanded
-                                    ? Icons.expand_less
-                                    : Icons.expand_more,
-                              ),
+                        if (widget.onSave != null)
+                          _editableRowActions(row.startIndex, item),
+                      ],
+                    );
+                  }
+                  final expanded = expandedSeriesGroups.contains(group.id);
+                  return Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Column(
+                        children: [
+                          ListTile(
+                            leading: const Icon(Icons.video_library_outlined),
+                            title: Text(group.title),
+                            subtitle: Text(
+                              '${row.items.length} episodes${expanded ? ' · expanded' : ''}',
                             ),
-                          ],
-                        ),
-                      ),
-                      if (expanded)
-                        for (var localIndex = 0;
-                            localIndex < row.items.length;
-                            localIndex++)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 16),
-                            child: Column(
+                            onTap: () {
+                              setState(() {
+                                if (expanded) {
+                                  expandedSeriesGroups.remove(group.id);
+                                } else {
+                                  expandedSeriesGroups.add(group.id);
+                                }
+                              });
+                            },
+                            trailing: Wrap(
+                              spacing: 4,
                               children: [
-                                _HubItemTile(
-                                  item: row.items[localIndex],
-                                  favorite: widget.isFavorite(
-                                    row.items[localIndex],
+                                if (widget.onSave != null && !expanded)
+                                  IconButton(
+                                    tooltip:
+                                        'Remove entire series from playlist',
+                                    onPressed: busy
+                                        ? null
+                                        : () => unawaited(
+                                            _removeSeriesGroup(group.id),
+                                          ),
+                                    icon: const Icon(Icons.delete_outline),
                                   ),
-                                  onOpen: () =>
-                                      unawaited(widget.onOpen(row.items[localIndex])),
-                                  onFavorite: () => unawaited(
-                                    widget.onFavorite(row.items[localIndex]).then((_) {
-                                      if (mounted) setState(() {});
-                                    }),
+                                IconButton(
+                                  tooltip: expanded
+                                      ? 'Collapse series episodes'
+                                      : 'Expand series episodes',
+                                  onPressed: () {
+                                    setState(() {
+                                      if (expanded) {
+                                        expandedSeriesGroups.remove(group.id);
+                                      } else {
+                                        expandedSeriesGroups.add(group.id);
+                                      }
+                                    });
+                                  },
+                                  icon: Icon(
+                                    expanded
+                                        ? Icons.expand_less
+                                        : Icons.expand_more,
                                   ),
-                                  onAdd: () =>
-                                      unawaited(widget.onAdd(row.items[localIndex])),
                                 ),
-                                if (widget.onSave != null)
-                                  _editableRowActions(
-                                    row.startIndex + localIndex,
-                                    row.items[localIndex],
-                                  ),
                               ],
                             ),
                           ),
-                    ],
-                  ),
-                ),
+                          if (expanded)
+                            for (
+                              var localIndex = 0;
+                              localIndex < row.items.length;
+                              localIndex++
+                            )
+                              Padding(
+                                padding: const EdgeInsets.only(left: 16),
+                                child: Column(
+                                  children: [
+                                    _HubItemTile(
+                                      item: row.items[localIndex],
+                                      favorite: widget.isFavorite(
+                                        row.items[localIndex],
+                                      ),
+                                      onOpen: () => unawaited(
+                                        widget.onOpen(row.items[localIndex]),
+                                      ),
+                                      onFavorite: () => unawaited(
+                                        widget
+                                            .onFavorite(row.items[localIndex])
+                                            .then((_) {
+                                              if (mounted) setState(() {});
+                                            }),
+                                      ),
+                                      onAdd: () => unawaited(
+                                        widget.onAdd(row.items[localIndex]),
+                                      ),
+                                    ),
+                                    if (widget.onSave != null)
+                                      _editableRowActions(
+                                        row.startIndex + localIndex,
+                                        row.items[localIndex],
+                                      ),
+                                  ],
+                                ),
+                              ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
               );
-            },
-          );
             },
           ),
         ),
