@@ -55,3 +55,8 @@ app.*.map.json
 /android/key.properties
 /android/*.jks
 /android/*.keystore
+
+tmp_remote_dashboard/node_modules/
+tmp_remote_dashboard/dist/
+*.bak
+*.before-*
