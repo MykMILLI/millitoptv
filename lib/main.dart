@@ -35,6 +35,7 @@ import 'services/platform_shortcuts_service.dart';
 import 'services/android_tv_platform.dart';
 import 'widgets/tv_input_scope.dart';
 import 'widgets/global_pip_overlay.dart';
+import 'widgets/home_hub_button.dart';
 import 'widgets/billing_notice_dialog.dart';
 import 'services/shared_family_album_service.dart';
 import 'services/media_catalog_warmup.dart';
@@ -2933,6 +2934,7 @@ class _LauncherState extends State<Launcher>
                   ),
                   child: Column(
                     children: [
+                      const HomeHubButton(),
                       _navigationHeader(compact, themePreset),
                       SizedBox(height: compact ? 14 : 30),
                       Expanded(
