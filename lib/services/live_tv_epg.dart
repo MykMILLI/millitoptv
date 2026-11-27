@@ -30,7 +30,10 @@ class LiveTvEpg {
     this.channelIdByNormalizedId = const {},
   });
 
-  String? resolveChannelId({String? tvgId, required String channelTitle}) {
+  /// Constant-time channel resolution: tvg id, display name and normalized id
+  /// lookups only. Never scans the whole guide, so it is safe to call for every
+  /// channel on the UI thread (for example while filtering as the user types).
+  String? resolveChannelIdExact({String? tvgId, required String channelTitle}) {
     final direct = tvgId?.trim();
     if (direct != null && direct.isNotEmpty) {
       final candidates = direct
@@ -56,6 +59,17 @@ class LiveTvEpg {
     final byNormalized = channelIdByNormalizedId[titleKey];
     if (byNormalized != null) {
       return byNormalized;
+    }
+    return null;
+  }
+
+  String? resolveChannelId({String? tvgId, required String channelTitle}) {
+    final exact = resolveChannelIdExact(
+      tvgId: tvgId,
+      channelTitle: channelTitle,
+    );
+    if (exact != null) {
+      return exact;
     }
     final variants = _titleVariants(
       channelTitle,
@@ -291,7 +305,7 @@ String _normalizeKey(String value) =>
 Set<String> _titleVariants(String title) {
   final raw = title.trim();
   final values = <String>{raw};
-  for (final separator in [':', '|', '-', '·']) {
+  for (final separator in [':', '|', '-', 'Â·']) {
     final index = raw.indexOf(separator);
     if (index > 0 && index + 1 < raw.length) {
       values.add(raw.substring(index + 1).trim());

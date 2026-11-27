@@ -144,6 +144,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   final Set<String> scopedSourceIds = {};
   final Map<String, Set<String>> scopedGroupsBySource = {};
   Timer? profileSyncDebounce;
+  Timer? searchRecomputeDebounce;
   Timer? playbackStatusTimer;
   final Map<int, String> playbackEngineStatusByPane = {};
   bool _shortcutTypingSuppressed = false;
@@ -159,11 +160,56 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   final Map<int, LiveTvChannel> _pendingOpenByPane = {};
   final Map<String, List<LiveTvProgram>> _programsForChannelCache = {};
   final Map<String, String?> _resolvedChannelIdCache = {};
+  final Map<String, List<LiveTvProgram>> _searchProgramsCache = {};
   bool preferUsChannelView = true;
 
   void _invalidateProgramCaches() {
     _programsForChannelCache.clear();
     _resolvedChannelIdCache.clear();
+    _searchProgramsCache.clear();
+  }
+
+  /// Re-filters the channel list shortly after the user stops typing, instead
+  /// of on every keystroke, so typing in the search box stays responsive.
+  void _scheduleSearchRecompute() {
+    searchRecomputeDebounce?.cancel();
+    searchRecomputeDebounce = Timer(const Duration(milliseconds: 200), () {
+      if (mounted) {
+        _recomputeChannelViews();
+      }
+    });
+  }
+
+  /// Program lookup used only for search matching. Reuses the full guide
+  /// resolution when it is already cached, otherwise falls back to the cheap
+  /// exact lookup so filtering thousands of channels never scans the guide.
+  List<LiveTvProgram> _programsForSearch(LiveTvChannel channel) {
+    final sourceId = channel.sourceId ?? source?.id;
+    final cacheKey = '${sourceId ?? 'none'}|${_channelKey(channel)}';
+    final resolved = _programsForChannelCache[cacheKey];
+    if (resolved != null) {
+      return resolved;
+    }
+    final cachedSearch = _searchProgramsCache[cacheKey];
+    if (cachedSearch != null) {
+      return cachedSearch;
+    }
+    List<LiveTvProgram> values = const [];
+    final selectedEpg = sourceId == null ? epg : epgBySource[sourceId] ?? epg;
+    if (selectedEpg != null) {
+      final id = selectedEpg.resolveChannelIdExact(
+        tvgId: channel.tvgId,
+        channelTitle: channel.title,
+      );
+      if (id != null && id.isNotEmpty) {
+        values = selectedEpg.byChannelId[id] ?? const [];
+      }
+    }
+    if (values.isEmpty) {
+      values = xtreamEpgFallback[_channelKey(channel)] ?? const [];
+    }
+    _searchProgramsCache[cacheKey] = values;
+    return values;
   }
 
   void _recomputeChannelViews() {
@@ -225,7 +271,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       if (title.contains(query) || group.contains(query)) {
         return true;
       }
-      final programText = _programsForChannel(
+      final programText = _programsForSearch(
         channel,
       ).take(6).map((item) => item.title.toLowerCase()).join(' ');
       return programText.contains(query);
@@ -628,7 +674,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   @override
   void initState() {
     super.initState();
-    search.addListener(_recomputeChannelViews);
+    search.addListener(_scheduleSearchRecompute);
     searchFocusNode.addListener(_handleGlobalFocusChanged);
     FocusManager.instance.addListener(_handleGlobalFocusChanged);
     _handleGlobalFocusChanged();
@@ -649,7 +695,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     osdHide?.cancel();
     fullScreenControlsHide?.cancel();
     profileSyncDebounce?.cancel();
+    searchRecomputeDebounce?.cancel();
     playbackStatusTimer?.cancel();
+    search.removeListener(_scheduleSearchRecompute);
     searchFocusNode.removeListener(_handleGlobalFocusChanged);
     FocusManager.instance.removeListener(_handleGlobalFocusChanged);
     searchFocusNode.dispose();
