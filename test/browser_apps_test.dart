@@ -94,12 +94,9 @@ void main() {
         (await catalog.load(2)).any((a) => a.id == localId),
         isFalse,
       );
-      expect(local.firstWhere((a) => a.id == 'emby').title, 'Emby');
+      expect(local.any((a) => a.id == 'emby'), isFalse);
       await catalog.removeOrReset(1, local.firstWhere((a) => a.id == localId));
-      expect(
-        (await catalog.load(1)).firstWhere((a) => a.id == 'emby').title,
-        'Emby',
-      );
+      expect((await catalog.load(1)).any((a) => a.id == 'emby'), isFalse);
       expect((await catalog.load(1)).any((a) => a.id == localId), isFalse);
       catalog.dispose();
     },
@@ -209,7 +206,6 @@ void main() {
         'Live TV',
         'Podcasts',
         'YouTube',
-        'Emby',
         'Add URL app',
       ]) {
         expect(find.text(title), findsOneWidget);

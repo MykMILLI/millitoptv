@@ -8,6 +8,8 @@
 //   GET  /api/dvr/recordings/:id/stream      signed, Range-capable playback
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import { execFile } from 'node:child_process';
+import nodePath from 'node:path';
 import { DvrError, isUuid, validateStreamUrl } from './dvr-recorder.mjs';
 
 function text(value, field, max) {
@@ -294,6 +296,106 @@ export function registerDvrRoutes(app, { store, recorder, signer, deviceLimit, o
         headers: { 'Content-Type': 'video/mp2t' },
       }, error => {
         if (error && !res.headersSent) next(error);
+      });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  // --- Browser playback: remux the .ts recording to HLS -------------------
+  // Browsers cannot play raw MPEG-TS, so the web app asks for an HLS copy.
+  // Remuxing is `-c copy` (no re-encode), cached per recording, and rebuilt when
+  // the source file is newer (recordings still in progress).
+  const hlsBuilds = new Map();
+  function hlsDirFor(row) {
+    return nodePath.join(recorder.storageDir, '.hls', row.household_id.toLowerCase(), row.id.toLowerCase());
+  }
+  async function ensureHls(row) {
+    const source = recorder.filePathFor(row.household_id, row.id);
+    const dir = hlsDirFor(row);
+    const playlist = nodePath.join(dir, 'index.m3u8');
+    const [src, existing] = await Promise.all([
+      fs.stat(source),
+      fs.stat(playlist).catch(() => null),
+    ]);
+    if (existing && existing.mtimeMs >= src.mtimeMs) return dir;
+    const key = `${row.id}`;
+    let build = hlsBuilds.get(key);
+    if (!build) {
+      build = (async () => {
+        const temp = `${dir}.tmp-${randomUUID()}`;
+        await fs.mkdir(temp, { recursive: true });
+        try {
+          await new Promise((resolve, reject) => {
+            execFile(recorder.ffmpegPath ?? 'ffmpeg', [
+              '-hide_banner', '-loglevel', 'error', '-y', '-i', source,
+              '-map', '0:v:0?', '-map', '0:a:0?', '-c', 'copy',
+              '-f', 'hls', '-hls_time', '6', '-hls_list_size', '0',
+              '-hls_playlist_type', 'vod',
+              '-hls_segment_filename', nodePath.join(temp, 'seg%05d.ts'),
+              nodePath.join(temp, 'index.m3u8'),
+            ], { timeout: 10 * 60 * 1000 }, (error) => (error ? reject(error) : resolve()));
+          });
+          await fs.rm(dir, { recursive: true, force: true });
+          await fs.mkdir(nodePath.dirname(dir), { recursive: true });
+          await fs.rename(temp, dir);
+        } catch (error) {
+          await fs.rm(temp, { recursive: true, force: true }).catch(() => {});
+          throw error;
+        }
+        return dir;
+      })().finally(() => hlsBuilds.delete(key));
+      hlsBuilds.set(key, build);
+    }
+    return build;
+  }
+
+  async function authorizedRecording(req, res) {
+    const id = String(req.params.id ?? '');
+    if (!isUuid(id)) { res.status(404).json({ error: 'Recording not found.' }); return null; }
+    const row = await store.getRecording(id);
+    if (!row || row.deleted_at || !signer.verify(id, row.household_id, req.query.exp, req.query.sig)) {
+      res.status(403).json({ error: 'This playback link is invalid or expired. Refresh the DVR list.' });
+      return null;
+    }
+    return row;
+  }
+
+  app.get('/api/dvr/recordings/:id/hls/index.m3u8', async (req, res, next) => {
+    try {
+      const row = await authorizedRecording(req, res);
+      if (!row) return undefined;
+      let dir;
+      try { dir = await ensureHls(row); } catch (error) {
+        if (error?.code === 'ENOENT') return res.status(404).json({ error: 'The recording file is missing.' });
+        return res.status(500).json({ error: 'This recording could not be prepared for browser playback.' });
+      }
+      const text = await fs.readFile(nodePath.join(dir, 'index.m3u8'), 'utf8');
+      const query = `?exp=${encodeURIComponent(String(req.query.exp))}&sig=${encodeURIComponent(String(req.query.sig))}`;
+      const body = text.replace(/^(seg\d{5}\.ts)$/gm, `$1${query}`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+      return res.send(body);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  app.get('/api/dvr/recordings/:id/hls/:segment', async (req, res, next) => {
+    try {
+      if (!/^seg\d{5}\.ts$/.test(String(req.params.segment))) return res.status(404).json({ error: 'Not found.' });
+      const row = await authorizedRecording(req, res);
+      if (!row) return undefined;
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.sendFile(nodePath.join(hlsDirFor(row), req.params.segment), {
+        acceptRanges: true,
+        dotfiles: 'deny',
+        headers: { 'Content-Type': 'video/mp2t' },
+      }, error => {
+        if (error && !res.headersSent) {
+          if (error.code === 'ENOENT') res.status(404).json({ error: 'Segment not found.' });
+          else next(error);
+        }
       });
     } catch (error) {
       return next(error);

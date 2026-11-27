@@ -7369,7 +7369,11 @@ class DvrRecordingPlayerScreen extends StatelessWidget {
           profileKey: 'profile-$profileId',
           title: title,
           subtitle: subtitle,
-          streamUrl: streamUrl,
+          // Browsers cannot play the raw MPEG-TS recording, so the server
+          // offers an HLS remux of the same file.
+          streamUrl: kIsWeb
+              ? streamUrl.replaceFirst('/stream?', '/hls/index.m3u8?')
+              : streamUrl,
           playbackPerformance: snapshot.data!,
         );
       },

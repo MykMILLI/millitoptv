@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'dart:convert';
 import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
 import 'package:millitop_tv/services/io_compat.dart';
@@ -26,11 +27,13 @@ class PodcastDownloads {
   }
 
   Future<String?> localPath(int profile, PodcastEpisode episode) async {
+    if (kIsWeb) return null; // no local files in the browser
     final file = await _file(profile, episode);
     return await file.exists() ? file.path : null;
   }
 
   Future<void> remove(int profile, PodcastEpisode episode) async {
+    if (kIsWeb) return; // Offline downloads need local files, which browsers don't have.
     final file = await _file(profile, episode);
     if (await file.exists()) await file.delete();
     final metadata = File('${file.path}.json');
@@ -38,6 +41,7 @@ class PodcastDownloads {
   }
 
   Future<List<PodcastEpisode>> list(int profile) async {
+    if (kIsWeb) return []; // Offline downloads need local files, which browsers don't have.
     final folder = await _folder(profile);
     if (!await folder.exists()) return [];
     final episodes = <PodcastEpisode>[];
@@ -52,6 +56,7 @@ class PodcastDownloads {
   }
 
   Future<void> clearProfile(int profile) async {
+    if (kIsWeb) return; // Offline downloads need local files, which browsers don't have.
     final folder = await _folder(profile);
     if (!await folder.exists()) return;
     await for (final entry in folder.list()) {
@@ -62,6 +67,7 @@ class PodcastDownloads {
 
   Future<void> download(int profile, PodcastEpisode episode,
       void Function(int bytes, int? total) onProgress) async {
+    if (kIsWeb) throw StateError('Offline downloads are not available in the browser.');
     final file = await _file(profile, episode);
     if (await file.exists()) return;
     final temporary = File('${file.path}.part');

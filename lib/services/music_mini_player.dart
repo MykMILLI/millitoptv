@@ -1,3 +1,4 @@
+import 'package:millitop_tv/services/web_proxy.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -132,7 +133,7 @@ class MusicMiniPlayerService extends ChangeNotifier {
     if (streamUrl.isEmpty) {
       return;
     }
-    await current.open(Media(streamUrl));
+    await current.open(Media(WebProxy.instance.media(streamUrl)));
     await current.play();
     loadedTrackId = track.id;
     _queueIndex = index;

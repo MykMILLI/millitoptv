@@ -118,11 +118,6 @@ class WebAppDefinition {
   }
 }
 
-const builtinWebApps = [
-  WebAppDefinition(
-    id: 'emby',
-    title: 'Emby',
-    url: 'https://watch.millitop.net',
-    icon: 'emby',
-  ),
-];
+/// Apps every profile starts with. Emby used to be listed here; it is now
+/// optional (add it yourself as a website app, or push it from the console).
+const builtinWebApps = <WebAppDefinition>[];

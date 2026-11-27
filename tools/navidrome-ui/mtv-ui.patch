@@ -1,0 +1,2917 @@
+diff --git a/ui/src/App.jsx b/ui/src/App.jsx
+index 35eaee3..a5c0bea 100644
+--- a/ui/src/App.jsx
++++ b/ui/src/App.jsx
+@@ -19,6 +19,7 @@ import library from './library'
+ import plugin from './plugin'
+ import { Player } from './audioplayer'
+ import customRoutes from './routes'
++import Discover from './discover/Discover'
+ import {
+   libraryReducer,
+   themeReducer,
+@@ -93,6 +94,7 @@ const Admin = (props) => {
+       authProvider={authProvider}
+       i18nProvider={i18nProvider}
+       customRoutes={customRoutes}
++      dashboard={Discover}
+       history={history}
+       layout={Layout}
+       loginPage={Login}
+diff --git a/ui/src/actions/player.js b/ui/src/actions/player.js
+index 9056abe..1164e80 100644
+--- a/ui/src/actions/player.js
++++ b/ui/src/actions/player.js
+@@ -9,6 +9,7 @@ export const PLAYER_SET_VOLUME = 'PLAYER_SET_VOLUME'
+ export const PLAYER_SET_MODE = 'PLAYER_SET_MODE'
+ export const TRANSCODING_SET_PROFILE = 'TRANSCODING_SET_PROFILE'
+ export const PLAYER_REFRESH_QUEUE = 'PLAYER_REFRESH_QUEUE'
++export const PLAYER_REORDER_QUEUE = 'PLAYER_REORDER_QUEUE'
+ 
+ export const setTrack = (data) => ({
+   type: PLAYER_SET_TRACK,
+@@ -114,3 +115,11 @@ export const refreshQueue = (resolvedUrls) => ({
+   type: PLAYER_REFRESH_QUEUE,
+   data: resolvedUrls,
+ })
++
++// Replace the queue with a re-ordered/filtered one and (re)start the track at
++// playIndex. Used by the full-screen player for drag-reorder, play-next,
++// remove and jump-to-track.
++export const reorderQueue = (queue, playIndex, autoPlay = true) => ({
++  type: PLAYER_REORDER_QUEUE,
++  data: { queue, playIndex, autoPlay },
++})
+diff --git a/ui/src/album/AlbumList.jsx b/ui/src/album/AlbumList.jsx
+index 0b8c256..bab417b 100644
+--- a/ui/src/album/AlbumList.jsx
++++ b/ui/src/album/AlbumList.jsx
+@@ -6,7 +6,6 @@ import {
+   Filter,
+   NullableBooleanInput,
+   NumberInput,
+-  Pagination,
+   ReferenceArrayInput,
+   ReferenceInput,
+   SearchInput,
+@@ -20,6 +19,7 @@ import FavoriteIcon from '@material-ui/icons/Favorite'
+ import { withWidth } from '@material-ui/core'
+ import {
+   List,
++  Pagination,
+   Title,
+   useAlbumsPerPage,
+   useResourceRefresh,
+diff --git a/ui/src/audioplayer/NowPlaying.jsx b/ui/src/audioplayer/NowPlaying.jsx
+new file mode 100644
+index 0000000..9d0821d
+--- /dev/null
++++ b/ui/src/audioplayer/NowPlaying.jsx
+@@ -0,0 +1,548 @@
++import React, { useEffect, useMemo, useRef, useState } from 'react'
++import { useDispatch, useSelector } from 'react-redux'
++import { useHistory } from 'react-router-dom'
++import subsonic from '../subsonic'
++import { useToggleLove } from '../common'
++import { reorderQueue, setPlayMode } from '../actions'
++
++export const NOW_PLAYING_EVENT = 'nd-nowplaying'
++export const openNowPlaying = () =>
++  window.dispatchEvent(new CustomEvent(NOW_PLAYING_EVENT, { detail: 'open' }))
++
++const CSS = `
++.react-jinke-music-player-main .img-content,
++.react-jinke-music-player-main .audio-title{cursor:pointer}
++.ndnp{position:fixed;inset:0;z-index:100000;color:#fff;background:#050505;display:flex;flex-direction:column;overflow:hidden;font-family:inherit;animation:ndnp-rise .28s ease-out}
++@keyframes ndnp-rise{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
++@keyframes ndnp-spin{to{transform:rotate(360deg)}}
++.ndnp-bg{position:absolute;inset:-80px;background-size:cover;background-position:center;filter:blur(80px) saturate(1.6) brightness(.5);transform:scale(1.15)}
++.ndnp-shade{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(0,0,0,.2),rgba(0,0,0,.8))}
++.ndnp button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:0}
++.ndnp svg{fill:currentColor;display:block}
++.ndnp-close{position:absolute;top:10px;left:10px;z-index:2;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center}
++.ndnp-close:hover{background:rgba(255,255,255,.12)}
++.ndnp-scroll{position:relative;flex:1;overflow-y:auto;scrollbar-width:thin}
++.ndnp-main{min-height:100%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,420px);gap:4vw;align-items:center;padding:56px 5vw 32px;max-width:1500px;margin:0 auto}
++.ndnp-player{display:flex;flex-direction:column;align-items:center;text-align:center;min-width:0}
++.ndnp-from{font-size:11px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;opacity:.65;margin-bottom:10px}
++.ndnp-title{font-size:clamp(1.5rem,3.2vw,2.4rem);font-weight:800;line-height:1.15;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
++.ndnp-artist{margin-top:8px;font-size:15px;color:rgba(255,255,255,.75);display:flex;align-items:center;gap:10px;max-width:100%}
++.ndnp-artist:before,.ndnp-artist:after{content:'';width:22px;height:1px;background:rgba(255,255,255,.5);flex:none}
++.ndnp-artist span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
++.ndnp-disc{margin:clamp(18px,4vh,40px) 0;width:min(44vh,78vw,400px);aspect-ratio:1/1;border-radius:50%;border:5px solid #fff;box-shadow:0 20px 60px rgba(0,0,0,.6);background-size:cover;background-position:center;animation:ndnp-spin 22s linear infinite;animation-play-state:paused;position:relative}
++.ndnp-disc.on{animation-play-state:running}
++.ndnp-disc:after{content:'';position:absolute;left:50%;top:50%;width:9%;aspect-ratio:1/1;transform:translate(-50%,-50%);border-radius:50%;background:#050505;border:2px solid #fff}
++.ndnp-seek{width:min(520px,100%)}
++.ndnp-range{-webkit-appearance:none;appearance:none;width:100%;height:4px;border-radius:2px;outline:none;cursor:pointer;margin:0}
++.ndnp-range::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#fff}
++.ndnp-range::-moz-range-thumb{width:13px;height:13px;border:0;border-radius:50%;background:#fff}
++.ndnp-times{display:flex;justify-content:space-between;font-size:12px;color:rgba(255,255,255,.65);margin-top:6px;font-variant-numeric:tabular-nums}
++.ndnp-ctl{display:flex;align-items:center;justify-content:center;gap:28px;margin-top:10px}
++.ndnp-skip{width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center}
++.ndnp-skip:hover{background:rgba(255,255,255,.12)}
++.ndnp-skip svg{width:34px;height:34px}
++.ndnp-play{width:68px;height:68px;border-radius:50%;background:#1ed760!important;color:#000;display:flex;align-items:center;justify-content:center;transition:transform .15s}
++.ndnp-play:hover{transform:scale(1.07)}
++.ndnp-play svg{width:38px;height:38px}
++.ndnp-vol{display:flex;align-items:center;gap:10px;margin-top:18px;width:min(240px,70%);color:rgba(255,255,255,.7)}
++.ndnp-vol svg{width:20px;height:20px;flex:none}
++.ndnp-side{min-width:0;align-self:stretch;display:flex;flex-direction:column;max-height:calc(100vh - 110px);padding-top:8px}
++.ndnp-tabs{display:flex;gap:8px;margin-bottom:14px}
++.ndnp button.ndnp-tab{padding:7px 16px;border-radius:999px;font-size:13px;font-weight:700;background:rgba(255,255,255,.1)}
++.ndnp button.ndnp-tab.on{background:#fff;color:#000}
++.ndnp-panel{flex:1;overflow-y:auto;min-height:0;scrollbar-width:thin;padding-right:6px}
++.ndnp-line{font-size:clamp(1.1rem,1.8vw,1.55rem);font-weight:800;line-height:1.5;color:rgba(255,255,255,.32);transition:color .25s}
++.ndnp-line.on{color:#fff}
++.ndnp-empty{color:rgba(255,255,255,.55);font-size:14px;padding:8px 0}
++.ndnp-q{display:flex;align-items:center;gap:12px;padding:6px 8px;border-radius:6px}
++.ndnp-q:hover{background:rgba(255,255,255,.1)}
++.ndnp-q.cur{background:rgba(30,215,96,.16)}
++.ndnp-q img{width:44px;height:44px;border-radius:4px;object-fit:cover;flex:none}
++.ndnp-qt{min-width:0;flex:1}
++.ndnp-qn{font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
++.ndnp-qs{font-size:12px;color:rgba(255,255,255,.6);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
++.ndnp-info{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:13px;margin-top:4px}
++.ndnp-info dt{color:rgba(255,255,255,.55)}
++.ndnp-info dd{margin:0}
++
++.ndnp-act{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:14px;flex-wrap:wrap}
++.ndnp button.ndnp-ib{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.75);position:relative}
++.ndnp button.ndnp-ib:hover{background:rgba(255,255,255,.12);color:#fff}
++.ndnp button.ndnp-ib.on{color:#1ed760}
++.ndnp-ib svg{width:24px;height:24px}
++.ndnp-ib small{position:absolute;font-size:9px;font-weight:800;top:50%;left:50%;transform:translate(-50%,-45%)}
++.ndnp-qh{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:rgba(255,255,255,.6);margin-bottom:8px}
++.ndnp button.ndnp-link{font-size:12px;font-weight:700;color:rgba(255,255,255,.75)}
++.ndnp button.ndnp-link:hover{color:#fff;text-decoration:underline}
++.ndnp-q{position:relative;user-select:none}
++.ndnp-q.drag{opacity:.4}
++.ndnp-q.over:before{content:'';position:absolute;left:0;right:0;top:-2px;height:2px;background:#1ed760}
++.ndnp-qh2{width:28px;height:36px;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.45);cursor:grab;touch-action:none;flex:none}
++.ndnp-qh2 svg{width:20px;height:20px}
++.ndnp-q .ndnp-qt{cursor:pointer}
++.ndnp button.ndnp-qb{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.6);opacity:.0;flex:none}
++.ndnp-q:hover button.ndnp-qb,.ndnp-q:focus-within button.ndnp-qb{opacity:1}
++.ndnp button.ndnp-qb:hover{background:rgba(255,255,255,.15);color:#fff}
++.ndnp-qb svg{width:18px;height:18px}
++@media (hover:none){.ndnp button.ndnp-qb{opacity:1}}
++@media (max-width:900px){
++ .ndnp-main{grid-template-columns:1fr;padding:56px 20px 28px;gap:24px;align-items:start}
++ .ndnp-side{max-height:none}
++ .ndnp-panel{overflow:visible}
++}
++`
++
++const fmt = (s) => {
++  if (!isFinite(s) || s < 0) return '0:00'
++  const m = Math.floor(s / 60)
++  const r = Math.floor(s % 60)
++  return `${m}:${r < 10 ? '0' : ''}${r}`
++}
++
++const parseLyrics = (text) =>
++  (text || '')
++    .split('\n')
++    .map((l) => /^\[(\d+):(\d+)(?:\.(\d+))?\]\s*(.*)$/.exec(l))
++    .filter(Boolean)
++    .map((m) => ({
++      t: Number(m[1]) * 60 + Number(m[2]) + Number(`0.${m[3] || 0}`),
++      text: m[4],
++    }))
++
++const getAudio = () =>
++  document.querySelector('.react-jinke-music-player-main audio')
++
++const Icon = ({ d }) => (
++  <svg viewBox="0 0 24 24" aria-hidden="true">
++    <path d={d} />
++  </svg>
++)
++const P = {
++  down: 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z',
++  play: 'M8 5v14l11-7z',
++  pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
++  prev: 'M6 6h2v12H6zm3.5 6 8.5 6V6z',
++  next: 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z',
++  heart: 'M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z',
++  heartO: 'M16.5 3c-1.74 0-3.41.81-4.5 2.09C10.91 3.81 9.24 3 7.5 3 4.42 3 2 5.42 2 8.5c0 3.78 3.4 6.86 8.55 11.54L12 21.35l1.45-1.32C18.6 15.36 22 12.28 22 8.5 22 5.42 19.58 3 16.5 3zm-4.4 15.55l-.1.1-.1-.1C7.14 14.24 4 11.39 4 8.5 4 6.5 5.5 5 7.5 5c1.54 0 3.04.99 3.57 2.36h1.87C13.46 5.99 14.96 5 16.5 5c2 0 3.5 1.5 3.5 3.5 0 2.89-3.14 5.74-7.9 10.05z',
++  shuffle: 'M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z',
++  repeat: 'M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z',
++  person: 'M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
++  album: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 14.5c-2.49 0-4.5-2.01-4.5-4.5S9.51 7.5 12 7.5s4.5 2.01 4.5 4.5-2.01 4.5-4.5 4.5zm0-5.5c-.55 0-1 .45-1 1s.45 1 1 1 1-.45 1-1-.45-1-1-1z',
++  drag: 'M3 15h18v-2H3v2zm0 4h18v-2H3v2zm0-8h18V9H3v2zm0-6v2h18V5H3z',
++  remove: 'M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z',
++  top: 'M8 11h3v10h2V11h3l-4-4-4 4zM4 3v2h16V3H4z',
++  vol: 'M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02z',
++}
++
++const NowPlaying = () => {
++  const [open, setOpen] = useState(false)
++  const [pos, setPos] = useState(0)
++  const [dur, setDur] = useState(0)
++  const [playing, setPlaying] = useState(false)
++  const [vol, setVol] = useState(1)
++  const [tab, setTab] = useState('next')
++  const [dragFrom, setDragFrom] = useState(null)
++  const [dragOver, setDragOver] = useState(null)
++  const [starred, setStarred] = useState(false)
++  const audioRef = useRef(null)
++  const dispatch = useDispatch()
++  const history = useHistory()
++  const mode = useSelector((s) => s.player?.mode) || 'orderLoop'
++  const current = useSelector((s) => s.player?.current) || {}
++  const queue = useSelector((s) => s.player?.queue) || []
++  const idx = useSelector((s) => s.player?.savedPlayIndex) || 0
++
++  const songRec = (current.song || {})
++  const [toggleLove] = useToggleLove('song', songRec)
++  useEffect(() => {
++    setStarred(!!songRec.starred)
++  }, [current.uuid, songRec.starred])
++
++  useEffect(() => {
++    const onEvt = (e) => setOpen(e.detail !== 'close')
++    const onKey = (e) => e.key === 'Escape' && setOpen(false)
++    const onClick = (e) => {
++      const t = e.target
++      if (
++        t &&
++        t.closest &&
++        t.closest(
++          '.react-jinke-music-player-main .img-content, .react-jinke-music-player-main .audio-title',
++        )
++      ) {
++        setOpen(true)
++      }
++    }
++    window.addEventListener(NOW_PLAYING_EVENT, onEvt)
++    window.addEventListener('keydown', onKey)
++    document.addEventListener('click', onClick, true)
++    return () => {
++      window.removeEventListener(NOW_PLAYING_EVENT, onEvt)
++      window.removeEventListener('keydown', onKey)
++      document.removeEventListener('click', onClick, true)
++    }
++  }, [])
++
++  useEffect(() => {
++    if (!open) return undefined
++    const tick = () => {
++      const a = getAudio()
++      audioRef.current = a
++      if (!a) return
++      setPos(a.currentTime || 0)
++      setDur(isFinite(a.duration) && a.duration ? a.duration : current.duration || 0)
++      setPlaying(!a.paused)
++      setVol(a.volume)
++    }
++    tick()
++    const t = setInterval(tick, 250)
++    return () => clearInterval(t)
++  }, [open, current.duration])
++
++  const lyrics = useMemo(() => parseLyrics(current.lyric), [current.lyric])
++  const activeLine = useMemo(() => {
++    let a = -1
++    lyrics.forEach((l, i) => {
++      if (l.t <= pos + 0.2) a = i
++    })
++    return a
++  }, [lyrics, pos])
++  const lineRefs = useRef({})
++  useEffect(() => {
++    const el = lineRefs.current[activeLine]
++    if (open && tab === 'lyrics' && el && el.scrollIntoView) {
++      el.scrollIntoView({ block: 'center', behavior: 'smooth' })
++    }
++  }, [activeLine, open, tab])
++
++  useEffect(() => {
++    if (open) document.body.style.overflow = 'hidden'
++    return () => {
++      document.body.style.overflow = ''
++    }
++  }, [open])
++
++  const applyQueue = (newQueue, newIdx, keepPosition) => {
++    const a = audioRef.current || getAudio()
++    const pos0 = a ? a.currentTime : 0
++    const wasPlaying = a ? !a.paused : true
++    dispatch(reorderQueue(newQueue, newIdx, wasPlaying))
++    if (!keepPosition || pos0 < 2) return
++    let tries = 0
++    const t = setInterval(() => {
++      const el = getAudio()
++      tries += 1
++      if (el && el.readyState >= 1 && el.currentTime < pos0 - 1.5) {
++        el.currentTime = pos0
++        clearInterval(t)
++      } else if (tries > 50) clearInterval(t)
++    }, 150)
++  }
++  const jumpTo = (j) => applyQueue(queue, j, false)
++  const moveUpcoming = (from, to) => {
++    // indices are absolute queue indices
++    if (from === to || from <= idx || to <= idx) return
++    const q = queue.slice()
++    const [it] = q.splice(from, 1)
++    q.splice(to, 0, it)
++    applyQueue(q, q.findIndex((x) => x.uuid === current.uuid), true)
++  }
++  const removeAt = (j) => {
++    const q = queue.filter((_, i) => i !== j)
++    applyQueue(q, q.findIndex((x) => x.uuid === current.uuid), true)
++  }
++  const shuffleUpcoming = () => {
++    const head = queue.slice(0, idx + 1)
++    const tail = queue.slice(idx + 1)
++    for (let i = tail.length - 1; i > 0; i--) {
++      const k = Math.floor(Math.random() * (i + 1))
++      ;[tail[i], tail[k]] = [tail[k], tail[i]]
++    }
++    applyQueue([...head, ...tail], idx, true)
++  }
++  const cycleMode = () => {
++    const order = ['orderLoop', 'singleLoop', 'shufflePlay', 'order']
++    const next = order[(order.indexOf(mode) + 1) % order.length]
++    dispatch(setPlayMode(next))
++  }
++  const startDrag = (e, j) => {
++    e.preventDefault()
++    setDragFrom(j)
++    let over = j
++    const move = (ev) => {
++      const el = document.elementFromPoint(ev.clientX, ev.clientY)
++      const row = el && el.closest && el.closest('[data-qi]')
++      if (row) {
++        over = Number(row.getAttribute('data-qi'))
++        setDragOver(over)
++      }
++    }
++    const up = () => {
++      window.removeEventListener('pointermove', move)
++      window.removeEventListener('pointerup', up)
++      window.removeEventListener('pointercancel', up)
++      setDragFrom(null)
++      setDragOver(null)
++      moveUpcoming(j, over)
++    }
++    window.addEventListener('pointermove', move)
++    window.addEventListener('pointerup', up)
++    window.addEventListener('pointercancel', up)
++  }
++  const go = (path) => {
++    setOpen(false)
++    history.push(path)
++  }
++
++  if (!open || !current.uuid) return null
++
++  const song = current.song || {}
++  const bigCover = current.trackId
++    ? subsonic.getCoverArtUrl(
++        { id: current.trackId, updatedAt: song.updatedAt, album: song.album || 'x' },
++        800,
++      )
++    : current.cover
++  const pct = dur ? Math.min(100, (pos / dur) * 100) : 0
++  const toggle = () => {
++    const a = audioRef.current || getAudio()
++    if (!a) return
++    if (a.paused) a.play().catch(() => {})
++    else a.pause()
++  }
++  const click = (sel) => {
++    const el = document.querySelector(`.react-jinke-music-player-main ${sel}`)
++    if (el) el.click()
++  }
++  const upNext = queue.slice(idx + 1, idx + 101)
++  const info = [
++    ['Album', song.album],
++    ['Artist', song.albumArtist || song.artist],
++    ['Year', song.year],
++    ['Genre', song.genre],
++    ['Format', song.suffix && String(song.suffix).toUpperCase()],
++    ['Bitrate', song.bitRate && `${song.bitRate} kbps`],
++  ].filter((r) => r[1])
++
++  return (
++    <div className="ndnp" role="dialog" aria-label="Now playing">
++      <style>{CSS}</style>
++      <div
++        className="ndnp-bg"
++        style={{ backgroundImage: bigCover ? `url(${bigCover})` : undefined }}
++      />
++      <div className="ndnp-shade" />
++      <button className="ndnp-close" aria-label="Close" onClick={() => setOpen(false)}>
++        <svg viewBox="0 0 24 24" width="30" height="30">
++          <path d={P.down} />
++        </svg>
++      </button>
++      <div className="ndnp-scroll">
++        <div className="ndnp-main">
++          <div className="ndnp-player">
++            <div className="ndnp-from">
++              {song.album ? `Playing from ${song.album}` : 'Now playing'}
++            </div>
++            <div className="ndnp-title">{current.name}</div>
++            <div className="ndnp-artist">
++              <span>{current.singer}</span>
++            </div>
++            <div
++              className={`ndnp-disc ${playing ? 'on' : ''}`}
++              style={{ backgroundImage: bigCover ? `url(${bigCover})` : undefined }}
++            />
++            <div className="ndnp-seek">
++              <input
++                type="range"
++                className="ndnp-range"
++                min={0}
++                max={dur || 0}
++                step={0.5}
++                value={Math.min(pos, dur || 0)}
++                style={{
++                  background: `linear-gradient(to right,#1ed760 ${pct}%,rgba(255,255,255,.25) ${pct}%)`,
++                }}
++                onChange={(e) => {
++                  const v = Number(e.target.value)
++                  const a = audioRef.current || getAudio()
++                  if (a) a.currentTime = v
++                  setPos(v)
++                }}
++                aria-label="Seek"
++              />
++              <div className="ndnp-times">
++                <span>{fmt(pos)}</span>
++                <span>{fmt(dur)}</span>
++              </div>
++            </div>
++            <div className="ndnp-ctl">
++              <button className="ndnp-skip" aria-label="Previous" onClick={() => click('.prev-audio')}>
++                <Icon d={P.prev} />
++              </button>
++              <button className="ndnp-play" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>
++                <Icon d={playing ? P.pause : P.play} />
++              </button>
++              <button className="ndnp-skip" aria-label="Next" onClick={() => click('.next-audio')}>
++                <Icon d={P.next} />
++              </button>
++            </div>
++            <div className="ndnp-vol">
++              <Icon d={P.vol} />
++              <input
++                type="range"
++                className="ndnp-range"
++                min={0}
++                max={1}
++                step={0.01}
++                value={vol}
++                style={{
++                  background: `linear-gradient(to right,#fff ${vol * 100}%,rgba(255,255,255,.25) ${vol * 100}%)`,
++                }}
++                onChange={(e) => {
++                  const v = Number(e.target.value)
++                  const a = audioRef.current || getAudio()
++                  if (a) a.volume = v
++                  setVol(v)
++                }}
++                aria-label="Volume"
++              />
++            </div>
++            <div className="ndnp-act">
++              <button
++                className={`ndnp-ib ${starred ? 'on' : ''}`}
++                aria-label={starred ? 'Remove from favorites' : 'Add to favorites'}
++                title="Favorite"
++                onClick={() => {
++                  setStarred(!starred)
++                  toggleLove()
++                }}
++              >
++                <Icon d={starred ? P.heart : P.heartO} />
++              </button>
++              <button
++                className={`ndnp-ib ${mode === 'shufflePlay' ? 'on' : ''}`}
++                aria-label="Shuffle"
++                title="Shuffle play mode"
++                onClick={() =>
++                  dispatch(setPlayMode(mode === 'shufflePlay' ? 'orderLoop' : 'shufflePlay'))
++                }
++              >
++                <Icon d={P.shuffle} />
++              </button>
++              <button
++                className={`ndnp-ib ${mode === 'singleLoop' || mode === 'orderLoop' ? 'on' : ''}`}
++                aria-label="Repeat"
++                title={mode === 'singleLoop' ? 'Repeat one' : mode === 'orderLoop' ? 'Repeat all' : 'Repeat off'}
++                onClick={cycleMode}
++              >
++                <Icon d={P.repeat} />
++                {mode === 'singleLoop' && <small>1</small>}
++              </button>
++              {song.artistId && (
++                <button className="ndnp-ib" aria-label="Open artist" title="Open artist" onClick={() => go(`/artist/${song.artistId}/show`)}>
++                  <Icon d={P.person} />
++                </button>
++              )}
++              {song.albumId && (
++                <button className="ndnp-ib" aria-label="Open album" title="Open album" onClick={() => go(`/album/${song.albumId}/show`)}>
++                  <Icon d={P.album} />
++                </button>
++              )}
++            </div>
++          </div>
++          <div className="ndnp-side">
++            <div className="ndnp-tabs">
++              {[
++                ['next', 'Up next'],
++                ['lyrics', 'Lyrics'],
++                ['about', 'About'],
++              ].map(([k, label]) => (
++                <button
++                  key={k}
++                  className={`ndnp-tab ${tab === k ? 'on' : ''}`}
++                  onClick={() => setTab(k)}
++                >
++                  {label}
++                </button>
++              ))}
++            </div>
++            <div className="ndnp-panel">
++              {tab === 'next' &&
++                (upNext.length ? (
++                  <>
++                    <div className="ndnp-qh">
++                      <span>{upNext.length} up next</span>
++                      <button className="ndnp-link" onClick={shuffleUpcoming}>
++                        Shuffle queue
++                      </button>
++                    </div>
++                    {upNext.map((q, k) => {
++                      const j = idx + 1 + k
++                      return (
++                        <div
++                          key={q.uuid}
++                          data-qi={j}
++                          className={`ndnp-q ${dragFrom === j ? 'drag' : ''} ${dragOver === j && dragFrom !== j ? 'over' : ''}`}
++                        >
++                          <span
++                            className="ndnp-qh2"
++                            title="Drag to reorder"
++                            onPointerDown={(e) => startDrag(e, j)}
++                          >
++                            <Icon d={P.drag} />
++                          </span>
++                          <img src={q.cover} alt="" />
++                          <div className="ndnp-qt" onClick={() => jumpTo(j)} title="Play now">
++                            <div className="ndnp-qn">{q.name}</div>
++                            <div className="ndnp-qs">{q.singer}</div>
++                          </div>
++                          <span className="ndnp-qs">{fmt(q.duration)}</span>
++                          {j > idx + 1 && (
++                            <button className="ndnp-qb" title="Play next" aria-label="Play next" onClick={() => moveUpcoming(j, idx + 1)}>
++                              <Icon d={P.top} />
++                            </button>
++                          )}
++                          <button className="ndnp-qb" title="Remove from queue" aria-label="Remove from queue" onClick={() => removeAt(j)}>
++                            <Icon d={P.remove} />
++                          </button>
++                        </div>
++                      )
++                    })}
++                  </>
++                ) : (
++                  <div className="ndnp-empty">Nothing queued after this track.</div>
++                ))}
++              {tab === 'lyrics' &&
++                (lyrics.length ? (
++                  lyrics.map((l, i) => (
++                    <div
++                      key={i}
++                      ref={(el) => (lineRefs.current[i] = el)}
++                      className={`ndnp-line ${i === activeLine ? 'on' : ''}`}
++                    >
++                      {l.text || '♪'}
++                    </div>
++                  ))
++                ) : (
++                  <div className="ndnp-empty">No synced lyrics for this track.</div>
++                ))}
++              {tab === 'about' && (
++                <dl className="ndnp-info">
++                  {info.map(([k, v]) => (
++                    <React.Fragment key={k}>
++                      <dt>{k}</dt>
++                      <dd>{v}</dd>
++                    </React.Fragment>
++                  ))}
++                </dl>
++              )}
++            </div>
++          </div>
++        </div>
++      </div>
++    </div>
++  )
++}
++
++export default NowPlaying
+diff --git a/ui/src/audioplayer/Player.jsx b/ui/src/audioplayer/Player.jsx
+index c3d795b..8af29b9 100644
+--- a/ui/src/audioplayer/Player.jsx
++++ b/ui/src/audioplayer/Player.jsx
+@@ -1,3 +1,4 @@
++import { openNowPlaying } from './NowPlaying'
+ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+ import { useInterval } from '../common'
+ import { useDispatch, useSelector } from 'react-redux'
+@@ -44,6 +45,9 @@ const Player = () => {
+   const dispatch = useDispatch()
+   const [currentTrackId, setCurrentTrackId] = useState(null)
+   const [heartbeatTrackId, setHeartbeatTrackId] = useState(null)
++  const [playerMode, setPlayerMode] = useState('full')
++  const [forceImmersiveMode, setForceImmersiveMode] = useState(false)
++  const playerPanelOffsetYRef = useRef(0)
+   const lastPositionMsRef = useRef(0)
+   const currentTrackIdRef = useRef(null)
+   const stoppedRef = useRef(false)
+@@ -139,6 +143,152 @@ const Player = () => {
+   const [context, setContext] = useState(null)
+   const [gainNode, setGainNode] = useState(null)
+ 
++  const clickFirstAvailable = useCallback((selectors) => {
++    for (const selector of selectors) {
++      const element = document.querySelector(selector)
++      if (element && typeof element.click === 'function') {
++        element.click()
++        return true
++      }
++    }
++    return false
++  }, [])
++
++  const requestPlayerFullscreen = useCallback(() => {
++    const playerRoot = document.querySelector('.react-jinke-music-player-main')
++    if (!playerRoot) return false
++    if (document.fullscreenElement) return true
++
++    const fullscreenMethod =
++      playerRoot.requestFullscreen ||
++      playerRoot.webkitRequestFullscreen ||
++      playerRoot.msRequestFullscreen
++
++    if (typeof fullscreenMethod !== 'function') return false
++    const fullscreenRequest = fullscreenMethod.call(playerRoot)
++    if (fullscreenRequest && typeof fullscreenRequest.catch === 'function') {
++      fullscreenRequest.catch(() => {})
++    }
++    return true
++  }, [])
++
++  const handleTogglePlayerMode = useCallback(() => {
++    openNowPlaying()
++  }, [])
++
++  useEffect(() => {
++    if (playerMode !== 'full') {
++      setForceImmersiveMode(false)
++    }
++  }, [playerMode])
++
++  useEffect(() => {
++    const playerRoot = document.querySelector('.react-jinke-music-player-main')
++    if (!playerRoot) return
++
++    const immersiveEnabled =
++      visible && isDesktop && playerMode === 'full' && forceImmersiveMode
++
++    if (immersiveEnabled) {
++      playerRoot.classList.add('nd-player-immersive')
++    } else {
++      playerRoot.classList.remove('nd-player-immersive')
++    }
++
++    return () => {
++      playerRoot.classList.remove('nd-player-immersive')
++    }
++  }, [forceImmersiveMode, isDesktop, playerMode, visible])
++
++  const handleToggleQueuePanel = useCallback(() => {
++    clickFirstAvailable([
++      '.react-jinke-music-player-main .audio-lists-btn',
++      '.react-jinke-music-player-main .group.play-list',
++      '.react-jinke-music-player-main .play-list',
++      '.react-jinke-music-player-main [title="Play Queue"]',
++      '.react-jinke-music-player-main [aria-label="Play Queue"]',
++    ])
++  }, [clickFirstAvailable])
++
++  useEffect(() => {
++    if (!visible || !isDesktop || playerMode !== 'full' || forceImmersiveMode) {
++      playerPanelOffsetYRef.current = 0
++      return
++    }
++
++    const panel = document.querySelector(
++      '.react-jinke-music-player-main .music-player-panel',
++    )
++    if (!panel) return
++
++    const interactiveSelector =
++      'button,a,input,textarea,select,.rc-slider,.group,.audio-lists-btn,.play-btn,.next-audio,.prev-audio,.progress-bar'
++
++    const clampOffset = (value) => {
++      const minOffset = -(window.innerHeight - 120)
++      return Math.max(minOffset, Math.min(0, value))
++    }
++
++    const applyOffset = (value) => {
++      const clamped = clampOffset(value)
++      playerPanelOffsetYRef.current = clamped
++      panel.style.transform = `translate3d(0, ${clamped}px, 0)`
++      panel.style.transition = 'none'
++    }
++
++    let isDragging = false
++    let dragStartY = 0
++    let dragStartOffset = playerPanelOffsetYRef.current
++
++    const onPointerDown = (event) => {
++      if (event.button !== undefined && event.button !== 0) return
++      if (
++        event.target instanceof Element &&
++        event.target.closest(interactiveSelector)
++      ) {
++        return
++      }
++      isDragging = true
++      dragStartY = event.clientY
++      dragStartOffset = playerPanelOffsetYRef.current
++      panel.style.cursor = 'grabbing'
++      panel.setPointerCapture?.(event.pointerId)
++      event.preventDefault()
++    }
++
++    const onPointerMove = (event) => {
++      if (!isDragging) return
++      applyOffset(dragStartOffset + (event.clientY - dragStartY))
++    }
++
++    const onPointerUp = () => {
++      if (!isDragging) return
++      isDragging = false
++      panel.style.cursor = 'grab'
++    }
++
++    panel.style.cursor = 'grab'
++    panel.style.touchAction = 'none'
++    applyOffset(playerPanelOffsetYRef.current)
++
++    panel.addEventListener('pointerdown', onPointerDown)
++    window.addEventListener('pointermove', onPointerMove)
++    window.addEventListener('pointerup', onPointerUp)
++    window.addEventListener('pointercancel', onPointerUp)
++
++    return () => {
++      panel.removeEventListener('pointerdown', onPointerDown)
++      window.removeEventListener('pointermove', onPointerMove)
++      window.removeEventListener('pointerup', onPointerUp)
++      window.removeEventListener('pointercancel', onPointerUp)
++      panel.style.cursor = ''
++      panel.style.touchAction = ''
++      panel.style.transform = ''
++      panel.style.transition = ''
++      playerPanelOffsetYRef.current = 0
++    }
++  }, [forceImmersiveMode, isDesktop, playerMode, visible])
++
+   useEffect(() => {
+     if (
+       context === null &&
+@@ -207,7 +357,7 @@ const Player = () => {
+       theme: playerTheme,
+       bounds: 'body',
+       playMode: playerState.mode,
+-      mode: 'full',
++      mode: playerMode,
+       loadAudioErrorPlayNext: false,
+       autoPlayInitLoadPlayList: true,
+       clearPriorAudioLists: false,
+@@ -215,7 +365,7 @@ const Player = () => {
+       showDownload: false,
+       showLyric: true,
+       showReload: false,
+-      toggleMode: !isDesktop,
++      toggleMode: true,
+       glassBg: false,
+       showThemeSwitch: false,
+       showMediaSession: true,
+@@ -236,7 +386,7 @@ const Player = () => {
+       locale: locale(translate),
+       sortableOptions: { delay: 200, delayOnTouchOnly: true },
+     }),
+-    [gainInfo, isDesktop, playerTheme, translate, playerState.mode],
++    [gainInfo, playerMode, playerTheme, translate, playerState.mode],
+   )
+ 
+   const options = useMemo(() => {
+@@ -251,12 +401,23 @@ const Player = () => {
+         (playerState.clear || playerState.playIndex === 0),
+       clearPriorAudioLists: playerState.clear,
+       extendsContent: (
+-        <PlayerToolbar id={current.trackId} isRadio={current.isRadio} />
++        <PlayerToolbar
++          id={current.trackId}
++          isRadio={current.isRadio}
++          onTogglePlayerMode={handleTogglePlayerMode}
++          onToggleQueuePanel={handleToggleQueuePanel}
++        />
+       ),
+       defaultVolume: isMobilePlayer ? 1 : playerState.volume,
+       showMediaSession: !current.isRadio,
+     }
+-  }, [playerState, defaultOptions, isMobilePlayer])
++  }, [
++    playerState,
++    defaultOptions,
++    isMobilePlayer,
++    handleTogglePlayerMode,
++    handleToggleQueuePanel,
++  ])
+ 
+   const onAudioListsChange = useCallback(
+     (_, audioLists, audioInfo) => dispatch(syncQueue(audioInfo, audioLists)),
+@@ -464,6 +625,7 @@ const Player = () => {
+         onAudioPlay={onAudioPlay}
+         onAudioPlayTrackChange={onAudioPlayTrackChange}
+         onAudioPause={onAudioPause}
++        onModeChange={setPlayerMode}
+         onPlayModeChange={(mode) => dispatch(setPlayMode(mode))}
+         onAudioEnded={onAudioEnded}
+         onCoverClick={onCoverClick}
+diff --git a/ui/src/audioplayer/PlayerToolbar.jsx b/ui/src/audioplayer/PlayerToolbar.jsx
+index 4812141..4ea795b 100644
+--- a/ui/src/audioplayer/PlayerToolbar.jsx
++++ b/ui/src/audioplayer/PlayerToolbar.jsx
+@@ -1,9 +1,11 @@
+ import React, { useCallback } from 'react'
+ import { useDispatch } from 'react-redux'
+-import { useGetOne } from 'react-admin'
++import { useGetOne, useTranslate } from 'react-admin'
+ import { GlobalHotKeys } from 'react-hotkeys'
+ import IconButton from '@material-ui/core/IconButton'
+ import { useMediaQuery } from '@material-ui/core'
++import QueueMusicIcon from '@material-ui/icons/QueueMusic'
++import ZoomOutMapIcon from '@material-ui/icons/ZoomOutMap'
+ import { RiSaveLine } from 'react-icons/ri'
+ import { LoveButton, useToggleLove } from '../common'
+ import { openSaveQueueDialog } from '../actions'
+@@ -55,8 +57,14 @@ const useStyles = makeStyles((theme) => ({
+   },
+ }))
+ 
+-const PlayerToolbar = ({ id, isRadio }) => {
++const PlayerToolbar = ({
++  id,
++  isRadio,
++  onTogglePlayerMode,
++  onToggleQueuePanel,
++}) => {
+   const dispatch = useDispatch()
++  const translate = useTranslate()
+   const { data, loading } = useGetOne('song', id, { enabled: !!id && !isRadio })
+   const [toggleLove, toggling] = useToggleLove('song', data)
+   const isDesktop = useMediaQuery('(min-width:810px)')
+@@ -77,6 +85,22 @@ const PlayerToolbar = ({ id, isRadio }) => {
+   const buttonClass = isDesktop ? classes.button : classes.mobileButton
+   const listItemClass = isDesktop ? classes.toolbar : classes.mobileListItem
+ 
++  const handleTogglePlayerMode = useCallback(
++    (e) => {
++      onTogglePlayerMode && onTogglePlayerMode()
++      e.stopPropagation()
++    },
++    [onTogglePlayerMode],
++  )
++
++  const handleToggleQueuePanel = useCallback(
++    (e) => {
++      onToggleQueuePanel && onToggleQueuePanel()
++      e.stopPropagation()
++    },
++    [onToggleQueuePanel],
++  )
++
+   const saveQueueButton = (
+     <IconButton
+       size={isDesktop ? 'small' : undefined}
+@@ -89,6 +113,32 @@ const PlayerToolbar = ({ id, isRadio }) => {
+     </IconButton>
+   )
+ 
++  const queueButton = (
++    <IconButton
++      size={isDesktop ? 'small' : undefined}
++      onClick={handleToggleQueuePanel}
++      disabled={!onToggleQueuePanel || isRadio}
++      data-testid="queue-panel-button"
++      aria-label={translate('player.playListsText')}
++      className={buttonClass}
++    >
++      <QueueMusicIcon className={!isDesktop ? classes.mobileIcon : undefined} />
++    </IconButton>
++  )
++
++  const fullscreenButton = (
++    <IconButton
++      size={isDesktop ? 'small' : undefined}
++      onClick={handleTogglePlayerMode}
++      disabled={!onTogglePlayerMode}
++      data-testid="player-mode-button"
++      aria-label={translate('player.toggleMiniModeText')}
++      className={buttonClass}
++    >
++      <ZoomOutMapIcon className={!isDesktop ? classes.mobileIcon : undefined} />
++    </IconButton>
++  )
++
+   const loveButton = (
+     <LoveButton
+       record={data}
+@@ -104,11 +154,15 @@ const PlayerToolbar = ({ id, isRadio }) => {
+       <GlobalHotKeys keyMap={keyMap} handlers={handlers} allowChanges />
+       {isDesktop ? (
+         <li className={`${listItemClass} item`}>
++          {fullscreenButton}
++          {queueButton}
+           {saveQueueButton}
+           {loveButton}
+         </li>
+       ) : (
+         <>
++          <li className={`${listItemClass} item`}>{fullscreenButton}</li>
++          <li className={`${listItemClass} item`}>{queueButton}</li>
+           <li className={`${listItemClass} item`}>{saveQueueButton}</li>
+           <li className={`${listItemClass} item`}>{loveButton}</li>
+         </>
+diff --git a/ui/src/audioplayer/PlayerToolbar.test.jsx b/ui/src/audioplayer/PlayerToolbar.test.jsx
+index d0368b0..4272e4f 100644
+--- a/ui/src/audioplayer/PlayerToolbar.test.jsx
++++ b/ui/src/audioplayer/PlayerToolbar.test.jsx
+@@ -1,7 +1,7 @@
+ import React from 'react'
+ import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+ import { useMediaQuery } from '@material-ui/core'
+-import { useGetOne } from 'react-admin'
++import { useGetOne, useTranslate } from 'react-admin'
+ import { useDispatch } from 'react-redux'
+ import { useToggleLove } from '../common'
+ import { openSaveQueueDialog } from '../actions'
+@@ -18,6 +18,7 @@ vi.mock('@material-ui/core', async () => {
+ 
+ vi.mock('react-admin', () => ({
+   useGetOne: vi.fn(),
++  useTranslate: vi.fn(),
+ }))
+ 
+ vi.mock('react-redux', () => ({
+@@ -43,6 +44,8 @@ vi.mock('react-hotkeys', () => ({
+ 
+ describe('<PlayerToolbar />', () => {
+   const mockToggleLove = vi.fn()
++  const mockToggleMode = vi.fn()
++  const mockToggleQueue = vi.fn()
+   const mockDispatch = vi.fn()
+   const mockSongData = { id: 'song-1', name: 'Test Song', starred: false }
+ 
+@@ -51,6 +54,7 @@ describe('<PlayerToolbar />', () => {
+     useGetOne.mockReturnValue({ data: mockSongData, loading: false })
+     useToggleLove.mockReturnValue([mockToggleLove, false])
+     useDispatch.mockReturnValue(mockDispatch)
++    useTranslate.mockReturnValue((key) => key)
+     openSaveQueueDialog.mockReturnValue({ type: 'OPEN_SAVE_QUEUE_DIALOG' })
+   })
+ 
+@@ -62,13 +66,21 @@ describe('<PlayerToolbar />', () => {
+     })
+ 
+     it('renders desktop toolbar with both buttons', () => {
+-      render(<PlayerToolbar id="song-1" />)
++      render(
++        <PlayerToolbar
++          id="song-1"
++          onTogglePlayerMode={mockToggleMode}
++          onToggleQueuePanel={mockToggleQueue}
++        />,
++      )
+ 
+       // Both buttons should be in a single list item
+       const listItems = screen.getAllByRole('listitem')
+       expect(listItems).toHaveLength(1)
+ 
+       // Verify both buttons are rendered
++      expect(screen.getByTestId('player-mode-button')).toBeInTheDocument()
++      expect(screen.getByTestId('queue-panel-button')).toBeInTheDocument()
+       expect(screen.getByTestId('save-queue-button')).toBeInTheDocument()
+       expect(screen.getByTestId('love-button')).toBeInTheDocument()
+ 
+@@ -77,23 +89,44 @@ describe('<PlayerToolbar />', () => {
+     })
+ 
+     it('disables save queue button when isRadio is true', () => {
+-      render(<PlayerToolbar id="song-1" isRadio={true} />)
++      render(
++        <PlayerToolbar
++          id="song-1"
++          isRadio={true}
++          onTogglePlayerMode={mockToggleMode}
++          onToggleQueuePanel={mockToggleQueue}
++        />,
++      )
+ 
+       const saveQueueButton = screen.getByTestId('save-queue-button')
++      const queueButton = screen.getByTestId('queue-panel-button')
+       expect(saveQueueButton).toBeDisabled()
++      expect(queueButton).toBeDisabled()
+     })
+ 
+     it('disables love button when conditions are met', () => {
+       useGetOne.mockReturnValue({ data: mockSongData, loading: true })
+ 
+-      render(<PlayerToolbar id="song-1" />)
++      render(
++        <PlayerToolbar
++          id="song-1"
++          onTogglePlayerMode={mockToggleMode}
++          onToggleQueuePanel={mockToggleQueue}
++        />,
++      )
+ 
+       const loveButton = screen.getByTestId('love-button')
+       expect(loveButton).toBeDisabled()
+     })
+ 
+     it('opens save queue dialog when save button is clicked', () => {
+-      render(<PlayerToolbar id="song-1" />)
++      render(
++        <PlayerToolbar
++          id="song-1"
++          onTogglePlayerMode={mockToggleMode}
++          onToggleQueuePanel={mockToggleQueue}
++        />,
++      )
+ 
+       const saveQueueButton = screen.getByTestId('save-queue-button')
+       fireEvent.click(saveQueueButton)
+@@ -102,6 +135,22 @@ describe('<PlayerToolbar />', () => {
+         type: 'OPEN_SAVE_QUEUE_DIALOG',
+       })
+     })
++
++    it('calls toggle handlers when fullscreen and queue buttons are clicked', () => {
++      render(
++        <PlayerToolbar
++          id="song-1"
++          onTogglePlayerMode={mockToggleMode}
++          onToggleQueuePanel={mockToggleQueue}
++        />,
++      )
++
++      fireEvent.click(screen.getByTestId('player-mode-button'))
++      fireEvent.click(screen.getByTestId('queue-panel-button'))
++
++      expect(mockToggleMode).toHaveBeenCalledTimes(1)
++      expect(mockToggleQueue).toHaveBeenCalledTimes(1)
++    })
+   })
+ 
+   describe('Mobile layout', () => {
+@@ -110,13 +159,21 @@ describe('<PlayerToolbar />', () => {
+     })
+ 
+     it('renders mobile toolbar with buttons in separate list items', () => {
+-      render(<PlayerToolbar id="song-1" />)
++      render(
++        <PlayerToolbar
++          id="song-1"
++          onTogglePlayerMode={mockToggleMode}
++          onToggleQueuePanel={mockToggleQueue}
++        />,
++      )
+ 
+       // Each button should be in its own list item
+       const listItems = screen.getAllByRole('listitem')
+-      expect(listItems).toHaveLength(2)
++      expect(listItems).toHaveLength(4)
+ 
+       // Verify both buttons are rendered
++      expect(screen.getByTestId('player-mode-button')).toBeInTheDocument()
++      expect(screen.getByTestId('queue-panel-button')).toBeInTheDocument()
+       expect(screen.getByTestId('save-queue-button')).toBeInTheDocument()
+       expect(screen.getByTestId('love-button')).toBeInTheDocument()
+ 
+@@ -126,16 +183,31 @@ describe('<PlayerToolbar />', () => {
+     })
+ 
+     it('disables save queue button when isRadio is true', () => {
+-      render(<PlayerToolbar id="song-1" isRadio={true} />)
++      render(
++        <PlayerToolbar
++          id="song-1"
++          isRadio={true}
++          onTogglePlayerMode={mockToggleMode}
++          onToggleQueuePanel={mockToggleQueue}
++        />,
++      )
+ 
+       const saveQueueButton = screen.getByTestId('save-queue-button')
++      const queueButton = screen.getByTestId('queue-panel-button')
+       expect(saveQueueButton).toBeDisabled()
++      expect(queueButton).toBeDisabled()
+     })
+ 
+     it('disables love button when conditions are met', () => {
+       useGetOne.mockReturnValue({ data: mockSongData, loading: true })
+ 
+-      render(<PlayerToolbar id="song-1" />)
++      render(
++        <PlayerToolbar
++          id="song-1"
++          onTogglePlayerMode={mockToggleMode}
++          onToggleQueuePanel={mockToggleQueue}
++        />,
++      )
+ 
+       const loveButton = screen.getByTestId('love-button')
+       expect(loveButton).toBeDisabled()
+@@ -146,21 +218,46 @@ describe('<PlayerToolbar />', () => {
+     it('renders global hotkeys in both layouts', () => {
+       // Test desktop layout
+       useMediaQuery.mockReturnValue(true)
+-      render(<PlayerToolbar id="song-1" />)
++      render(
++        <PlayerToolbar
++          id="song-1"
++          onTogglePlayerMode={mockToggleMode}
++          onToggleQueuePanel={mockToggleQueue}
++        />,
++      )
+       expect(screen.getByTestId('global-hotkeys')).toBeInTheDocument()
+ 
+       // Cleanup and test mobile layout
+       cleanup()
+       useMediaQuery.mockReturnValue(false)
+-      render(<PlayerToolbar id="song-1" />)
++      render(
++        <PlayerToolbar
++          id="song-1"
++          onTogglePlayerMode={mockToggleMode}
++          onToggleQueuePanel={mockToggleQueue}
++        />,
++      )
+       expect(screen.getByTestId('global-hotkeys')).toBeInTheDocument()
+     })
+ 
+     it('disables buttons when id is not provided', () => {
+-      render(<PlayerToolbar />)
++      render(
++        <PlayerToolbar
++          onTogglePlayerMode={mockToggleMode}
++          onToggleQueuePanel={mockToggleQueue}
++        />,
++      )
+ 
+       const loveButton = screen.getByTestId('love-button')
+       expect(loveButton).toBeDisabled()
+     })
++
++    it('disables mode and queue buttons when callbacks are missing', () => {
++      useMediaQuery.mockReturnValue(true)
++      render(<PlayerToolbar id="song-1" />)
++
++      expect(screen.getByTestId('player-mode-button')).toBeDisabled()
++      expect(screen.getByTestId('queue-panel-button')).toBeDisabled()
++    })
+   })
+ })
+diff --git a/ui/src/audioplayer/styles.js b/ui/src/audioplayer/styles.js
+index 30a14d4..5e36ed5 100644
+--- a/ui/src/audioplayer/styles.js
++++ b/ui/src/audioplayer/styles.js
+@@ -85,6 +85,25 @@ const useStyle = makeStyles(
+       '& .react-jinke-music-player-mobile-progress': {
+         display: (props) => (props.isRadio ? 'none' : 'flex'),
+       },
++      '& .react-jinke-music-player-main.nd-player-immersive .music-player-panel':
++        {
++          position: 'fixed',
++          inset: 0,
++          width: '100vw',
++          height: '100vh',
++          maxWidth: '100vw',
++          maxHeight: '100vh',
++          borderRadius: 0,
++          transform: 'none !important',
++          margin: 0,
++          zIndex: 1600,
++        },
++      '& .react-jinke-music-player-main.nd-player-immersive .music-player-panel .panel-content':
++        {
++          width: '100%',
++          height: '100%',
++          maxHeight: '100%',
++        },
+     },
+   }),
+   { name: 'NDAudioPlayer' },
+diff --git a/ui/src/common/Pagination.jsx b/ui/src/common/Pagination.jsx
+index e17d9e6..3b1973b 100644
+--- a/ui/src/common/Pagination.jsx
++++ b/ui/src/common/Pagination.jsx
+@@ -1,6 +1,60 @@
+-import React from 'react'
+-import { Pagination as RAPagination } from 'react-admin'
++import React, { useEffect, useRef } from 'react'
++import { useListContext } from 'react-admin'
++import { Box, CircularProgress, Typography } from '@material-ui/core'
+ 
+-export const Pagination = (props) => (
+-  <RAPagination rowsPerPageOptions={[15, 25, 50]} {...props} />
+-)
++// Rows added each time the end of the list scrolls into view.
++const CHUNK = 100
++
++/**
++ * Endless scrolling instead of page buttons. React-admin keeps asking the
++ * server for page 1 with a growing page size, so sorting, filtering and
++ * selection keep working exactly as before. Replaces the stock pager everywhere
++ * (songs, albums, artists, playlists), so its row-count options are ignored.
++ */
++export const Pagination = () => {
++  const { perPage, total, setPerPage, loading, ids } = useListContext()
++  const sentinel = useRef(null)
++  const loaded = ids ? ids.length : 0
++  const hasMore = typeof total === 'number' && loaded < total
++
++  useEffect(() => {
++    const node = sentinel.current
++    if (!node || !hasMore || loading) {
++      return undefined
++    }
++    // A fresh observer reports the current state straight away, so a list that
++    // is still shorter than the screen keeps loading without any scrolling.
++    const observer = new IntersectionObserver(
++      (entries) => {
++        if (entries.some((entry) => entry.isIntersecting)) {
++          setPerPage(Math.max(perPage || 0, loaded) + CHUNK)
++        }
++      },
++      { rootMargin: '900px 0px' },
++    )
++    observer.observe(node)
++    return () => observer.disconnect()
++  }, [hasMore, loading, perPage, loaded, setPerPage])
++
++  if (!total) {
++    return null
++  }
++  return (
++    <Box
++      ref={sentinel}
++      display="flex"
++      alignItems="center"
++      justifyContent="center"
++      minHeight={64}
++      py={2}
++    >
++      {hasMore ? (
++        <CircularProgress size={22} />
++      ) : (
++        <Typography variant="caption" color="textSecondary">
++          {total.toLocaleString()} total
++        </Typography>
++      )}
++    </Box>
++  )
++}
+diff --git a/ui/src/discover/Discover.jsx b/ui/src/discover/Discover.jsx
+new file mode 100644
+index 0000000..da8eaba
+--- /dev/null
++++ b/ui/src/discover/Discover.jsx
+@@ -0,0 +1,375 @@
++import React, { useEffect, useState } from 'react'
++import { useDispatch } from 'react-redux'
++import { Link } from 'react-router-dom'
++import { useDataProvider } from 'react-admin'
++import { makeStyles } from '@material-ui/core/styles'
++import { IconButton, Typography } from '@material-ui/core'
++import PlayArrowIcon from '@material-ui/icons/PlayArrow'
++import subsonic from '../subsonic'
++import config from '../config'
++import { playTracks } from '../actions'
++
++const SHELVES = [
++  {
++    key: 'recentlyPlayed',
++    title: 'Jump back in',
++    sort: 'play_date',
++    order: 'DESC',
++    filter: { recently_played: true },
++  },
++  {
++    key: 'recentlyAdded',
++    title: 'Fresh in your library',
++    sort: 'recently_added',
++    order: 'DESC',
++    filter: {},
++  },
++  {
++    key: 'mostPlayed',
++    title: 'On repeat',
++    sort: 'play_count',
++    order: 'DESC',
++    filter: { recently_played: true },
++  },
++  ...(config.enableFavourites
++    ? [
++        {
++          key: 'starred',
++          title: 'Your favorites',
++          sort: 'starred_at',
++          order: 'DESC',
++          filter: { starred: true },
++        },
++      ]
++    : []),
++  {
++    key: 'random',
++    title: 'Something different',
++    sort: 'random',
++    order: 'ASC',
++    filter: {},
++  },
++]
++
++const useStyles = makeStyles(
++  (theme) => ({
++    root: { padding: '8px 24px 48px' },
++    hello: {
++      fontSize: '2rem',
++      fontWeight: 900,
++      margin: '24px 0 16px',
++    },
++    quick: {
++      display: 'grid',
++      gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))',
++      gap: 12,
++      marginBottom: 8,
++    },
++    quickItem: {
++      position: 'relative',
++      display: 'flex',
++      alignItems: 'center',
++      height: 64,
++      borderRadius: 6,
++      overflow: 'hidden',
++      background: 'rgba(255,255,255,0.08)',
++      color: 'inherit',
++      textDecoration: 'none',
++      '&:hover': { background: 'rgba(255,255,255,0.16)' },
++      '&:hover $quickPlay': { opacity: 1, transform: 'none' },
++    },
++    quickImg: { width: 64, height: 64, objectFit: 'cover', flex: 'none' },
++    quickName: {
++      padding: '0 12px',
++      fontWeight: 700,
++      fontSize: 14,
++      overflow: 'hidden',
++      textOverflow: 'ellipsis',
++      display: '-webkit-box',
++      WebkitLineClamp: 2,
++      WebkitBoxOrient: 'vertical',
++    },
++    quickPlay: {
++      position: 'absolute',
++      right: 10,
++      width: 40,
++      height: 40,
++      background: '#1ed760',
++      color: '#000',
++      opacity: 0,
++      transform: 'translateY(6px)',
++      transition: 'all .2s',
++      '&:hover': { background: '#3be477', transform: 'scale(1.06)' },
++    },
++    shelfHead: {
++      display: 'flex',
++      alignItems: 'baseline',
++      justifyContent: 'space-between',
++      margin: '32px 0 12px',
++    },
++    shelfTitle: { fontSize: '1.4rem', fontWeight: 800 },
++    showAll: {
++      fontSize: 13,
++      fontWeight: 700,
++      color: '#b3b3b3',
++      textDecoration: 'none',
++      '&:hover': { color: '#fff', textDecoration: 'underline' },
++    },
++    row: {
++      display: 'flex',
++      gap: 16,
++      overflowX: 'auto',
++      paddingBottom: 8,
++      scrollSnapType: 'x proximity',
++      scrollbarWidth: 'thin',
++    },
++    card: {
++      position: 'relative',
++      flex: '0 0 172px',
++      padding: 12,
++      borderRadius: 8,
++      background: '#181818',
++      color: 'inherit',
++      textDecoration: 'none',
++      scrollSnapAlign: 'start',
++      transition: 'background .2s',
++      '&:hover': { background: '#282828' },
++      '&:hover $play': { opacity: 1, transform: 'none' },
++    },
++    cover: {
++      width: '100%',
++      aspectRatio: '1 / 1',
++      objectFit: 'cover',
++      borderRadius: 6,
++      background: '#282828',
++      boxShadow: '0 8px 24px rgba(0,0,0,.5)',
++      display: 'block',
++    },
++    play: {
++      position: 'absolute',
++      right: 20,
++      top: 'calc(12px + (172px - 24px) - 52px)',
++      width: 44,
++      height: 44,
++      background: '#1ed760',
++      color: '#000',
++      opacity: 0,
++      transform: 'translateY(8px)',
++      transition: 'all .25s',
++      boxShadow: '0 8px 8px rgba(0,0,0,.3)',
++      '&:hover': { background: '#3be477', transform: 'scale(1.06)' },
++    },
++    name: {
++      marginTop: 12,
++      fontWeight: 700,
++      fontSize: 14,
++      whiteSpace: 'nowrap',
++      overflow: 'hidden',
++      textOverflow: 'ellipsis',
++    },
++    sub: {
++      marginTop: 4,
++      fontSize: 13,
++      color: '#b3b3b3',
++      whiteSpace: 'nowrap',
++      overflow: 'hidden',
++      textOverflow: 'ellipsis',
++    },
++    artistCover: { borderRadius: '50%' },
++    artistCard: { textAlign: 'center' },
++  }),
++  { name: 'NDDiscover' },
++)
++
++const greeting = () => {
++  const h = new Date().getHours()
++  if (h < 5) return 'Still up?'
++  if (h < 12) return 'Good morning'
++  if (h < 18) return 'Good afternoon'
++  return 'Good evening'
++}
++
++const usePlayAlbum = () => {
++  const dataProvider = useDataProvider()
++  const dispatch = useDispatch()
++  return (record) =>
++    dataProvider
++      .getList('song', {
++        pagination: { page: 1, perPage: -1 },
++        sort: { field: 'album', order: 'ASC' },
++        filter: { album_id: record.id },
++      })
++      .then((res) => {
++        const data = res.data.reduce((a, c) => ({ ...a, [c.id]: c }), {})
++        dispatch(
++          playTracks(
++            data,
++            res.data.map((r) => r.id),
++          ),
++        )
++      })
++}
++
++const PlayFab = ({ className, onPlay }) => (
++  <IconButton
++    className={className}
++    aria-label="play"
++    onClick={(e) => {
++      e.preventDefault()
++      e.stopPropagation()
++      onPlay()
++    }}
++  >
++    <PlayArrowIcon />
++  </IconButton>
++)
++
++const AlbumCard = ({ record, classes, onPlay }) => (
++  <Link to={`/album/${record.id}/show`} className={classes.card}>
++    <img
++      className={classes.cover}
++      src={subsonic.getCoverArtUrl(record, 300)}
++      alt=""
++      loading="lazy"
++    />
++    <PlayFab className={classes.play} onPlay={() => onPlay(record)} />
++    <div className={classes.name}>{record.name}</div>
++    <div className={classes.sub}>
++      {[record.maxYear || record.minYear, record.albumArtist]
++        .filter(Boolean)
++        .join(' • ')}
++    </div>
++  </Link>
++)
++
++const ArtistCard = ({ record, classes }) => (
++  <Link
++    to={`/artist/${record.id}/show`}
++    className={`${classes.card} ${classes.artistCard}`}
++  >
++    <img
++      className={`${classes.cover} ${classes.artistCover}`}
++      src={subsonic.getCoverArtUrl(record, 300)}
++      alt=""
++      loading="lazy"
++    />
++    <div className={classes.name}>{record.name}</div>
++    <div className={classes.sub}>Artist</div>
++  </Link>
++)
++
++const Discover = () => {
++  const classes = useStyles()
++  const dataProvider = useDataProvider()
++  const playAlbum = usePlayAlbum()
++  const [shelves, setShelves] = useState({})
++  const [artists, setArtists] = useState([])
++
++  useEffect(() => {
++    let alive = true
++    SHELVES.forEach((s) => {
++      dataProvider
++        .getList('album', {
++          pagination: { page: 1, perPage: 18 },
++          sort: { field: s.sort, order: s.order },
++          filter: s.filter,
++        })
++        .then(
++          (res) => alive && setShelves((p) => ({ ...p, [s.key]: res.data })),
++        )
++        .catch(() => alive && setShelves((p) => ({ ...p, [s.key]: [] })))
++    })
++    dataProvider
++      .getList('artist', {
++        pagination: { page: 1, perPage: 18 },
++        sort: { field: 'random', order: 'ASC' },
++        filter: {},
++      })
++      .then((res) => alive && setArtists(res.data))
++      .catch(() => {})
++    return () => {
++      alive = false
++    }
++  }, [dataProvider])
++
++  const quick = (
++    shelves.recentlyPlayed?.length
++      ? shelves.recentlyPlayed
++      : shelves.recentlyAdded || []
++  ).slice(0, 8)
++
++  return (
++    <div className={classes.root} id="discover-page">
++      <Typography className={classes.hello} component="h1">
++        {greeting()}
++      </Typography>
++      <div className={classes.quick}>
++        {quick.map((al) => (
++          <Link
++            key={al.id}
++            to={`/album/${al.id}/show`}
++            className={classes.quickItem}
++          >
++            <img
++              className={classes.quickImg}
++              src={subsonic.getCoverArtUrl(al, 120)}
++              alt=""
++            />
++            <span className={classes.quickName}>{al.name}</span>
++            <PlayFab
++              className={classes.quickPlay}
++              onPlay={() => playAlbum(al)}
++            />
++          </Link>
++        ))}
++      </div>
++
++      {SHELVES.map((s) => {
++        const list = shelves[s.key]
++        if (!list || list.length === 0) return null
++        return (
++          <section key={s.key}>
++            <div className={classes.shelfHead}>
++              <Typography className={classes.shelfTitle} component="h2">
++                {s.title}
++              </Typography>
++              <Link to={`/album/${s.key}`} className={classes.showAll}>
++                Show all
++              </Link>
++            </div>
++            <div className={classes.row}>
++              {list.map((al) => (
++                <AlbumCard
++                  key={al.id}
++                  record={al}
++                  classes={classes}
++                  onPlay={playAlbum}
++                />
++              ))}
++            </div>
++          </section>
++        )
++      })}
++
++      {artists.length > 0 && (
++        <section>
++          <div className={classes.shelfHead}>
++            <Typography className={classes.shelfTitle} component="h2">
++              Artists to explore
++            </Typography>
++            <Link to="/artist" className={classes.showAll}>
++              Show all
++            </Link>
++          </div>
++          <div className={classes.row}>
++            {artists.map((ar) => (
++              <ArtistCard key={ar.id} record={ar} classes={classes} />
++            ))}
++          </div>
++        </section>
++      )}
++    </div>
++  )
++}
++
++export default Discover
+diff --git a/ui/src/layout/Layout.jsx b/ui/src/layout/Layout.jsx
+index 44cf9b4..4721945 100644
+--- a/ui/src/layout/Layout.jsx
++++ b/ui/src/layout/Layout.jsx
+@@ -8,6 +8,7 @@ import AppBar from './AppBar'
+ import Notification from './Notification'
+ import useCurrentTheme from '../themes/useCurrentTheme'
+ import { useSearchRefocus } from '../common'
++import NowPlaying from '../audioplayer/NowPlaying'
+ 
+ const useStyles = makeStyles({
+   root: { paddingBottom: (props) => (props.addPadding ? '80px' : 0) },
+@@ -26,6 +27,7 @@ const Layout = (props) => {
+ 
+   return (
+     <HotKeys handlers={keyHandlers}>
++      <NowPlaying />
+       <RALayout
+         {...props}
+         className={classes.root}
+diff --git a/ui/src/layout/Menu.jsx b/ui/src/layout/Menu.jsx
+index 45f40b2..94e6ce4 100644
+--- a/ui/src/layout/Menu.jsx
++++ b/ui/src/layout/Menu.jsx
+@@ -3,6 +3,7 @@ import { useSelector } from 'react-redux'
+ import { Divider, makeStyles } from '@material-ui/core'
+ import clsx from 'clsx'
+ import { useTranslate, MenuItemLink, getResources } from 'react-admin'
++import HomeIcon from '@material-ui/icons/Home'
+ import ViewListIcon from '@material-ui/icons/ViewList'
+ import AlbumIcon from '@material-ui/icons/Album'
+ import SubMenu from './SubMenu'
+@@ -12,27 +13,32 @@ import PlaylistsSubMenu from './PlaylistsSubMenu'
+ import LibrarySelector from '../common/LibrarySelector'
+ import config from '../config'
+ 
+-const useStyles = makeStyles((theme) => ({
+-  root: {
+-    marginTop: theme.spacing(1),
+-    marginBottom: theme.spacing(1),
+-    transition: theme.transitions.create('width', {
+-      easing: theme.transitions.easing.sharp,
+-      duration: theme.transitions.duration.leavingScreen,
+-    }),
+-    paddingBottom: (props) => (props.addPadding ? '80px' : '20px'),
++const useStyles = makeStyles(
++  (theme) => ({
++    root: {
++      marginTop: theme.spacing(1),
++      marginBottom: theme.spacing(1),
++      transition: theme.transitions.create('width', {
++        easing: theme.transitions.easing.sharp,
++        duration: theme.transitions.duration.leavingScreen,
++      }),
++      paddingBottom: (props) => (props.addPadding ? '80px' : '20px'),
++    },
++    open: {
++      width: 240,
++    },
++    closed: {
++      width: 55,
++    },
++    active: {
++      color: theme.palette.text.primary,
++      fontWeight: 'bold',
++    },
++  }),
++  {
++    name: 'NDMenu',
+   },
+-  open: {
+-    width: 240,
+-  },
+-  closed: {
+-    width: 55,
+-  },
+-  active: {
+-    color: theme.palette.text.primary,
+-    fontWeight: 'bold',
+-  },
+-}))
++)
+ 
+ const translatedResourceName = (resource, translate) =>
+   translate(`resources.${resource.name}.name`, {
+@@ -113,6 +119,15 @@ const Menu = ({ dense = false }) => {
+       })}
+     >
+       {open && <LibrarySelector />}
++      <MenuItemLink
++        to="/"
++        exact
++        activeClassName={classes.active}
++        primaryText="Discover"
++        leftIcon={<HomeIcon />}
++        sidebarIsOpen={open}
++        dense={dense}
++      />
+       <SubMenu
+         handleToggle={() => handleToggle('menuAlbumList')}
+         isOpen={state.menuAlbumList}
+diff --git a/ui/src/reducers/playerReducer.js b/ui/src/reducers/playerReducer.js
+index d6ab748..f2cc770 100644
+--- a/ui/src/reducers/playerReducer.js
++++ b/ui/src/reducers/playerReducer.js
+@@ -12,6 +12,7 @@ import {
+   PLAYER_SYNC_QUEUE,
+   PLAYER_SET_MODE,
+   PLAYER_REFRESH_QUEUE,
++  PLAYER_REORDER_QUEUE,
+ } from '../actions'
+ import config from '../config'
+ 
+@@ -113,6 +114,7 @@ const reducePlayTracks = (state, { data, id }) => {
+     queue,
+     playIndex,
+     clear: true,
++    autoPlay: undefined,
+   }
+ }
+ 
+@@ -122,6 +124,7 @@ const reduceSetTrack = (state, { data }) => {
+     queue: [mapToAudioLists(data)],
+     playIndex: 0,
+     clear: true,
++    autoPlay: undefined,
+   }
+ }
+ 
+@@ -229,6 +232,10 @@ export const playerReducer = (previousState = initialState, payload) => {
+       return reduceCurrent(previousState, payload)
+     case PLAYER_SET_MODE:
+       return reduceMode(previousState, payload)
++    case PLAYER_REORDER_QUEUE: {
++      const { queue, playIndex, autoPlay } = payload.data
++      return { ...previousState, queue, playIndex, autoPlay, clear: true }
++    }
+     case PLAYER_REFRESH_QUEUE: {
+       const resolvedUrls = payload.data || {}
+       return {
+diff --git a/ui/src/themes/gpmGlassDark.css.js b/ui/src/themes/gpmGlassDark.css.js
+new file mode 100644
+index 0000000..2d0c8c9
+--- /dev/null
++++ b/ui/src/themes/gpmGlassDark.css.js
+@@ -0,0 +1,58 @@
++const stylesheet = `
++.react-jinke-music-player-main .music-player-panel .panel-content {
++  background: linear-gradient(135deg, #101217 0%, #171a22 52%, #11131a 100%);
++  border: 1px solid rgba(151, 71, 255, 0.35);
++  border-radius: 18px;
++  backdrop-filter: blur(14px) saturate(1.15);
++  -webkit-backdrop-filter: blur(14px) saturate(1.15);
++}
++
++.react-jinke-music-player-main .music-player-panel .panel-content .img-rotate {
++  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(122, 255, 146, 0.2);
++}
++
++.react-jinke-music-player-main .music-player-panel .panel-content .rc-slider-track,
++.react-jinke-music-player-mobile-progress .rc-slider-track {
++  background: linear-gradient(90deg, #9d4dff 0%, #6bff94 100%);
++}
++
++.react-jinke-music-player-main .music-player-panel .panel-content .rc-slider-handle,
++.react-jinke-music-player-mobile-progress .rc-slider-handle {
++  background: #f8f8f8;
++  border: 2px solid #6bff94;
++}
++
++.react-jinke-music-player-main .music-player-panel .audio-lists-panel {
++  background: rgba(10, 12, 16, 0.78);
++  border-left: 1px solid rgba(151, 71, 255, 0.35);
++}
++
++.react-jinke-music-player-main .music-player-panel .audio-lists-panel .audio-item.playing {
++  background: rgba(151, 71, 255, 0.2);
++}
++
++.react-jinke-music-player-main .music-player-controller {
++  color: #6bff94;
++  border-color: rgba(107, 255, 148, 0.55);
++}
++
++.react-jinke-music-player-main .music-player-controller.music-player-playing:before {
++  border-color: rgba(107, 255, 148, 0.3);
++}
++
++.react-jinke-music-player-main svg:hover {
++  color: #9d4dff;
++}
++
++@media (min-width: 1024px) {
++  .react-jinke-music-player-main .music-player-panel {
++    width: min(1200px, 94vw) !important;
++    max-height: min(860px, calc(100vh - 48px)) !important;
++    top: 24px !important;
++    left: 50% !important;
++    transform: translateX(-50%) !important;
++  }
++}
++`
++
++export default stylesheet
+diff --git a/ui/src/themes/gpmGlassDark.js b/ui/src/themes/gpmGlassDark.js
+new file mode 100644
+index 0000000..f3c58f4
+--- /dev/null
++++ b/ui/src/themes/gpmGlassDark.js
+@@ -0,0 +1,254 @@
++import stylesheet from './gpmGlassDark.css.js'
++
++const colors = {
++  purple: '#9747ff',
++  green: '#6bff94',
++  black: '#06070a',
++  charcoal: '#151821',
++  charcoalSoft: '#1f2431',
++  white: '#f6f7fb',
++  grayText: '#b7bdc9',
++}
++
++const musicListActions = {
++  padding: '1rem 0',
++  alignItems: 'center',
++  '@global': {
++    button: {
++      border: '1px solid transparent',
++      backgroundColor: 'inherit',
++      color: colors.grayText,
++      '&:hover': {
++        border: `1px solid ${colors.white}`,
++        backgroundColor: 'inherit !important',
++      },
++    },
++    'button:first-child:not(:only-child)': {
++      transform: 'scale(1.6)',
++      margin: '1.1rem',
++      minWidth: 0,
++      padding: 5,
++      transition: 'transform .3s ease',
++      background: `linear-gradient(130deg, ${colors.purple}, ${colors.green})`,
++      color: colors.black,
++      borderRadius: 999,
++      border: 0,
++      '&:hover': {
++        transform: 'scale(1.7)',
++      },
++    },
++    'button:first-child>span:first-child>span': {
++      display: 'none',
++    },
++  },
++}
++
++export default {
++  themeName: 'GPM Glass Dark',
++  typography: {
++    fontFamily:
++      '"Unbounded Variable", "Avenir Next", "Segoe UI", sans-serif',
++    h5: {
++      fontWeight: 560,
++      letterSpacing: '0.01em',
++    },
++    h6: {
++      fontWeight: 520,
++      letterSpacing: '0.02em',
++    },
++  },
++  palette: {
++    primary: {
++      light: '#b084ff',
++      main: colors.purple,
++      dark: '#6d2ec5',
++      contrastText: colors.white,
++    },
++    secondary: {
++      light: '#8cffae',
++      main: colors.green,
++      dark: '#2db55a',
++      contrastText: colors.black,
++    },
++    background: {
++      default: '#0d1016',
++      paper: colors.charcoal,
++    },
++    text: {
++      primary: colors.white,
++      secondary: colors.grayText,
++    },
++    type: 'dark',
++  },
++  overrides: {
++    NDAppBar: {
++      root: {
++        color: '#d7deea',
++      },
++      active: {
++        color: '#f6f7fb',
++      },
++      icon: {
++        minWidth: 34,
++      },
++    },
++    NDMenu: {
++      root: {
++        marginTop: 0,
++        marginBottom: 0,
++        paddingTop: 8,
++      },
++      open: {
++        width: 262,
++      },
++      closed: {
++        width: 62,
++      },
++      active: {
++        color: '#f6f7fb',
++        fontWeight: 650,
++      },
++    },
++    NDSubMenu: {
++      icon: {
++        minWidth: 40,
++      },
++      menuHeader: {
++        borderRadius: 12,
++        margin: '2px 8px',
++      },
++      headerText: {
++        letterSpacing: '0.01em',
++      },
++      sidebarIsOpen: {
++        '& a': {
++          paddingLeft: 34,
++          borderRadius: 10,
++          margin: '2px 8px',
++        },
++      },
++      sidebarIsClosed: {
++        '& a': {
++          borderRadius: 10,
++          margin: '2px 8px',
++        },
++      },
++    },
++    MuiAppBar: {
++      positionFixed: {
++        background:
++          'linear-gradient(90deg, rgba(9,11,15,0.92), rgba(21,24,33,0.84)) !important',
++        backdropFilter: 'blur(8px)',
++        boxShadow: 'none',
++        borderBottom: '1px solid rgba(151, 71, 255, 0.3)',
++      },
++    },
++    MuiDrawer: {
++      root: {
++        background: 'linear-gradient(180deg, #0b0d12 0%, #141823 100%)',
++      },
++      paper: {
++        borderRight: '1px solid rgba(151, 71, 255, 0.28)',
++      },
++    },
++    MuiButton: {
++      root: {
++        borderRadius: 14,
++      },
++    },
++    MuiMenuItem: {
++      root: {
++        borderRadius: 10,
++      },
++    },
++    MuiListItemIcon: {
++      root: {
++        color: '#b7bdc9',
++        minWidth: 38,
++      },
++    },
++    MuiTypography: {
++      colorTextSecondary: {
++        color: '#b7bdc9',
++      },
++    },
++    MuiCard: {
++      root: {
++        background: 'rgba(18, 21, 30, 0.7)',
++        border: '1px solid rgba(151, 71, 255, 0.24)',
++        backdropFilter: 'blur(8px)',
++      },
++    },
++    MuiTableRow: {
++      root: {
++        borderRadius: 10,
++        '&:hover': {
++          backgroundColor: 'rgba(151, 71, 255, 0.12) !important',
++        },
++      },
++    },
++    MuiInputBase: {
++      root: {
++        borderRadius: 999,
++      },
++    },
++    MuiTableCell: {
++      root: {
++        borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
++      },
++    },
++    NDMobileArtistDetails: {
++      bgContainer: {
++        background:
++          'linear-gradient(to bottom, rgba(23, 26, 34, 0.55), rgb(13 16 22))!important',
++      },
++    },
++    NDAlbumShow: {
++      albumActions: musicListActions,
++    },
++    NDPlaylistShow: {
++      playlistActions: musicListActions,
++    },
++    RaLayout: {
++      content: {
++        padding: '0 !important',
++        background:
++          'radial-gradient(circle at top right, rgba(151, 71, 255, 0.2), transparent 42%), linear-gradient(180deg, #0d1016 0%, #131722 100%)',
++      },
++    },
++    RaSidebar: {
++      fixed: {
++        backdropFilter: 'blur(8px)',
++      },
++    },
++    RaList: {
++      content: {
++        backgroundColor: 'inherit',
++      },
++    },
++    RaSearchInput: {
++      input: {
++        '& .MuiInputBase-root': {
++          backgroundColor: 'rgba(246, 247, 251, 0.92) !important',
++          color: '#0d1016',
++        },
++      },
++    },
++    NDLogin: {
++      card: {
++        backgroundColor: 'rgba(18, 21, 30, 0.8)',
++        border: '1px solid rgba(151, 71, 255, 0.26)',
++      },
++      systemNameLink: {
++        color: colors.white,
++      },
++      welcome: {
++        color: colors.white,
++      },
++    },
++  },
++  player: {
++    theme: 'dark',
++    stylesheet,
++  },
++}
+diff --git a/ui/src/themes/gpmGlassLight.css.js b/ui/src/themes/gpmGlassLight.css.js
+new file mode 100644
+index 0000000..10e0b37
+--- /dev/null
++++ b/ui/src/themes/gpmGlassLight.css.js
+@@ -0,0 +1,58 @@
++const stylesheet = `
++.react-jinke-music-player-main .music-player-panel .panel-content {
++  background: linear-gradient(135deg, rgba(252, 252, 255, 0.95) 0%, rgba(238, 245, 246, 0.9) 100%);
++  border: 1px solid rgba(119, 66, 200, 0.24);
++  border-radius: 18px;
++  backdrop-filter: blur(14px) saturate(1.1);
++  -webkit-backdrop-filter: blur(14px) saturate(1.1);
++}
++
++.react-jinke-music-player-main .music-player-panel .panel-content .img-rotate {
++  box-shadow: 0 14px 28px rgba(17, 18, 24, 0.25), 0 0 0 2px rgba(79, 164, 102, 0.22);
++}
++
++.react-jinke-music-player-main .music-player-panel .panel-content .rc-slider-track,
++.react-jinke-music-player-mobile-progress .rc-slider-track {
++  background: linear-gradient(90deg, #8357dd 0%, #4fa466 100%);
++}
++
++.react-jinke-music-player-main .music-player-panel .panel-content .rc-slider-handle,
++.react-jinke-music-player-mobile-progress .rc-slider-handle {
++  background: #151515;
++  border: 2px solid #4fa466;
++}
++
++.react-jinke-music-player-main .music-player-panel .audio-lists-panel {
++  background: rgba(248, 250, 252, 0.84);
++  border-left: 1px solid rgba(119, 66, 200, 0.2);
++}
++
++.react-jinke-music-player-main .music-player-panel .audio-lists-panel .audio-item.playing {
++  background: rgba(131, 87, 221, 0.14);
++}
++
++.react-jinke-music-player-main .music-player-controller {
++  color: #4fa466;
++  border-color: rgba(79, 164, 102, 0.5);
++}
++
++.react-jinke-music-player-main .music-player-controller.music-player-playing:before {
++  border-color: rgba(79, 164, 102, 0.28);
++}
++
++.react-jinke-music-player-main svg:hover {
++  color: #8357dd;
++}
++
++@media (min-width: 1024px) {
++  .react-jinke-music-player-main .music-player-panel {
++    width: min(1200px, 94vw) !important;
++    max-height: min(860px, calc(100vh - 48px)) !important;
++    top: 24px !important;
++    left: 50% !important;
++    transform: translateX(-50%) !important;
++  }
++}
++`
++
++export default stylesheet
+diff --git a/ui/src/themes/gpmGlassLight.js b/ui/src/themes/gpmGlassLight.js
+new file mode 100644
+index 0000000..d5fcc72
+--- /dev/null
++++ b/ui/src/themes/gpmGlassLight.js
+@@ -0,0 +1,255 @@
++import stylesheet from './gpmGlassLight.css.js'
++
++const colors = {
++  purple: '#7e57c8',
++  green: '#4fa466',
++  black: '#0d1016',
++  darkGray: '#2f3642',
++  white: '#ffffff',
++  paper: '#f7f8fb',
++  text: '#1a1f2b',
++  textMuted: '#505b72',
++}
++
++const musicListActions = {
++  padding: '1rem 0',
++  alignItems: 'center',
++  '@global': {
++    button: {
++      border: '1px solid transparent',
++      backgroundColor: 'inherit',
++      color: colors.textMuted,
++      '&:hover': {
++        border: `1px solid ${colors.darkGray}`,
++        backgroundColor: 'inherit !important',
++      },
++    },
++    'button:first-child:not(:only-child)': {
++      transform: 'scale(1.6)',
++      margin: '1.1rem',
++      minWidth: 0,
++      padding: 5,
++      transition: 'transform .3s ease',
++      background: `linear-gradient(130deg, ${colors.purple}, ${colors.green})`,
++      color: colors.white,
++      borderRadius: 999,
++      border: 0,
++      '&:hover': {
++        transform: 'scale(1.7)',
++      },
++    },
++    'button:first-child>span:first-child>span': {
++      display: 'none',
++    },
++  },
++}
++
++export default {
++  themeName: 'GPM Glass Light',
++  typography: {
++    fontFamily:
++      '"Unbounded Variable", "Avenir Next", "Segoe UI", sans-serif',
++    h5: {
++      fontWeight: 560,
++      letterSpacing: '0.01em',
++    },
++    h6: {
++      fontWeight: 520,
++      letterSpacing: '0.02em',
++    },
++  },
++  palette: {
++    primary: {
++      light: '#aa8ce1',
++      main: colors.purple,
++      dark: '#5d3e9f',
++      contrastText: colors.white,
++    },
++    secondary: {
++      light: '#77c291',
++      main: colors.green,
++      dark: '#3d8755',
++      contrastText: colors.white,
++    },
++    background: {
++      default: '#eef1f6',
++      paper: colors.paper,
++    },
++    text: {
++      primary: colors.text,
++      secondary: colors.textMuted,
++    },
++    type: 'light',
++  },
++  overrides: {
++    NDAppBar: {
++      root: {
++        color: '#5b6477',
++      },
++      active: {
++        color: '#1a1f2b',
++      },
++      icon: {
++        minWidth: 34,
++      },
++    },
++    NDMenu: {
++      root: {
++        marginTop: 0,
++        marginBottom: 0,
++        paddingTop: 8,
++      },
++      open: {
++        width: 262,
++      },
++      closed: {
++        width: 62,
++      },
++      active: {
++        color: '#1a1f2b',
++        fontWeight: 650,
++      },
++    },
++    NDSubMenu: {
++      icon: {
++        minWidth: 40,
++      },
++      menuHeader: {
++        borderRadius: 12,
++        margin: '2px 8px',
++      },
++      headerText: {
++        letterSpacing: '0.01em',
++      },
++      sidebarIsOpen: {
++        '& a': {
++          paddingLeft: 34,
++          borderRadius: 10,
++          margin: '2px 8px',
++        },
++      },
++      sidebarIsClosed: {
++        '& a': {
++          borderRadius: 10,
++          margin: '2px 8px',
++        },
++      },
++    },
++    MuiAppBar: {
++      positionFixed: {
++        background:
++          'linear-gradient(90deg, rgba(255,255,255,0.94), rgba(244,247,252,0.9)) !important',
++        backdropFilter: 'blur(8px)',
++        boxShadow: 'none',
++        borderBottom: '1px solid rgba(126, 87, 200, 0.2)',
++      },
++    },
++    MuiDrawer: {
++      root: {
++        background: 'linear-gradient(180deg, #f4f7fc 0%, #e8edf5 100%)',
++      },
++      paper: {
++        borderRight: '1px solid rgba(126, 87, 200, 0.2)',
++      },
++    },
++    MuiButton: {
++      root: {
++        borderRadius: 14,
++      },
++    },
++    MuiMenuItem: {
++      root: {
++        borderRadius: 10,
++      },
++    },
++    MuiListItemIcon: {
++      root: {
++        color: '#505b72',
++        minWidth: 38,
++      },
++    },
++    MuiTypography: {
++      colorTextSecondary: {
++        color: '#505b72',
++      },
++    },
++    MuiCard: {
++      root: {
++        background: 'rgba(255, 255, 255, 0.74)',
++        border: '1px solid rgba(126, 87, 200, 0.18)',
++        backdropFilter: 'blur(8px)',
++      },
++    },
++    MuiTableRow: {
++      root: {
++        borderRadius: 10,
++        '&:hover': {
++          backgroundColor: 'rgba(126, 87, 200, 0.08) !important',
++        },
++      },
++    },
++    MuiInputBase: {
++      root: {
++        borderRadius: 999,
++      },
++    },
++    MuiTableCell: {
++      root: {
++        borderBottom: '1px solid rgba(26, 31, 43, 0.1)',
++      },
++    },
++    NDMobileArtistDetails: {
++      bgContainer: {
++        background:
++          'linear-gradient(to bottom, rgba(245, 248, 252, 0.5), rgb(238 241 246))!important',
++      },
++    },
++    NDAlbumShow: {
++      albumActions: musicListActions,
++    },
++    NDPlaylistShow: {
++      playlistActions: musicListActions,
++    },
++    RaLayout: {
++      content: {
++        padding: '0 !important',
++        background:
++          'radial-gradient(circle at top right, rgba(126, 87, 200, 0.12), transparent 42%), linear-gradient(180deg, #eef1f6 0%, #e5eaf2 100%)',
++      },
++    },
++    RaSidebar: {
++      fixed: {
++        backdropFilter: 'blur(8px)',
++      },
++    },
++    RaList: {
++      content: {
++        backgroundColor: 'inherit',
++      },
++    },
++    RaSearchInput: {
++      input: {
++        '& .MuiInputBase-root': {
++          backgroundColor: 'rgba(255, 255, 255, 0.92) !important',
++          color: '#1a1f2b',
++        },
++      },
++    },
++    NDLogin: {
++      card: {
++        backgroundColor: 'rgba(255, 255, 255, 0.82)',
++        border: '1px solid rgba(126, 87, 200, 0.2)',
++      },
++      systemNameLink: {
++        color: colors.purple,
++      },
++      welcome: {
++        color: colors.black,
++      },
++    },
++  },
++  player: {
++    theme: 'light',
++    stylesheet,
++  },
++}
+diff --git a/ui/src/themes/index.js b/ui/src/themes/index.js
+index f79a6a9..3828650 100644
+--- a/ui/src/themes/index.js
++++ b/ui/src/themes/index.js
+@@ -11,6 +11,9 @@ import GruvboxDarkTheme from './gruvboxDark'
+ import CatppuccinMacchiatoTheme from './catppuccinMacchiato'
+ import CatppuccinLatteTheme from './catppuccinLatte'
+ import DraculaTheme from './dracula'
++import GPMGlassDarkTheme from './gpmGlassDark'
++import GPMGlassLightTheme from './gpmGlassLight'
++import MillitopSpotifyTheme from './millitopSpotify'
+ import NuclearTheme from './nuclear'
+ import NutballTheme from './nutball'
+ import AmusicTheme from './amusic'
+@@ -33,6 +36,9 @@ export default {
+   DraculaTheme,
+   ElectricPurpleTheme,
+   ExtraDarkTheme,
++  GPMGlassDarkTheme,
++  GPMGlassLightTheme,
++  MillitopSpotifyTheme,
+   GreenTheme,
+   GruvboxDarkTheme,
+   LigeraTheme,
+diff --git a/ui/src/themes/millitopSpotify.css.js b/ui/src/themes/millitopSpotify.css.js
+new file mode 100644
+index 0000000..22f050c
+--- /dev/null
++++ b/ui/src/themes/millitopSpotify.css.js
+@@ -0,0 +1,161 @@
++const stylesheet = `
++.react-jinke-music-player-main .music-player-panel .panel-content {
++  background: linear-gradient(135deg, #101217 0%, #171a22 52%, #11131a 100%);
++  border: 1px solid rgba(151, 71, 255, 0.35);
++  border-radius: 18px;
++  backdrop-filter: blur(14px) saturate(1.15);
++  -webkit-backdrop-filter: blur(14px) saturate(1.15);
++}
++
++.react-jinke-music-player-main .music-player-panel .panel-content .img-rotate {
++  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(122, 255, 146, 0.2);
++}
++
++.react-jinke-music-player-main .music-player-panel .panel-content .rc-slider-track,
++.react-jinke-music-player-mobile-progress .rc-slider-track {
++  background: linear-gradient(90deg, #9d4dff 0%, #6bff94 100%);
++}
++
++.react-jinke-music-player-main .music-player-panel .panel-content .rc-slider-handle,
++.react-jinke-music-player-mobile-progress .rc-slider-handle {
++  background: #f8f8f8;
++  border: 2px solid #6bff94;
++}
++
++.react-jinke-music-player-main .music-player-panel .audio-lists-panel {
++  background: rgba(10, 12, 16, 0.78);
++  border-left: 1px solid rgba(151, 71, 255, 0.35);
++}
++
++.react-jinke-music-player-main .music-player-panel .audio-lists-panel .audio-item.playing {
++  background: rgba(151, 71, 255, 0.2);
++}
++
++.react-jinke-music-player-main .music-player-controller {
++  color: #6bff94;
++  border-color: rgba(107, 255, 148, 0.55);
++}
++
++.react-jinke-music-player-main .music-player-controller.music-player-playing:before {
++  border-color: rgba(107, 255, 148, 0.3);
++}
++
++.react-jinke-music-player-main svg:hover {
++  color: #9d4dff;
++}
++
++@media (min-width: 1024px) {
++  .react-jinke-music-player-main .music-player-panel {
++    width: min(1200px, 94vw) !important;
++    max-height: min(860px, calc(100vh - 48px)) !important;
++    top: 24px !important;
++    left: 50% !important;
++    transform: translateX(-50%) !important;
++  }
++}
++
++/* MILLITOP Spotify skin */
++/* ===== MILLITOP Spotify-style skin ===== */
++:root{--bg:#000;--panel:#121212;--card:#181818;--hover:rgba(255,255,255,.1);--line:rgba(255,255,255,.08);--text:#fff;--sub:#b3b3b3;--green:#1ed760;--green-d:#169c46}
++html,body,.layout{background:var(--bg)!important;color:var(--text)}
++body{font-family:"Inter","Avenir Next","Segoe UI",system-ui,sans-serif!important;-webkit-font-smoothing:antialiased}
++/* shell */
++header.MuiAppBar-root{background:transparent!important;box-shadow:none!important;border:0!important}
++header.MuiAppBar-root #react-admin-title{font-weight:800;font-size:1.05rem;letter-spacing:-.01em}
++main>.MuiDrawer-root .MuiDrawer-paper{background:var(--panel)!important;border:0!important;border-radius:10px;margin:8px 0 8px 8px;width:232px!important;height:calc(100vh - 64px)!important;position:sticky!important;top:56px;box-shadow:none!important}
++#main-content{background:linear-gradient(180deg,rgba(30,215,96,.20) 0,var(--panel) 380px)!important;border-radius:10px;margin:8px 8px 8px 0;border:0!important;min-height:calc(100vh - 64px)}
++/* sidebar items */
++.MuiDrawer-paper .MuiMenuItem-root{border-radius:8px;margin:0 8px;color:var(--sub);font-weight:600}
++.MuiDrawer-paper .MuiMenuItem-root:hover{color:#fff;background:transparent!important}
++.MuiDrawer-paper [class*="active"]{color:#fff!important}
++.MuiDrawer-paper .MuiListItemIcon-root{color:inherit}
++/* toolbar + search */
++.list-page>.MuiToolbar-root{background:transparent!important}
++.list-page .MuiInputBase-root:has(input[type="text"]),.list-page [class*="RaSearchInput"] .MuiInputBase-root{background:#242424!important;border-radius:500px!important;color:#fff!important;border:1px solid transparent}
++.list-page input{color:#fff!important}
++.list-page .MuiToolbar-root .MuiButton-root{color:var(--sub);font-weight:700}
++/* table */
++.MuiTable-root{border-collapse:separate;border-spacing:0 2px}
++.MuiTableContainer-root,.MuiPaper-root.MuiPaper-elevation1,.list-page .MuiPaper-root{background:transparent!important;box-shadow:none!important}
++.MuiTableHead-root .MuiTableCell-head{background:var(--panel)!important;color:var(--sub)!important;font-size:.72rem!important;font-weight:700;letter-spacing:.1em;text-transform:uppercase;border-bottom:1px solid var(--line)!important;position:sticky;top:48px;z-index:3}
++.MuiTableBody-root .MuiTableRow-root{background:transparent!important;transition:background .12s}
++.MuiTableBody-root .MuiTableCell-root{border:0!important;color:#fff;padding-top:8px;padding-bottom:8px}
++.MuiTableBody-root .MuiTableRow-root:hover{background:var(--hover)!important}
++.MuiTableBody-root .MuiTableRow-root:hover .MuiTableCell-root:first-child{border-radius:6px 0 0 6px}
++.MuiTableBody-root .MuiTableRow-root:hover .MuiTableCell-root:last-child{border-radius:0 6px 6px 0}
++.MuiTableBody-root a,.MuiTableBody-root a:visited{color:var(--sub)!important;text-decoration:none}
++.MuiTableBody-root a:hover{color:#fff!important;text-decoration:underline}
++.MuiTableBody-root .MuiChip-root,.MuiTableBody-root .MuiChip-outlined{background:transparent;border:1px solid rgba(255,255,255,.18);color:var(--sub);height:20px}
++.MuiTableCell-paddingCheckbox .MuiCheckbox-root{opacity:0;transition:opacity .12s}
++.MuiTableRow-root:hover .MuiCheckbox-root,.MuiTableRow-head .MuiCheckbox-root,.MuiCheckbox-root.Mui-checked{opacity:1}
++.MuiCheckbox-root{color:var(--sub)}.MuiCheckbox-colorSecondary.Mui-checked,.MuiCheckbox-colorPrimary.Mui-checked{color:var(--green)!important}
++/* buttons / sliders / accents */
++.MuiButton-textPrimary,.MuiLink-root{color:var(--green)}
++.rc-slider-track{background:#fff!important}.rc-slider-rail{background:#4d4d4d!important}
++.rc-slider-handle{background:#fff!important;border:0!important;opacity:0;transition:opacity .15s}
++.rc-slider:hover .rc-slider-handle{opacity:1}.rc-slider:hover .rc-slider-track{background:var(--green)!important}
++
++/* album cards */
++.MuiGridList-root{gap:0;padding:8px 12px}
++.MuiGridListTile-root{padding:8px!important}
++.MuiGridListTile-tile{background:var(--card);border-radius:8px;padding:14px;overflow:visible!important;transition:background .2s;height:auto!important;position:relative!important}
++.MuiGridListTile-tile:hover{background:#282828}
++.MuiGridListTile-tile img,.MuiGridListTile-tile [class*="cover"]{border-radius:6px!important;box-shadow:0 8px 24px rgba(0,0,0,.5)}
++.MuiGridListTileBar-root{background:transparent!important;position:static!important;height:auto!important;padding-top:10px}
++.MuiGridListTileBar-title{font-weight:700;font-size:1rem;color:#fff}
++.MuiGridListTileBar-subtitle{color:var(--sub)}
++/* album / playlist hero */
++#main-content>.MuiCard-root{background:transparent!important;box-shadow:none!important;border-radius:0}
++#main-content>.MuiCard-root img.MuiCardMedia-img{border-radius:6px!important;box-shadow:0 12px 40px rgba(0,0,0,.6)}
++#main-content>.MuiCard-root h5{font-size:3rem!important;font-weight:900!important;letter-spacing:-.03em;line-height:1.05}
++#main-content>.MuiCard-root h6,#main-content>.MuiCard-root .MuiTypography-body1{color:var(--sub)}
++#main-content>.MuiCard-root .MuiChip-root{background:rgba(255,255,255,.12);color:#fff}
++/* ===== player bar ===== */
++.react-jinke-music-player-main .music-player-panel{position:fixed!important;left:0!important;right:0!important;bottom:0!important;top:auto!important;width:100%!important;max-height:none!important;transform:none!important;border-radius:0!important;background:#000!important;border:0!important;border-top:1px solid var(--line)!important;padding:0!important;height:90px;z-index:1300}
++.react-jinke-music-player-main .music-player-panel .panel-content{display:grid!important;grid-template-columns:72px minmax(120px,1fr) minmax(320px,1.4fr) auto 110px auto auto auto auto;grid-template-rows:1fr 1fr;align-items:center;column-gap:10px;height:90px;padding:0 16px;background:#000!important;border:0!important;border-radius:0!important;backdrop-filter:none!important}
++.react-jinke-music-player-main .progress-bar-content,.react-jinke-music-player-main .player-content{display:contents!important}
++.react-jinke-music-player-main .img-content{grid-area:cover;width:56px!important;height:56px!important;border-radius:4px!important;animation:none!important;transform:none!important;box-shadow:0 4px 12px rgba(0,0,0,.5)!important;background-size:cover!important}
++.react-jinke-music-player-main .audio-title{grid-area:title;display:block!important;overflow:hidden;min-width:0}
++.react-jinke-music-player-main .audio-title .songTitle{color:#fff;font-weight:600}
++.react-jinke-music-player-main .audio-title a,.react-jinke-music-player-main .audio-title .songArtist,.react-jinke-music-player-main .audio-title .songAlbum{color:var(--sub)!important;font-size:.8rem}
++.react-jinke-music-player-main .player-content>span.group:first-child{grid-area:ctrl;display:flex;justify-content:center;align-items:center;gap:18px;align-self:start;margin-top:14px}
++.react-jinke-music-player-main .audio-main{grid-area:ctrl;display:flex;align-items:center;gap:8px;align-self:end;margin-bottom:14px;width:100%}
++.react-jinke-music-player-main .audio-main .progress-bar{flex:1}
++.react-jinke-music-player-main .current-time,.react-jinke-music-player-main .duration{color:var(--sub);font-size:.7rem;min-width:36px}
++.react-jinke-music-player-main .player-content>li.item{grid-area:tools;display:flex;gap:2px;list-style:none}
++.react-jinke-music-player-main .play-sounds{grid-area:vol}
++.react-jinke-music-player-main .loop-btn{grid-area:loop}.react-jinke-music-player-main .lyric-btn{grid-area:lyric}.react-jinke-music-player-main .audio-lists-btn{grid-area:queue}.react-jinke-music-player-main .hide-panel{grid-area:hide}.react-jinke-music-player-main .destroy-btn{display:none!important}
++.react-jinke-music-player-main svg{color:var(--sub)}.react-jinke-music-player-main svg:hover{color:#fff}
++.react-jinke-music-player-main .play-btn svg,.react-jinke-music-player-main .loading svg{color:#000!important}
++.react-jinke-music-player-main .audio-lists-panel{bottom:90px!important;top:56px!important;right:8px!important;border-radius:10px;background:var(--panel)!important;border:0!important}
++.react-jinke-music-player-main .loading-icon{background:#fff;border-radius:50%;width:36px;height:36px;display:grid!important;place-items:center;margin:0 4px}
++.react-jinke-music-player-main .loading-icon svg,.react-jinke-music-player-main .loading-icon .loading svg{color:#000!important;width:20px;height:20px}
++.react-jinke-music-player-main .prev-audio,.react-jinke-music-player-main .next-audio{display:grid;place-items:center}
++.react-jinke-music-player-main .player-content>span.group:first-child{align-self:center;margin-top:-26px}
++.react-jinke-music-player-main .audio-main{align-self:center;margin-top:46px;margin-bottom:0}
++.MuiTableHead-root .MuiTableCell-head{position:static}
++.MuiGridListTileBar-root{padding-top:6px}
++
++.react-jinke-music-player-main .img-content{grid-column:1;grid-row:1/3}
++.react-jinke-music-player-main .audio-title{grid-column:2;grid-row:1/3;align-self:center}
++.react-jinke-music-player-main .player-content>span.group:first-child{grid-column:3;grid-row:1;margin:0;align-self:end;justify-self:center}
++.react-jinke-music-player-main .audio-main{grid-column:3;grid-row:2;margin:0;align-self:start}
++.react-jinke-music-player-main .player-content>li.item{grid-column:4;grid-row:1/3}
++.react-jinke-music-player-main .play-sounds{grid-column:5;grid-row:1/3}
++.react-jinke-music-player-main .loop-btn{grid-column:6;grid-row:1/3}
++.react-jinke-music-player-main .lyric-btn{grid-column:7;grid-row:1/3}
++.react-jinke-music-player-main .audio-lists-btn{grid-column:8;grid-row:1/3}
++.react-jinke-music-player-main .hide-panel{grid-column:9;grid-row:1/3}
++.react-jinke-music-player-main .play-btn{background:#fff!important;border-radius:50%!important;width:36px!important;height:36px!important;display:grid!important;place-items:center;margin:0 6px;transition:transform .1s}
++.react-jinke-music-player-main .play-btn:hover{transform:scale(1.06)}
++.react-jinke-music-player-main .play-btn svg{width:20px;height:20px;color:#000!important}
++.react-jinke-music-player-main .player-content>span.group:first-child{display:flex!important;align-items:center;gap:14px}
++.react-jinke-music-player-main .play-btn>*,.react-jinke-music-player-main .play-btn *{background:transparent!important;box-shadow:none!important;color:#000!important;border:0!important}
++.react-jinke-music-player-main .play-btn>*{width:100%;height:100%;display:grid;place-items:center}
++#main-content>.MuiCard-root a,#main-content>.MuiCard-root a:visited{color:#fff!important;font-weight:700}
++#main-content a[href^="#/artist"]{color:#fff}
++.MuiTableBody-root .MuiTableRow-root.RaDatagrid-clickableRow:hover{cursor:pointer}
++
++`
++
++export default stylesheet
+diff --git a/ui/src/themes/millitopSpotify.js b/ui/src/themes/millitopSpotify.js
+new file mode 100644
+index 0000000..edd54bd
+--- /dev/null
++++ b/ui/src/themes/millitopSpotify.js
+@@ -0,0 +1,254 @@
++import stylesheet from './millitopSpotify.css.js'
++
++const colors = {
++  purple: '#9747ff',
++  green: '#6bff94',
++  black: '#06070a',
++  charcoal: '#151821',
++  charcoalSoft: '#1f2431',
++  white: '#f6f7fb',
++  grayText: '#b7bdc9',
++}
++
++const musicListActions = {
++  padding: '1rem 0',
++  alignItems: 'center',
++  '@global': {
++    button: {
++      border: '1px solid transparent',
++      backgroundColor: 'inherit',
++      color: colors.grayText,
++      '&:hover': {
++        border: `1px solid ${colors.white}`,
++        backgroundColor: 'inherit !important',
++      },
++    },
++    'button:first-child:not(:only-child)': {
++      transform: 'scale(1.6)',
++      margin: '1.1rem',
++      minWidth: 0,
++      padding: 5,
++      transition: 'transform .3s ease',
++      background: `linear-gradient(130deg, ${colors.purple}, ${colors.green})`,
++      color: colors.black,
++      borderRadius: 999,
++      border: 0,
++      '&:hover': {
++        transform: 'scale(1.7)',
++      },
++    },
++    'button:first-child>span:first-child>span': {
++      display: 'none',
++    },
++  },
++}
++
++export default {
++  themeName: 'MILLITOP Spotify',
++  typography: {
++    fontFamily:
++      '"Unbounded Variable", "Avenir Next", "Segoe UI", sans-serif',
++    h5: {
++      fontWeight: 560,
++      letterSpacing: '0.01em',
++    },
++    h6: {
++      fontWeight: 520,
++      letterSpacing: '0.02em',
++    },
++  },
++  palette: {
++    primary: {
++      light: '#b084ff',
++      main: colors.purple,
++      dark: '#6d2ec5',
++      contrastText: colors.white,
++    },
++    secondary: {
++      light: '#8cffae',
++      main: colors.green,
++      dark: '#2db55a',
++      contrastText: colors.black,
++    },
++    background: {
++      default: '#0d1016',
++      paper: colors.charcoal,
++    },
++    text: {
++      primary: colors.white,
++      secondary: colors.grayText,
++    },
++    type: 'dark',
++  },
++  overrides: {
++    NDAppBar: {
++      root: {
++        color: '#d7deea',
++      },
++      active: {
++        color: '#f6f7fb',
++      },
++      icon: {
++        minWidth: 34,
++      },
++    },
++    NDMenu: {
++      root: {
++        marginTop: 0,
++        marginBottom: 0,
++        paddingTop: 8,
++      },
++      open: {
++        width: 262,
++      },
++      closed: {
++        width: 62,
++      },
++      active: {
++        color: '#f6f7fb',
++        fontWeight: 650,
++      },
++    },
++    NDSubMenu: {
++      icon: {
++        minWidth: 40,
++      },
++      menuHeader: {
++        borderRadius: 12,
++        margin: '2px 8px',
++      },
++      headerText: {
++        letterSpacing: '0.01em',
++      },
++      sidebarIsOpen: {
++        '& a': {
++          paddingLeft: 34,
++          borderRadius: 10,
++          margin: '2px 8px',
++        },
++      },
++      sidebarIsClosed: {
++        '& a': {
++          borderRadius: 10,
++          margin: '2px 8px',
++        },
++      },
++    },
++    MuiAppBar: {
++      positionFixed: {
++        background:
++          'linear-gradient(90deg, rgba(9,11,15,0.92), rgba(21,24,33,0.84)) !important',
++        backdropFilter: 'blur(8px)',
++        boxShadow: 'none',
++        borderBottom: '1px solid rgba(151, 71, 255, 0.3)',
++      },
++    },
++    MuiDrawer: {
++      root: {
++        background: 'linear-gradient(180deg, #0b0d12 0%, #141823 100%)',
++      },
++      paper: {
++        borderRight: '1px solid rgba(151, 71, 255, 0.28)',
++      },
++    },
++    MuiButton: {
++      root: {
++        borderRadius: 14,
++      },
++    },
++    MuiMenuItem: {
++      root: {
++        borderRadius: 10,
++      },
++    },
++    MuiListItemIcon: {
++      root: {
++        color: '#b7bdc9',
++        minWidth: 38,
++      },
++    },
++    MuiTypography: {
++      colorTextSecondary: {
++        color: '#b7bdc9',
++      },
++    },
++    MuiCard: {
++      root: {
++        background: 'rgba(18, 21, 30, 0.7)',
++        border: '1px solid rgba(151, 71, 255, 0.24)',
++        backdropFilter: 'blur(8px)',
++      },
++    },
++    MuiTableRow: {
++      root: {
++        borderRadius: 10,
++        '&:hover': {
++          backgroundColor: 'rgba(151, 71, 255, 0.12) !important',
++        },
++      },
++    },
++    MuiInputBase: {
++      root: {
++        borderRadius: 999,
++      },
++    },
++    MuiTableCell: {
++      root: {
++        borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
++      },
++    },
++    NDMobileArtistDetails: {
++      bgContainer: {
++        background:
++          'linear-gradient(to bottom, rgba(23, 26, 34, 0.55), rgb(13 16 22))!important',
++      },
++    },
++    NDAlbumShow: {
++      albumActions: musicListActions,
++    },
++    NDPlaylistShow: {
++      playlistActions: musicListActions,
++    },
++    RaLayout: {
++      content: {
++        padding: '0 !important',
++        background:
++          'radial-gradient(circle at top right, rgba(151, 71, 255, 0.2), transparent 42%), linear-gradient(180deg, #0d1016 0%, #131722 100%)',
++      },
++    },
++    RaSidebar: {
++      fixed: {
++        backdropFilter: 'blur(8px)',
++      },
++    },
++    RaList: {
++      content: {
++        backgroundColor: 'inherit',
++      },
++    },
++    RaSearchInput: {
++      input: {
++        '& .MuiInputBase-root': {
++          backgroundColor: 'rgba(246, 247, 251, 0.92) !important',
++          color: '#0d1016',
++        },
++      },
++    },
++    NDLogin: {
++      card: {
++        backgroundColor: 'rgba(18, 21, 30, 0.8)',
++        border: '1px solid rgba(151, 71, 255, 0.26)',
++      },
++      systemNameLink: {
++        color: colors.white,
++      },
++      welcome: {
++        color: colors.white,
++      },
++    },
++  },
++  player: {
++    theme: 'dark',
++    stylesheet,
++  },
++}

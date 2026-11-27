@@ -1,5 +1,7 @@
 // ignore_for_file: deprecated_member_use, unnecessary_getters_setters
 
+import 'package:flutter/foundation.dart';
+import 'package:millitop_tv/services/web_proxy.dart';
 import 'watch_party_panel.dart';
 import 'dart:async';
 import 'dart:io';
@@ -1887,10 +1889,11 @@ class _MusicScreenState extends State<MusicScreen>
   }) async {
     String? mediaSource;
     final download = downloadIndex[track.id];
-    if (download != null && File(download.filePath).existsSync()) {
+    if (!kIsWeb && download != null && File(download.filePath).existsSync()) {
       mediaSource = Uri.file(download.filePath).toString();
     } else {
-      mediaSource = track.streamUrl;
+      final stream = track.streamUrl;
+      mediaSource = stream == null ? null : WebProxy.instance.media(stream);
     }
     if (mediaSource == null || mediaSource.trim().isEmpty) {
       if (mounted) {
@@ -4742,7 +4745,7 @@ class _MusicScreenState extends State<MusicScreen>
     if (entry == null) {
       return 'Source: Streamed • Remote';
     }
-    final exists = File(entry.filePath).existsSync();
+    final exists = !kIsWeb && File(entry.filePath).existsSync();
     final mb = entry.sizeBytes <= 0
         ? ''
         : ' • ${(entry.sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB';

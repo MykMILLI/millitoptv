@@ -6,7 +6,7 @@ set -euo pipefail
 STAGE="${1:?staging dir}"
 die(){ echo "ERROR: $*" >&2; exit 1; }
 ok(){ echo "OK: $*"; }
-for f in server/stream-proxy.mjs server/stream-proxy.test.mjs server/index.mjs.orig server/index.mjs.new Dockerfile.orig Dockerfile.new web-app/index.html; do
+for f in server/stream-proxy.mjs server/stream-proxy.test.mjs server/index.mjs.orig server/index.mjs.new server/dvr-routes.mjs.orig server/dvr-routes.mjs.new Dockerfile.orig Dockerfile.new web-app/index.html; do
   [[ -e "$STAGE/$f" ]] || die "staging is missing $f"
 done
 command -v docker >/dev/null || die "docker not found"
@@ -28,15 +28,17 @@ IFS=',' read -ra cfgs <<<"$CONFIGS"
 for cfg in "${cfgs[@]}"; do [[ -f "$cfg" ]] && COMPOSE+=(-f "$cfg"); done
 cd "$DASH"
 
-# The host copies must match the version these changes were made against.
-norm(){ tr -d '\r' <"$1"; }
-if ! diff -q <(norm server/index.mjs) <(norm "$STAGE/server/index.mjs.orig") >/dev/null; then
-  diff <(norm server/index.mjs) <(norm "$STAGE/server/index.mjs.orig") | head -40 || true
-  die "host server/index.mjs differs from the version this web build was based on. Nothing changed. Send me the diff above."
-fi
-if ! diff -q <(norm Dockerfile) <(norm "$STAGE/Dockerfile.orig") >/dev/null; then
-  die "host Dockerfile differs from the expected base. Nothing changed."
-fi
+# The host copies must match either the base version (first deploy) or the
+# version this script installed earlier (re-deploy).
+norm(){ tr -d '\r' <"$1" | sed -e '$a\'; }
+check_base(){ # host-file orig new
+  if diff -q <(norm "$1") <(norm "$2") >/dev/null || diff -q <(norm "$1") <(norm "$3") >/dev/null; then return 0; fi
+  diff <(norm "$1") <(norm "$2") | head -40 || true
+  die "host $1 matches neither the expected base nor the previously installed version. Nothing changed. Send me the diff above."
+}
+check_base server/index.mjs "$STAGE/server/index.mjs.orig" "$STAGE/server/index.mjs.new"
+check_base server/dvr-routes.mjs "$STAGE/server/dvr-routes.mjs.orig" "$STAGE/server/dvr-routes.mjs.new"
+check_base Dockerfile "$STAGE/Dockerfile.orig" "$STAGE/Dockerfile.new"
 
 # .env: the browser Origin must be allowed.
 PUBLIC="https://tvadmin.millitop.net"
@@ -57,6 +59,7 @@ rollback(){
 
 cp "$STAGE/server/stream-proxy.mjs" "$STAGE/server/stream-proxy.test.mjs" server/
 cp "$STAGE/server/index.mjs.new" server/index.mjs
+cp "$STAGE/server/dvr-routes.mjs.new" server/dvr-routes.mjs
 cp "$STAGE/Dockerfile.new" Dockerfile
 rm -rf web-app && mkdir web-app && cp -r "$STAGE/web-app/." web-app/
 ok "files installed"

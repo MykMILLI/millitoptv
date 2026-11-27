@@ -9,12 +9,16 @@ if (-not (Test-Path (Join-Path $dash 'web-app\index.html'))) { throw 'web-app\in
 $stage = Join-Path $env:TEMP ('mtv-web-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path "$stage\server" | Out-Null
 function Write-Lf($path, $text) { [IO.File]::WriteAllText($path, ($text -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding($false))) }
-Write-Lf "$stage\install-web-app.sh" (Get-Content -Raw (Join-Path $root 'tools\web-deploy\install-web-app.sh'))
-foreach ($f in 'stream-proxy.mjs', 'stream-proxy.test.mjs') { Write-Lf "$stage\server\$f" (Get-Content -Raw (Join-Path $dash "server\$f")) }
-Write-Lf "$stage\server\index.mjs.new" (Get-Content -Raw (Join-Path $dash 'server\index.mjs'))
-Write-Lf "$stage\Dockerfile.new" (Get-Content -Raw (Join-Path $dash 'Dockerfile'))
-Write-Lf "$stage\server\index.mjs.orig" ((git show "${BaseRef}:tmp_remote_dashboard/server/index.mjs") -join "`n")
-Write-Lf "$stage\Dockerfile.orig" ((git show "${BaseRef}:tmp_remote_dashboard/Dockerfile") -join "`n")
+function Read-Utf8($path) { [IO.File]::ReadAllText($path, (New-Object Text.UTF8Encoding($false))) }
+function Git-Raw($ref, $dest) { cmd /c "git show ${ref} > `"$dest`""; if ($LASTEXITCODE -ne 0) { throw "git show $ref failed" } }
+Write-Lf "$stage\install-web-app.sh" (Read-Utf8 (Join-Path $root 'tools\web-deploy\install-web-app.sh'))
+foreach ($f in 'stream-proxy.mjs', 'stream-proxy.test.mjs') { Write-Lf "$stage\server\$f" (Read-Utf8 (Join-Path $dash "server\$f")) }
+Write-Lf "$stage\server\index.mjs.new" (Read-Utf8 (Join-Path $dash 'server\index.mjs'))
+Write-Lf "$stage\Dockerfile.new" (Read-Utf8 (Join-Path $dash 'Dockerfile'))
+Git-Raw "${BaseRef}:tmp_remote_dashboard/server/index.mjs" "$stage\server\index.mjs.orig"
+Git-Raw "${BaseRef}:tmp_remote_dashboard/Dockerfile" "$stage\Dockerfile.orig"
+Write-Lf "$stage\server\dvr-routes.mjs.new" (Read-Utf8 (Join-Path $dash 'server\dvr-routes.mjs'))
+Git-Raw "${BaseRef}:tmp_remote_dashboard/server/dvr-routes.mjs" "$stage\server\dvr-routes.mjs.orig"
 Copy-Item -Recurse (Join-Path $dash 'web-app') "$stage\web-app"
 Remove-Item "$stage\web-app\README.md" -ErrorAction SilentlyContinue
 $tar = Join-Path $env:TEMP 'mtv-web-app.tgz'

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:convert';
 import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
 import 'package:millitop_tv/services/io_compat.dart';
@@ -18,10 +19,12 @@ class TubeDownloads {
     return id;
   }
   Future<String?> local(int profile, String id) async {
+    if (kIsWeb) return null; // Offline downloads need local files, which browsers don't have.
     final file = File(path.join((await _folder(profile)).path, '${_id(id)}.media'));
     return await file.exists() ? file.path : null;
   }
   Future<List<TubeVideo>> list(int profile) async {
+    if (kIsWeb) return []; // Offline downloads need local files, which browsers don't have.
     final folder = await _folder(profile);
     if (!await folder.exists()) return [];
     final values = <TubeVideo>[];
@@ -35,6 +38,7 @@ class TubeDownloads {
     return values;
   }
   Future<void> remove(int profile, String id) async {
+    if (kIsWeb) return; // Offline downloads need local files, which browsers don't have.
     final folder = await _folder(profile);
     for (final extension in ['.media', '.json']) {
       final file = File(path.join(folder.path, '${_id(id)}$extension'));
@@ -42,6 +46,7 @@ class TubeDownloads {
     }
   }
   Future<void> clearProfile(int profile) async {
+    if (kIsWeb) return; // Offline downloads need local files, which browsers don't have.
     final folder = await _folder(profile);
     if (!await folder.exists()) return;
     await for (final entry in folder.list()) {
@@ -51,6 +56,7 @@ class TubeDownloads {
   }
   Future<void> save(int profile, TubeVideo video, TubeStream stream,
       void Function(int bytes, int? total) progress) async {
+    if (kIsWeb) throw StateError('Offline downloads are not available in the browser.');
     if (stream.videoOnly) throw StateError('Offline download needs a combined audio/video stream.');
     final folder = await _folder(profile);
     await folder.create(recursive: true);

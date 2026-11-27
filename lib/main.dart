@@ -3,6 +3,7 @@ import 'screens/watch_party_panel.dart';
 import 'screens/overnight_window_guard.dart';
 import 'services/sleep_mode.dart';
 import 'services/web_proxy.dart';
+import 'services/web_update_checker.dart';
 import 'services/home_preferences.dart';
 import 'screens/sleep_mode_panel.dart';
 import 'screens/home_app_tiles.dart';
@@ -36,6 +37,7 @@ import 'services/platform_shortcuts_service.dart';
 import 'services/android_tv_platform.dart';
 import 'widgets/tv_input_scope.dart';
 import 'widgets/global_pip_overlay.dart';
+import 'widgets/home_hub_button.dart';
 import 'widgets/billing_notice_dialog.dart';
 import 'services/shared_family_album_service.dart';
 import 'services/media_catalog_warmup.dart';
@@ -102,6 +104,7 @@ Future<void> _main() async {
   unawaited(_describeAppForLog());
   AppLog.instance.uploader = _uploadTelemetry;
   if (kIsWeb) {
+    WebUpdateChecker.instance.start();
     WebProxy.instance.tokenProvider = () async {
       await DeviceConnection.instance.start();
       return DeviceConnection.instance.proxyDeviceToken;
@@ -265,7 +268,9 @@ class _MillitopAppState extends State<MillitopApp> {
                 },
                 child: WatchPartyOverlay(
                   child: AppUpdateOverlay(
-                    child: child ?? const SizedBox.shrink(),
+                    child: WebUpdateBanner(
+                      child: child ?? const SizedBox.shrink(),
+                    ),
                   ),
                 ),
               ),
@@ -2944,6 +2949,7 @@ class _LauncherState extends State<Launcher>
                   ),
                   child: Column(
                     children: [
+                      const HomeHubButton(),
                       _navigationHeader(compact, themePreset),
                       SizedBox(height: compact ? 14 : 30),
                       Expanded(

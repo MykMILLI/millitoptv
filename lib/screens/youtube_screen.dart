@@ -1,3 +1,5 @@
+import 'package:http/http.dart' as http;
+import 'package:millitop_tv/services/web_proxy.dart';
 import 'watch_party_panel.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -59,7 +61,11 @@ class YouTubeScreen extends StatefulWidget {
 class _YouTubeScreenState extends State<YouTubeScreen> {
   static bool licenseRegistered = false;
   late final TubeEngine engine =
-      widget.engine ?? PsTubeEngine(onFallback: debugPrint);
+      widget.engine ??
+      PsTubeEngine(
+        onFallback: debugPrint,
+        fetch: kIsWeb ? _proxiedPipedFetch : null,
+      );
   late final TubeDownloads downloads = widget.downloads ?? TubeDownloads();
   final store = TubeStore();
   final search = TextEditingController();
@@ -1763,4 +1769,17 @@ class _CommentsListState extends State<_CommentsList> {
         ),
     ],
   );
+}
+
+/// Browsers block cross-origin Piped requests, so on web they go through the
+/// dashboard's same-origin proxy.
+Future<Object?> _proxiedPipedFetch(Uri uri) async {
+  final routed = await WebProxy.instance.route(uri);
+  final response = await http
+      .get(routed.uri, headers: routed.headers)
+      .timeout(const Duration(seconds: 15));
+  if (response.statusCode != 200) {
+    throw http.ClientException('Piped HTTP ${response.statusCode}', uri);
+  }
+  return jsonDecode(utf8.decode(response.bodyBytes));
 }

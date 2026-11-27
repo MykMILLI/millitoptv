@@ -32,12 +32,6 @@ const storeApps = [
     scope: 'machine',
   ),
   StoreApp(
-    'emby',
-    'Emby',
-    'Open your Millitop Emby website.',
-    website: 'https://watch.millitop.net',
-  ),
-  StoreApp(
     'jellyfin',
     'Jellyfin',
     'Open your Millitop Jellyfin website.',

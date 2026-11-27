@@ -30,6 +30,12 @@ class CornerPipOverlay extends StatefulWidget {
 
 class _CornerPipOverlayState extends State<CornerPipOverlay> {
   PipCorner _corner = PipCorner.bottomRight;
+
+  /// Free-drag position (top-left of the window). Null while snapped to a corner.
+  Offset? _free;
+
+  /// User-chosen window width. Null means the automatic responsive size.
+  double? _userWidth;
   bool _controls = false, _moving = false, _busy = false;
   Timer? _hide;
   final _windowFocus = FocusNode(debugLabel: 'Global PiP window');
@@ -96,6 +102,8 @@ class _CornerPipOverlayState extends State<CornerPipOverlay> {
   void _move(PipCorner corner) {
     setState(() {
       _corner = corner;
+      _free = null;
+      _userWidth = null;
       _moving = false;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -143,17 +151,41 @@ class _CornerPipOverlayState extends State<CornerPipOverlay> {
                 insets.viewInsets.bottom -
                 24,
           );
-          final width = math.min(
+          final autoWidth = math.min(
             math.min(
               288.0,
               constraints.maxWidth * (constraints.maxWidth < 600 ? .65 : .34),
             ),
             availableHeight * 16 / 9,
           );
+          const minWidth = 200.0;
+          final maxWidth = math.max(
+            minWidth,
+            math.min(constraints.maxWidth - 24, availableHeight * 16 / 9),
+          );
+          final width = _userWidth == null
+              ? autoWidth
+              : _userWidth!.clamp(minWidth, maxWidth).toDouble();
           final left =
               _corner == PipCorner.topLeft || _corner == PipCorner.bottomLeft;
           final top =
               _corner == PipCorner.topLeft || _corner == PipCorner.topRight;
+          final height = width * 9 / 16;
+          final maxLeft = math.max(0.0, constraints.maxWidth - width);
+          final maxTop = math.max(0.0, constraints.maxHeight - height);
+          final cornerOrigin = Offset(
+            left ? 12 + insets.padding.left : maxLeft - 12 - insets.padding.right,
+            top
+                ? 12 + insets.padding.top
+                : maxTop -
+                      12 -
+                      math.max(insets.padding.bottom, insets.viewInsets.bottom),
+          );
+          Offset clampToScreen(Offset value) => Offset(
+            value.dx.clamp(0.0, maxLeft).toDouble(),
+            value.dy.clamp(0.0, maxTop).toDouble(),
+          );
+          final origin = clampToScreen(_free ?? cornerOrigin);
           return Stack(
             fit: StackFit.expand,
             children: [
@@ -161,16 +193,8 @@ class _CornerPipOverlayState extends State<CornerPipOverlay> {
               if (widget.preview != null)
                 Positioned(
                   key: const ValueKey('global-pip-position'),
-                  left: left ? 12 + insets.padding.left : null,
-                  right: left ? null : 12 + insets.padding.right,
-                  top: top ? 12 + insets.padding.top : null,
-                  bottom: top
-                      ? null
-                      : 12 +
-                            math.max(
-                              insets.padding.bottom,
-                              insets.viewInsets.bottom,
-                            ),
+                  left: origin.dx,
+                  top: origin.dy,
                   width: width,
                   child: Focus(
                     focusNode: _windowFocus,
@@ -209,6 +233,17 @@ class _CornerPipOverlayState extends State<CornerPipOverlay> {
                       },
                       child: GestureDetector(
                         onTap: () => _reveal(focus: true),
+                        // Drag the window anywhere in the app; it stays put
+                        // across pages until it is closed.
+                        onPanStart: (_) {
+                          _free = origin;
+                          _reveal();
+                        },
+                        onPanUpdate: (details) => setState(
+                          () => _free = clampToScreen(
+                            (_free ?? origin) + details.delta,
+                          ),
+                        ),
                         child: Material(
                           elevation: 12,
                           color: Colors.black,
@@ -289,6 +324,52 @@ class _CornerPipOverlayState extends State<CornerPipOverlay> {
                                     ),
                                   ),
                                 ],
+                                if (_controls && !_moving)
+                                  Positioned(
+                                    right: 0,
+                                    bottom: 0,
+                                    child: MouseRegion(
+                                      cursor: SystemMouseCursors.resizeDownRight,
+                                      child: GestureDetector(
+                                        key: const ValueKey('pip-resize'),
+                                        behavior: HitTestBehavior.opaque,
+                                        onPanStart: (_) {
+                                          // Pin the top-left corner while resizing.
+                                          _free = origin;
+                                          _userWidth = width;
+                                        },
+                                        onPanUpdate: (details) {
+                                          _reveal();
+                                          setState(() {
+                                            _userWidth =
+                                                ((_userWidth ?? width) +
+                                                        (details.delta.dx +
+                                                                details.delta.dy *
+                                                                    16 /
+                                                                    9) /
+                                                            2)
+                                                    .clamp(minWidth, maxWidth)
+                                                    .toDouble();
+                                          });
+                                        },
+                                        child: const SizedBox(
+                                          width: 22,
+                                          height: 22,
+                                          child: Align(
+                                            alignment: Alignment.bottomRight,
+                                            child: Padding(
+                                              padding: EdgeInsets.all(2),
+                                              child: Icon(
+                                                Icons.south_east,
+                                                size: 16,
+                                                color: Colors.white70,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 if (_moving)
                                   ColoredBox(
                                     color: Colors.black87,

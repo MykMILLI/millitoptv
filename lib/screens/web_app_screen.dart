@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../services/firefox_browser.dart';
 import '../services/android_tv_platform.dart';
 import '../services/sleep_mode.dart';
@@ -142,7 +144,48 @@ class _WebAppScreenState extends State<WebAppScreen> {
     });
   }
 
+  /// Browsers cannot dock a managed Firefox, so a web app opens in its own tab.
+  /// The button gives the click a popup blocker will allow.
+  Widget _webHandoff() => Scaffold(
+    appBar: AppBar(title: Text(widget.title)),
+    body: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${widget.title} opens in a new browser tab.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              autofocus: true,
+              icon: const Icon(Icons.open_in_new),
+              label: Text('Open ${widget.title}'),
+              onPressed: () => unawaited(
+                launchUrl(
+                  Uri.parse(widget.url),
+                  mode: LaunchMode.externalApplication,
+                  webOnlyWindowName: '_blank',
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Back to MILLITOP TV'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   Future<void> _launch() async {
+    if (kIsWeb) {
+      return;
+    }
     if (_tv.isTv) {
       await _launchTv();
       return;
@@ -177,6 +220,9 @@ class _WebAppScreenState extends State<WebAppScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (kIsWeb) {
+      return _webHandoff();
+    }
     if (_tv.isTv) {
       return _tvHandoff();
     }

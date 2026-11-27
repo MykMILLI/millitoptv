@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, kIsWeb;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -63,7 +63,7 @@ class MediaCatalogCache {
     Future<Directory> Function()? directory,
     Map<String, Map<String, dynamic>>? memory,
     bool persist = true,
-  }) : _directory = persist
+  }) : _directory = (persist && !kIsWeb)
            ? (directory ?? getApplicationSupportDirectory)
            : null,
        _store = memory ?? _memory,

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:convert';
 import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
 import 'package:millitop_tv/services/io_compat.dart';
@@ -3508,8 +3509,19 @@ class NavidromeClient {
     );
   }
 
-  Uri streamUri(String songId) =>
-      _endpoint('stream.view', query: {'id': songId});
+  Uri streamUri(String songId) => _endpoint(
+    'stream.view',
+    query: {
+      'id': songId,
+      // Browsers can't decode every container a library holds (ALAC, WMA, APE,
+      // some FLAC/Opus), so ask the server for a universally playable stream.
+      if (kIsWeb) ...{
+        'format': 'mp3',
+        'maxBitRate': '320',
+        'estimateContentLength': 'true',
+      },
+    },
+  );
 
   Uri coverArtUri(String coverArtId) =>
       _endpoint('getCoverArt.view', query: {'id': coverArtId});

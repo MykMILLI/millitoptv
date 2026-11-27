@@ -1,3 +1,4 @@
+import 'package:millitop_tv/services/web_proxy.dart';
 import 'dart:async';
 import 'global_playlists.dart';
 import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
@@ -232,7 +233,7 @@ class PodcastPlayback extends ChangeNotifier {
           .open(
             Media(
               local == null
-                  ? episode.mediaUrl
+                  ? WebProxy.instance.media(episode.mediaUrl)
                   : Uri.file(local, windows: Platform.isWindows).toString(),
             ),
             play: false,

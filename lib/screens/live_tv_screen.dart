@@ -153,7 +153,6 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       const PlaybackPerformanceSettings();
   bool playbackTuningWarningShown = false;
   int focusedChannelIndex = 0;
-  DateTime? backExitArmedUntil;
   int _channelLoadGeneration = 0;
   int _epgLoadGeneration = 0;
   int _openRequestCounter = 0;
@@ -3267,18 +3266,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     _recomputeChannelViews();
   }
 
-  Future<void> _handleBackIntent() async {
-    final now = DateTime.now();
-    final armed = backExitArmedUntil;
-    if (armed != null && armed.isAfter(now)) {
-      await _minimizeToPipAndGoHome();
-      return;
-    }
-    _setState(() {
-      backExitArmedUntil = now.add(const Duration(seconds: 2));
-      status = 'Press Back again to return home.';
-    });
-  }
+  Future<void> _handleBackIntent() => _minimizeToPipAndGoHome();
 
   @override
   Widget build(BuildContext context) {
