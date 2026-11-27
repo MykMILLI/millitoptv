@@ -284,7 +284,7 @@ function App() {
         <button className="secondary" onClick={()=>{clearSession();setError('');setPage('overview');}}>Sign out</button>
       </div>
     </aside>
-    <div className="workspace-shell"><header className="workspace-header"><div><h1>{navigation.find(([id])=>id===page)?.[1]}</h1><p>{page==='billing'?'Square customer links, account access and project progress':'Millitop TV administration'}</p></div><div className="workspace-header-actions"><button className="secondary" onClick={()=>window.location.assign(HOMEHUB_HOME_SCREEN_URL)} title="Back to the family Home Screen">🏠 Home Screen</button><button className="secondary" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh summary</button></div></header>
+    <div className="workspace-shell"><header className="workspace-header"><div><h1>{navigation.find(([id])=>id===page)?.[1]}</h1><p>{page==='billing'?'Square customer links, account access and project progress':'Millitop TV administration'}</p></div><button className="secondary homehub-home-btn" onClick={()=>window.location.assign(HOMEHUB_HOME_SCREEN_URL)} title="Back to the family Home Screen">🏠 Home Screen</button><button className="secondary" onClick={()=>refresh().catch(e=>setError(e.message))}>Refresh summary</button></header>
     <main id="workspace" className="workspace" tabIndex={-1}>
       {error&&<div role="alert" className="error">{error}</div>}
       {page==='overview'&&<div className="page-stack">      <section className="stats">

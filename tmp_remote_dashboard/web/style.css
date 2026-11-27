@@ -607,5 +607,7 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
   }
 }
 
-.workspace-header-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}
-@media(max-width:760px){.workspace-header-actions>button{font-size:12px;padding:10px}}
+/* Home Hub button */
+.workspace-header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.workspace-header>div:first-child{flex:1 1 auto}
+@media(max-width:760px){.homehub-home-btn{font-size:12px;padding:10px}}
