@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:millitop_tv/services/sqlite_factory.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -40,14 +42,18 @@ class HouseholdStore {
   }
 
   Future<void> _initialize() async {
-    sqfliteFfiInit();
+    // In the browser the database lives in IndexedDB under this name; profile
+    // avatars are file-based and therefore unavailable there.
+    var databasePath = 'household.sqlite';
+    if (!kIsWeb) {
+      final support = await getApplicationSupportDirectory();
+      dataDirectory = Directory(p.join(support.path, 'household'));
+      await dataDirectory.create(recursive: true);
+      databasePath = p.join(dataDirectory.path, 'household.sqlite');
+    }
 
-    final support = await getApplicationSupportDirectory();
-    dataDirectory = Directory(p.join(support.path, 'household'));
-    await dataDirectory.create(recursive: true);
-
-    _database = await databaseFactoryFfi.openDatabase(
-      p.join(dataDirectory.path, 'household.sqlite'),
+    _database = await openSqliteFactory().openDatabase(
+      databasePath,
       options: OpenDatabaseOptions(
         version: 1,
         onConfigure: (db) async {

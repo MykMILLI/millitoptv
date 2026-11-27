@@ -16,6 +16,7 @@ RUN node --check server/profile-sync-routes.mjs && node --check server/verify-pr
 RUN node --check server/listening-session-routes.mjs && node --check server/verify-listening-session-schema.mjs && node --test server/listening-session-routes.test.mjs
 RUN node --check server/dvr-routes.mjs && node --check server/dvr-recorder.mjs && node --check server/dvr-store.mjs && node --test server/dvr-routes.test.mjs
 RUN node --check server/media-library-routes.mjs && node --test server/media-library-catalog-version.test.mjs
+RUN node --check server/stream-proxy.mjs && node --test server/stream-proxy.test.mjs
 RUN node --check server/ai-routes.mjs && node --check server/ai-provider.mjs && node --check server/ai-planner.mjs && node --test server/ai-routes.test.mjs && node --test server/ai-planner.test.mjs && node --test server/ai-registration.test.mjs
 RUN npm prune --omit=dev
 
@@ -31,6 +32,7 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/server ./server
 COPY --from=build /app/dist ./dist
+COPY web-app ./web-app
 
 RUN mkdir -p /recordings && chown node:node /recordings
 VOLUME ["/recordings"]

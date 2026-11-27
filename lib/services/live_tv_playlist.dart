@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
+import 'package:millitop_tv/services/io_compat.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'app_log.dart';
 import 'live_tv_epg.dart';

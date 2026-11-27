@@ -13,6 +13,7 @@ import { registerDvrRoutes } from './dvr-routes.mjs';
 import { DvrRecorder, DvrSigner } from './dvr-recorder.mjs';
 import { PgDvrStore } from './dvr-store.mjs';
 import { registerAiRoutes } from './ai-routes.mjs';
+import { ProxySessionSigner, registerStreamProxyRoutes } from './stream-proxy.mjs';
 import { registerTelemetryRoutes } from './telemetry-routes.mjs';
 import { PgTelemetryStore } from './telemetry-store.mjs';
 import express from 'express';
@@ -384,6 +385,68 @@ registerListeningSessionRoutes(
 );
 registerBillingRoutes(app, pool, {device:rateLimit({windowMs:60000,limit:120,standardHeaders:'draft-8',legacyHeaders:false}),unlock:rateLimit({windowMs:900000,limit:10,keyGenerator:billingRateKey,standardHeaders:'draft-8',legacyHeaders:false})});
 registerWebAppRoutes(app, pool, rateLimit({windowMs:60000,limit:120,standardHeaders:'draft-8',legacyHeaders:false}));
+
+// Same-origin relay so the browser build can reach IPTV providers and play their
+// streams without CORS / mixed-content failures. Requires a device session.
+const streamProxyStore = new PgDvrStore(pool);
+registerStreamProxyRoutes(app, {
+  authenticateDevice: (token) => streamProxyStore.authenticateDevice(token),
+  isDeviceActive: async (deviceId) => {
+    const result = await pool.query(
+      `SELECT 1
+       FROM millitop_tv.devices d
+       JOIN millitop_tv.households h ON h.id = d.household_id
+       WHERE d.id = $1 AND d.revoked_at IS NULL AND h.active = true`,
+      [deviceId]
+    );
+    return result.rowCount > 0;
+  },
+  signer: new ProxySessionSigner(
+    process.env.STREAM_PROXY_SECRET ?? process.env.DVR_SIGNING_SECRET
+  ),
+  limit: rateLimit({
+    windowMs: 60000,
+    limit: 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false
+  }),
+  streamLimit: rateLimit({
+    windowMs: 60000,
+    limit: 3000,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false
+  }),
+  userAgent: process.env.STREAM_PROXY_USER_AGENT || undefined
+});
+
+// Flutter web build (see web-app/README.md). Needs wasm-unsafe-eval for
+// CanvasKit and blob: for the HLS player's media source and workers.
+const webAppCsp = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' blob:",
+  "connect-src 'self' blob: data: https://fonts.gstatic.com https://www.gstatic.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'self'"
+].join('; ');
+
+app.use(
+  '/app',
+  (req, res, next) => {
+    res.setHeader('Content-Security-Policy', webAppCsp);
+    next();
+  },
+  express.static(resolve(process.env.WEB_APP_DIR ?? 'web-app'), {
+    index: 'index.html',
+    dotfiles: 'deny',
+    maxAge: 0
+  })
+);
 
 app.use('/downloads', express.static('/releases', {index:false, dotfiles:'deny', redirect:false, maxAge:'1y', immutable:true}));
 

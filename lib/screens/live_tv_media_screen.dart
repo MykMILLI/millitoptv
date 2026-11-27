@@ -4,13 +4,16 @@ import 'package:millitop_tv/services/android_tv_platform.dart';
 // ignore_for_file: unused_element
 
 import 'dart:async';
-import 'dart:io';
+import 'package:millitop_tv/services/io_compat.dart';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:media_kit/media_kit.dart';
+// ignore: unused_import
+import 'package:millitop_tv/services/mpv_property_access.dart';
+import 'package:millitop_tv/services/web_proxy.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -7879,7 +7882,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     for (final candidate in candidates) {
       attempt++;
       try {
-        await created.open(Media(candidate), play: playImmediately);
+        await created.open(Media(WebProxy.instance.media(candidate)), play: playImmediately);
         lastError = null;
         openedUrl = candidate;
         AppLog.info(
@@ -9117,7 +9120,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       return;
     }
     jellyfin = widget.jellyfinFor?.call(nextStream);
-    await current.open(Media(jellyfin?.playUrl ?? nextStream), play: true);
+    await current.open(Media(WebProxy.instance.media(jellyfin?.playUrl ?? nextStream)), play: true);
     resumePositionMs = 0;
     nextEpisodePrompted = false;
     if (mounted) {
@@ -9160,7 +9163,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       _lastManualSeekAtUtc = null;
       _lastManualSeekTargetMs = null;
       await current.open(
-        Media(jellyfin?.playUrl ?? entry.streamUrl),
+        Media(WebProxy.instance.media(jellyfin?.playUrl ?? entry.streamUrl)),
         play: true,
       );
       if (!mounted) {
@@ -9784,7 +9787,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     resumePositionMs = 0;
     _lastManualSeekAtUtc = null;
     _lastManualSeekTargetMs = null;
-    await current.open(Media(jellyfin?.playUrl ?? stream), play: true);
+    await current.open(Media(WebProxy.instance.media(jellyfin?.playUrl ?? stream)), play: true);
     if (!mounted) {
       return true;
     }
@@ -10290,7 +10293,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     if (stream.isEmpty || player == null) {
       return;
     }
-    await player!.open(Media(stream), play: true);
+    await player!.open(Media(WebProxy.instance.media(stream)), play: true);
     if (seekMs > 0) {
       await player!.seek(Duration(milliseconds: seekMs));
     }

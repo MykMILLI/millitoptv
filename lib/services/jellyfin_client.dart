@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
+import 'package:millitop_tv/services/io_compat.dart';
 import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';

@@ -4,7 +4,8 @@ import 'android_tv_platform.dart';
 import 'device_connection.dart';
 import 'opening_indicator.dart';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
+import 'package:millitop_tv/services/io_compat.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';

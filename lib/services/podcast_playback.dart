@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'global_playlists.dart';
-import 'dart:io';
+import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
+import 'package:millitop_tv/services/io_compat.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';

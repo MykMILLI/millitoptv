@@ -1,5 +1,7 @@
-import 'dart:io';
+import 'package:millitop_tv/services/io_compat.dart';
 import 'package:media_kit/media_kit.dart';
+// ignore: unused_import
+import 'package:millitop_tv/services/mpv_property_access.dart';
 
 enum HardwareDecodingMode { auto, enabled, disabled }
 

@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:millitop_tv/services/io_compat.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';

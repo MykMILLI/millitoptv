@@ -2,7 +2,8 @@ import 'billing_transport.dart';
 import 'dart:async';
 import 'app_log.dart';
 import 'dart:convert';
-import 'dart:io';
+import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
+import 'package:millitop_tv/services/io_compat.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -52,6 +53,12 @@ class DeviceConnection {
 
   String get connectionKey =>
       _record == null ? '' : '${_record!['serverUrl']}|${_record!['deviceId']}';
+
+  /// Device credential used to mint a proxy session in the web build.
+  String? get proxyDeviceToken {
+    final token = _record?['deviceToken'];
+    return token is String && token.isNotEmpty ? token : null;
+  }
 
   Future<Map<String, dynamic>> postDevice(
     String route,

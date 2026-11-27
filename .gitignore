@@ -60,3 +60,6 @@ tmp_remote_dashboard/node_modules/
 tmp_remote_dashboard/dist/
 *.bak
 *.before-*
+tmp_remote_dashboard/web-app/*
+!tmp_remote_dashboard/web-app/README.md
+/.web-port/

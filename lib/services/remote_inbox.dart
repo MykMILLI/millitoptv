@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:uuid/uuid.dart';
+import 'package:millitop_tv/services/sqlite_factory.dart';
 import 'device_connection.dart';
 
 class RemoteNotice {
@@ -39,10 +40,13 @@ class RemoteInbox {
 
   Future<void> start() => _starting ??= _start();
   Future<void> _start() async {
-    sqfliteFfiInit();
-    final support = await getApplicationSupportDirectory();
-    _db = await databaseFactoryFfi.openDatabase(
-      p.join(support.path, 'device-messages.sqlite'),
+    var databasePath = 'device-messages.sqlite';
+    if (!kIsWeb) {
+      final support = await getApplicationSupportDirectory();
+      databasePath = p.join(support.path, databasePath);
+    }
+    _db = await openSqliteFactory().openDatabase(
+      databasePath,
       options: OpenDatabaseOptions(
         version: 1,
         onCreate: (db, version) async {

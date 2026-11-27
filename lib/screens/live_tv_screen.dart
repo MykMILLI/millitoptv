@@ -1,4 +1,5 @@
 import 'watch_party_panel.dart';
+import 'package:millitop_tv/services/web_proxy.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -1994,7 +1995,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         throw StateError('Live TV pane player is unavailable.');
       }
       await current
-          .open(Media(channel.streamUrl), play: true)
+          .open(Media(WebProxy.instance.media(channel.streamUrl)), play: true)
           .timeout(const Duration(seconds: 20));
       if (!_isLatestOpenRequest(pane, requestId)) {
         return;
@@ -2240,7 +2241,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         return;
       }
       await current
-          .open(Media(channel.streamUrl), play: true)
+          .open(Media(WebProxy.instance.media(channel.streamUrl)), play: true)
           .timeout(const Duration(seconds: 20));
       if (!mounted ||
           selected != channel ||

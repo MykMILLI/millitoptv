@@ -2,7 +2,7 @@ import '../services/home_preferences.dart';
 import 'sleep_mode_panel.dart';
 import 'diagnostics_screen.dart';
 import 'dart:async';
-import 'dart:io';
+import 'package:millitop_tv/services/io_compat.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';

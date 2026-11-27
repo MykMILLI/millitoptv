@@ -40,6 +40,8 @@ dependencies:
   file_selector: ^1.1.0
   shared_preferences: ^2.5.5
   sqflite_common_ffi: ^2.3.7+1
+  sqflite_common_ffi_web: ^1.0.0
+  http: ^1.6.0
   path_provider: ^2.1.5
   path: ^1.9.1
   flutter_secure_storage: ^11.2.0

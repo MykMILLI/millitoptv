@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:media_kit/media_kit.dart';
+// ignore: unused_import
+import 'package:millitop_tv/services/mpv_property_access.dart';
 
 import 'app_log.dart';
 import 'sleep_sounds_controller.dart';

@@ -2,6 +2,7 @@ import 'features/millitop_ai/mavae_host.dart';
 import 'screens/watch_party_panel.dart';
 import 'screens/overnight_window_guard.dart';
 import 'services/sleep_mode.dart';
+import 'services/web_proxy.dart';
 import 'services/home_preferences.dart';
 import 'screens/sleep_mode_panel.dart';
 import 'screens/home_app_tiles.dart';
@@ -100,6 +101,12 @@ Future<void> _main() async {
   await AppLog.instance.init();
   unawaited(_describeAppForLog());
   AppLog.instance.uploader = _uploadTelemetry;
+  if (kIsWeb) {
+    WebProxy.instance.tokenProvider = () async {
+      await DeviceConnection.instance.start();
+      return DeviceConnection.instance.proxyDeviceToken;
+    };
+  }
   final desktopWindowMode =
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.windows ||
@@ -113,7 +120,9 @@ Future<void> _main() async {
   runApp(const MillitopApp());
   unawaited(DeviceConnection.instance.start());
   unawaited(WebAppCatalog.instance.start());
-  unawaited(AppUpdates.instance.start());
+  if (!kIsWeb) {
+    unawaited(AppUpdates.instance.start());
+  }
   unawaited(initializeAudioBackgroundService());
   unawaited(DeepLinkService.instance.start());
   unawaited(PlatformShortcutsService.instance.start());
@@ -1314,7 +1323,9 @@ class _LauncherState extends State<Launcher>
   Future<void> _refreshHomeFromPullDown() async {
     final connection = DeviceConnection.instance;
     await connection.checkNow();
-    await AppUpdates.instance.check();
+    if (!kIsWeb) {
+      await AppUpdates.instance.check();
+    }
     await _refreshServiceAccess();
     await _refreshBillingNotices();
     if (!mounted) {
