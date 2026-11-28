@@ -197,6 +197,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('questions go to Mavae and her answer leads', (tester) async {
+    String? asked;
+    AiMediaMatch? opened;
+    final sources = GlobalSearchSources(
+      media: (_) async => const AiReply(text: ''),
+      channels: (_) async => const AiReply(text: ''),
+      music: (_) async => const AiReply(text: ''),
+      ask: (question) async {
+        asked = question;
+        return AiReply(
+          text: 'The Browns play the Steelers at 8:15 PM on CBS.',
+          media: [_match('US: CBS', 'channel')],
+        );
+      },
+    );
+    await _pump(
+      tester,
+      sources,
+      onOpen: (m) => opened = m,
+      query: 'Is the browns game on tonight?',
+    );
+    expect(asked, 'Is the browns game on tonight?');
+    expect(
+      find.text('The Browns play the Steelers at 8:15 PM on CBS.'),
+      findsOneWidget,
+    );
+    expect(find.text('Mavae found'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('global-search-play-best')));
+    await tester.pump();
+    expect(opened?.title, 'US: CBS');
+  });
+
+  test('which searches count as questions for Mavae', () {
+    expect(GlobalSearchSources.looksLikeQuestion('Is the browns game on tonight?'), isTrue);
+    expect(GlobalSearchSources.looksLikeQuestion('play something funny'), isTrue);
+    expect(GlobalSearchSources.looksLikeQuestion('what channel is espn'), isTrue);
+    expect(GlobalSearchSources.looksLikeQuestion('dune'), isFalse);
+    expect(GlobalSearchSources.looksLikeQuestion('the big chill'), isFalse);
+  });
+
   test('MILLITOP Midnight is the default theme and round-trips storage', () {
     expect(MillitopThemeController.themes.first.id, MillitopThemeId.millitopMidnight);
     expect(MillitopThemeController.fromStorage(null), MillitopThemeId.millitopMidnight);

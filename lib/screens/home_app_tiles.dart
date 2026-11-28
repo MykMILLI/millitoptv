@@ -6,6 +6,7 @@ import '../services/home_preferences.dart';
 import 'package:flutter/material.dart';
 import '../services/device_connection.dart';
 import '../services/live_tv_epg.dart';
+import '../services/live_tv_now_playing.dart';
 import '../services/live_tv_control.dart';
 import '../services/live_tv_playlist.dart';
 import '../services/live_tv_source.dart';
@@ -72,7 +73,6 @@ class HomeAppTiles extends StatefulWidget {
 class _HomeAppTilesState extends State<HomeAppTiles>
     with TickerProviderStateMixin {
   late WebAppCatalog catalog;
-  final epgService = const LiveTvEpgService();
   final playlistService = const LiveTvPlaylistService();
   final liveTvControl = LiveTvControlService();
   final musicService = MusicService();
@@ -398,9 +398,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           break;
         }
       }
-      if (source == null ||
-          source.epgUrl == null ||
-          source.epgUrl!.trim().isEmpty) {
+      if (source == null) {
         if (mounted) {
           setState(() {
             recentNowProgram = null;
@@ -409,39 +407,23 @@ class _HomeAppTilesState extends State<HomeAppTiles>
         }
         return;
       }
-      String? tvgId;
-      if (recent.channelId.startsWith('tvg:')) {
-        tvgId = recent.channelId.substring(4).trim();
-      } else if (recent.channelId.startsWith('name:')) {
-        final name = recent.channelId.substring(5).trim().toLowerCase();
-        final playlist = await playlistService.loadFromSource(source);
-        LiveTvChannel? match;
-        for (final item in playlist.channels) {
-          if (item.title.trim().toLowerCase() == name) {
-            match = item;
-            break;
-          }
-        }
-        tvgId = match?.tvgId?.trim();
-      }
-      if (tvgId == null || tvgId.isEmpty) {
-        if (mounted) {
-          setState(() {
-            recentNowProgram = null;
-            recentNextProgram = null;
-          });
-        }
-        return;
-      }
-      final epg = await epgService.loadFromUrl(source.epgUrl!);
-      final now = DateTime.now().toUtc();
-      final channelId = tvgId;
+      // Works for Xtream sources without a saved EPG address too: the shared
+      // helper tries the provider's quick per-channel guide, then XMLTV.
+      final nowPlaying = LiveTvNowPlayingService.instance;
+      final channel = await nowPlaying.channelForKey(source, recent.channelId);
+      final programs = channel == null
+          ? const <LiveTvProgram>[]
+          : await nowPlaying.programsFor(source, channel);
+      final onNow = LiveTvNowPlayingService.nowAndNext(
+        programs,
+        DateTime.now().toUtc(),
+      );
       if (!mounted) {
         return;
       }
       setState(() {
-        recentNowProgram = epg.current(channelId, now);
-        recentNextProgram = epg.next(channelId, now);
+        recentNowProgram = onNow.now;
+        recentNextProgram = onNow.next;
       });
     } catch (_) {
       if (mounted) {
@@ -542,7 +524,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
                   )
                 else
                   const Text(
-                    'EPG loading or unavailable for this channel.',
+                    'No guide info for this channel right now.',
                     style: TextStyle(color: Colors.white70),
                   ),
                 if (recentNextProgram != null)

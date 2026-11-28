@@ -19,6 +19,7 @@ class GlobalSearchSources {
     required this.media,
     required this.channels,
     required this.music,
+    this.ask,
   });
 
   factory GlobalSearchSources.fromAgent(MavaeAgentService agent) =>
@@ -26,11 +27,35 @@ class GlobalSearchSources {
         media: (query) => agent.catalog.search(query),
         channels: agent.searchChannels,
         music: agent.searchMusic,
+        ask: (question) => agent.reply(
+          AiRequest(
+            profileId: agent.profileId.toString(),
+            messages: [AiMessage(role: AiRole.user, text: question)],
+          ),
+        ),
       );
+
+  /// Words that make a search a question for Mavae rather than a title.
+  static const _questionStarts = {
+    'is', 'are', 'what', 'whats', "what's", 'when', 'where', 'who', 'which',
+    'how', 'can', 'could', 'will', 'does', 'do', 'did', 'play', 'put',
+    'find', 'turn', 'open', 'watch', 'continue', 'resume', 'tell', 'show',
+  };
+
+  static bool looksLikeQuestion(String text) {
+    final clean = text.trim().toLowerCase();
+    if (clean.isEmpty) return false;
+    if (clean.endsWith('?')) return true;
+    final words = clean.split(RegExp(r'\s+'));
+    return _questionStarts.contains(words.first) || words.length >= 5;
+  }
 
   final Future<AiReply> Function(String query) media;
   final Future<AiReply> Function(String query) channels;
   final Future<AiReply> Function(String query) music;
+
+  /// Mavae herself, for questions like "Is the Browns game on tonight?".
+  final Future<AiReply> Function(String question)? ask;
 }
 
 class GlobalSearchScreen extends StatefulWidget {
@@ -71,6 +96,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   List<AiMediaMatch> _channels = const [];
   List<AiMediaMatch> _media = const [];
   List<AiMediaMatch> _music = const [];
+  AiReply? _answer;
   List<String> _unavailable = const [];
   List<String> _recent = const [];
   late bool _keyboard =
@@ -156,20 +182,31 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
       }
     }
 
+    final ask = widget.sources.ask;
+    final isQuestion = ask != null && GlobalSearchSources.looksLikeQuestion(query);
+    final answerFuture = isQuestion
+        ? ask(query).then<AiReply?>((reply) => reply).catchError((Object error) {
+            debugPrint('Global search: Mavae failed: $error');
+            unavailable.add('Mavae');
+            return null;
+          })
+        : Future<AiReply?>.value(null);
     final results = await Future.wait([
       safe('Live TV', widget.sources.channels),
       safe('Movies & shows', widget.sources.media),
       safe('Music', widget.sources.music),
     ]);
+    final answer = await answerFuture;
     if (!mounted || generation != _generation) return;
     setState(() {
+      _answer = answer;
       _channels = results[0];
       _media = results[1];
       _music = results[2];
       _unavailable = unavailable;
       _loading = false;
     });
-    if (results.any((list) => list.isNotEmpty)) {
+    if (answer != null || results.any((list) => list.isNotEmpty)) {
       unawaited(_remember(query));
     }
   }
@@ -182,6 +219,8 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
 
   /// Picks the single result Mavae should offer to play.
   AiMediaMatch? get _best {
+    final answered = _answer?.media ?? const <AiMediaMatch>[];
+    if (answered.isNotEmpty) return answered.first;
     final lower = _searched.toLowerCase();
     AiMediaMatch? exact(List<AiMediaMatch> list) {
       for (final item in list) {
@@ -203,6 +242,8 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   }
 
   String _mavaeSentence(AiMediaMatch? best) {
+    final answer = _answer?.text.trim() ?? '';
+    if (answer.isNotEmpty) return answer;
     if (best == null) {
       return 'I couldn’t find anything for “$_searched”. Try another word, or ask me in your own words.';
     }
@@ -442,6 +483,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         );
       }
       body.addAll([
+        _row('Mavae found', _answer?.media ?? const [], compact),
         _row('On Live TV', _channels, compact),
         _row('Movies & shows', _media, compact),
         _row('Music', _music, compact),

@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import '../../services/live_tv_now_playing.dart';
+import 'mavae_game_finder.dart';
 import '../../services/device_connection.dart';
 import '../../services/home_preferences.dart';
 import '../../services/household_billing.dart';
@@ -45,7 +48,9 @@ class MavaeAgentService implements AiService {
     LiveTvSourcesLoader? liveTvSourcesLoader,
     LiveTvPlaylistLoader? liveTvPlaylistLoader,
     SportsLookupSender? sportsSend,
+    MavaeGameFinder? gameFinder,
   }) : _planSend = planSend,
+       _gameFinderOverride = gameFinder,
        _chat = chat ?? BackendAiService.pairedDevice(),
        _billingSnapshotLoader =
            billingSnapshotLoader ?? _defaultBillingSnapshotLoader,
@@ -76,6 +81,15 @@ class MavaeAgentService implements AiService {
   final LiveTvSourcesLoader _liveTvSourcesLoader;
   final LiveTvPlaylistLoader _liveTvPlaylistLoader;
   final SportsLookupSender? _sportsSend;
+  final MavaeGameFinder? _gameFinderOverride;
+  late final MavaeGameFinder _gameFinder =
+      _gameFinderOverride ??
+      MavaeGameFinder(
+        sources: _liveTvSourcesLoader,
+        channels: (source) async =>
+            (await _liveTvPlaylistLoader(source)).channels,
+        guide: LiveTvNowPlayingService.instance.quickProgramsFor,
+      );
   final Set<AiActionProposal> _consumed = {};
   bool _executing = false;
   String? _lastPresentedChannelAlias;
@@ -515,18 +529,32 @@ class MavaeAgentService implements AiService {
     required String key,
     required DeviceConnection connection,
   }) async {
-    final sender = _sportsSend;
-    final payload = <String, dynamic>{'query': query, 'timeZone': _localTimeZone()};
-    final data = sender != null
-        ? await sender(payload)
-        : await connection.postDevice(
-            '/api/device/ai/sports',
-            payload,
-            expectedConnection: key,
-          );
+    // 1. The online schedule (via the dashboard server). A failure here must
+    //    not stop Mavae from checking the user's own channels.
+    Map<String, dynamic> data = const {};
+    var webChecked = true;
+    try {
+      final sender = _sportsSend;
+      final payload = <String, dynamic>{
+        'query': query,
+        'timeZone': _localTimeZone(),
+      };
+      data = sender != null
+          ? await sender(payload)
+          : await connection.postDevice(
+              '/api/device/ai/sports',
+              payload,
+              expectedConnection: key,
+            );
+    } catch (error) {
+      webChecked = false;
+      debugPrint('Mavae sports web lookup failed: $error');
+    }
     final summary = data['summary']?.toString().trim();
     final eventsRaw = data['events'];
-    final events = eventsRaw is List ? eventsRaw.cast<dynamic>() : const <dynamic>[];
+    final events = eventsRaw is List
+        ? eventsRaw.cast<dynamic>()
+        : const <dynamic>[];
     final sourceTitles = <String>[];
     final sourceRaw = data['sources'];
     if (sourceRaw is List) {
@@ -540,24 +568,46 @@ class MavaeAgentService implements AiService {
       }
     }
     final broadcasters = <String>[];
+    final teams = <String>[];
     for (final event in events) {
       if (event is! Map) continue;
+      for (final field in ['team', 'opponent']) {
+        final value = event[field]?.toString().trim() ?? '';
+        if (value.isNotEmpty && !teams.contains(value)) teams.add(value);
+      }
       final eventBroadcasters = event['broadcasters'];
       if (eventBroadcasters is! List) continue;
       for (final broadcaster in eventBroadcasters) {
         final value = broadcaster?.toString().trim();
-        if (value != null && value.isNotEmpty && !broadcasters.contains(value)) {
+        if (value != null &&
+            value.isNotEmpty &&
+            !broadcasters.contains(value)) {
           broadcasters.add(value);
         }
       }
     }
-    final matchedChannels = <AiMediaMatch>[];
-    final seen = <String>{};
+
+    // 2. The user's own channels: team names in channel names (ESPN+ style
+    //    event channels) and in the guide for sports channels.
+    final now = DateTime.now();
+    List<GameHit> gameHits = const [];
+    try {
+      gameHits = await _gameFinder.find(profileId, query, teams: teams);
+    } catch (error) {
+      debugPrint('Mavae game finder failed: $error');
+    }
+
+    // 3. Channels for the networks the schedule names (ESPN, FOX, ...).
+    final matchedChannels = <AiMediaMatch>[
+      for (final hit in gameHits) hit.toMatch(now),
+    ];
+    final seen = <String>{
+      for (final match in matchedChannels) '${match.sourceId}|${match.title}',
+    };
     for (final broadcaster in broadcasters.take(5)) {
       final result = await _findChannelCards(broadcaster, limit: 4);
       for (final channel in result.cards) {
-        final dedupe = '${channel.sourceId}|${channel.mediaId}';
-        if (seen.add(dedupe)) {
+        if (seen.add('${channel.sourceId}|${channel.title}')) {
           matchedChannels.add(channel);
         }
       }
@@ -568,22 +618,38 @@ class MavaeAgentService implements AiService {
       );
       _lastPresentedChannelMatches = matchedChannels.take(8).toList();
     }
-    final baseSummary = (summary == null || summary.isEmpty)
-        ? 'I checked the latest available sports listings for your request.'
-        : summary;
-    final sourceText = sourceTitles.isEmpty
-        ? ''
-        : '\nSources: ${sourceTitles.join('; ')}.';
-    if (matchedChannels.isEmpty) {
-      return AiReply(
-        text:
-            '$baseSummary\nI could not match a broadcaster to an enabled channel yet. Ask me to search channels directly by network name.$sourceText',
+
+    final lines = <String>[];
+    if (summary != null && summary.isNotEmpty) {
+      lines.add(summary);
+    } else if (!webChecked) {
+      lines.add('I couldn’t reach the online sports schedule right now.');
+    }
+    if (gameHits.isNotEmpty) {
+      final described = gameHits.take(3).map((hit) {
+        final program = hit.program;
+        if (program == null) return hit.channel.title;
+        final when = program.contains(now.toUtc())
+            ? 'on now'
+            : 'at ${MavaeGameFinder.clockLabel(program.start)}';
+        return '${hit.channel.title} ($when: ${program.title})';
+      });
+      lines.add('On your channels: ${described.join('; ')}.');
+    } else if (matchedChannels.isNotEmpty) {
+      lines.add(
+        'It should be on ${matchedChannels.take(3).map((c) => c.title).join(', ')}.',
+      );
+    } else {
+      lines.add(
+        'I couldn’t find it in your channel names or your TV guide yet. '
+        'Try the team name on its own, or the network, like “ESPN”.',
       );
     }
+    if (sourceTitles.isNotEmpty) {
+      lines.add('Sources: ${sourceTitles.join('; ')}.');
+    }
     return AiReply(
-      text:
-          '$baseSummary\nMatched channel options: ${matchedChannels.take(6).map((c) => c.title).join('; ')}. '
-          'Say "play the first one" or "open that channel" to continue.$sourceText',
+      text: lines.join('\n'),
       media: matchedChannels.take(8).toList(),
     );
   }

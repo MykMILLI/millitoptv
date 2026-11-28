@@ -434,7 +434,8 @@ void main() {
         ],
       ),
     );
-    expect(reply.text.toLowerCase(), contains('matched channel options'));
+    expect(reply.text.toLowerCase(), contains('ohio state plays tonight'));
+    expect(reply.text.toLowerCase(), contains('it should be on big ten network'));
     expect(reply.media, isNotEmpty);
     expect(reply.media.first.title, 'Big Ten Network');
   });

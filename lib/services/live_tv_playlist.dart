@@ -507,13 +507,16 @@ class LiveTvPlaylistService {
         final title = _decodeMaybeBase64(
           item['title']?.toString() ?? item['name']?.toString() ?? '',
         ).trim();
+        // Prefer the Unix timestamps: the text dates are in the provider's
+        // own time zone with no offset, which shifts "now" by hours.
         final start =
-            _parseXtreamDate(item['start']?.toString()) ??
-            _parseXtreamDate(item['start_timestamp']?.toString());
+            _parseXtreamDate(item['start_timestamp']?.toString()) ??
+            _parseXtreamDate(item['start']?.toString());
         final end =
+            _parseXtreamDate(item['stop_timestamp']?.toString()) ??
+            _parseXtreamDate(item['end_timestamp']?.toString()) ??
             _parseXtreamDate(item['end']?.toString()) ??
-            _parseXtreamDate(item['stop']?.toString()) ??
-            _parseXtreamDate(item['stop_timestamp']?.toString());
+            _parseXtreamDate(item['stop']?.toString());
         if (title.isEmpty ||
             start == null ||
             end == null ||

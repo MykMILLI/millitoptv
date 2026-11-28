@@ -633,6 +633,26 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     return fallback;
   }
 
+  /// Quick "what's on" for the channels on screen, from the provider's
+  /// per-channel guide, while (or instead of) the full XMLTV guide loads.
+  Future<void> _prefetchVisibleXtreamGuide(int generation) async {
+    final pending = visibleChannels
+        .where((channel) {
+          final sourceId = channel.sourceId ?? source?.id;
+          if (sourceId == null || epgBySource[sourceId] != null) return false;
+          if ((channel.streamId ?? '').trim().isEmpty) return false;
+          return (xtreamEpgFallback[_channelKey(channel)] ?? const []).isEmpty;
+        })
+        .take(40)
+        .toList();
+    for (var i = 0; i < pending.length; i += 4) {
+      if (!mounted || !liveTvGenerationMatches(generation, _epgLoadGeneration)) {
+        return;
+      }
+      await Future.wait(pending.skip(i).take(4).map(_loadXtreamFallbackEpg));
+    }
+  }
+
   Future<void> _loadXtreamFallbackEpg(LiveTvChannel channel) async {
     final selectedSource = sources.firstWhere(
       (item) => item.id == channel.sourceId,
@@ -1495,6 +1515,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       return;
     }
     final currentSource = selectedSource;
+    unawaited(_prefetchVisibleXtreamGuide(generation));
     final sourceIds = <String>[currentSource.id];
     if (allSourcesSelected) {
       for (final id in visibleChannels.map((item) => item.sourceId)) {
@@ -1564,9 +1585,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     }
     epgLoadingSourceIds.add(sourceId);
     try {
+      // Full Xtream guides are large and slow to generate; the per-channel
+      // guide covers the screen meanwhile, so allow time for the full one.
       final loaded = await epgService
           .loadFromUrl(epgUrl)
-          .timeout(const Duration(seconds: 18));
+          .timeout(const Duration(seconds: 90));
       epgBySource[sourceId] = loaded;
       epgErrorBySource.remove(sourceId);
       _invalidateProgramCaches();
