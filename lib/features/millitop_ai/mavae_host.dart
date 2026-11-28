@@ -110,90 +110,7 @@ class _MavaeHostState extends State<MavaeHost> {
         ),
       );
       if (selected != null && mounted) {
-        final connection = DeviceConnection.instance.connectionKey;
-        if (selected.mediaType == 'account') {
-          await Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => CustomerAccountPanel(profileId: widget.profileId),
-            ),
-          );
-          return;
-        }
-        if (selected.mediaType == 'updates') {
-          await Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => const Scaffold(body: AccountUpdatesPanel()),
-            ),
-          );
-          return;
-        }
-        if (selected.mediaType == 'settings') {
-          await Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => AppSettingsScreen(profileId: widget.profileId),
-            ),
-          );
-          return;
-        }
-        if (selected.mediaType == 'music' || selected.mediaType == 'channel') {
-          MusicTrack? initialTrack;
-          if (selected.mediaType == 'music') {
-            try {
-              final tracks = await MusicService().loadLibraryCache(
-                widget.profileId,
-              );
-              for (final track in tracks) {
-                if (track.id == selected.mediaId) {
-                  initialTrack = track;
-                  break;
-                }
-              }
-            } catch (_) {
-              initialTrack = null;
-            }
-          }
-          if (!mounted) {
-            return;
-          }
-          await Navigator.of(context).push<void>(
-            MaterialPageRoute<void>(
-              builder: (_) => selected.mediaType == 'music'
-                  ? MusicScreen(
-                      profileId: widget.profileId,
-                      initialTrack: initialTrack,
-                    )
-                  : LiveTvScreen(
-                      profileId: widget.profileId,
-                      initialSourceId: selected.sourceId,
-                      initialChannelId: selected.mediaId,
-                    ),
-            ),
-          );
-          return;
-        }
-        final listed = await _catalog.stillListed(selected);
-        if (!mounted) return;
-        if (!listed || DeviceConnection.instance.connectionKey != connection) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'This source or cached title changed. Search again.',
-              ),
-            ),
-          );
-          return;
-        }
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute<void>(
-            builder: (_) => LiveTvMediaScreen(
-              profileId: widget.profileId,
-              initialSourceId: selected.sourceId,
-              initialMediaType: selected.mediaType,
-              initialMediaId: selected.mediaId,
-              autoResume: true,
-            ),
-          ),
-        );
+        await openMatch(selected);
       }
     } finally {
       _open = false;
@@ -203,6 +120,95 @@ class _MavaeHostState extends State<MavaeHost> {
     }
   }
 
+  /// Opens a search or Mavae result in the screen that owns it.
+  Future<void> openMatch(AiMediaMatch selected) async {
+    if (!mounted) return;
+    final connection = DeviceConnection.instance.connectionKey;
+    if (selected.mediaType == 'account') {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => CustomerAccountPanel(profileId: widget.profileId),
+        ),
+      );
+      return;
+    }
+    if (selected.mediaType == 'updates') {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: AccountUpdatesPanel()),
+        ),
+      );
+      return;
+    }
+    if (selected.mediaType == 'settings') {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => AppSettingsScreen(profileId: widget.profileId),
+        ),
+      );
+      return;
+    }
+    if (selected.mediaType == 'music' || selected.mediaType == 'channel') {
+      MusicTrack? initialTrack;
+      if (selected.mediaType == 'music') {
+        try {
+          final tracks = await MusicService().loadLibraryCache(
+            widget.profileId,
+          );
+          for (final track in tracks) {
+            if (track.id == selected.mediaId) {
+              initialTrack = track;
+              break;
+            }
+          }
+        } catch (_) {
+          initialTrack = null;
+        }
+      }
+      if (!mounted) {
+        return;
+      }
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => selected.mediaType == 'music'
+              ? MusicScreen(
+                  profileId: widget.profileId,
+                  initialTrack: initialTrack,
+                )
+              : LiveTvScreen(
+                  profileId: widget.profileId,
+                  initialSourceId: selected.sourceId,
+                  initialChannelId: selected.mediaId,
+                ),
+        ),
+      );
+      return;
+    }
+    final listed = await _catalog.stillListed(selected);
+    if (!mounted) return;
+    if (!listed || DeviceConnection.instance.connectionKey != connection) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'This source or cached title changed. Search again.',
+          ),
+        ),
+      );
+      return;
+    }
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => LiveTvMediaScreen(
+          profileId: widget.profileId,
+          initialSourceId: selected.sourceId,
+          initialMediaType: selected.mediaType,
+          initialMediaId: selected.mediaId,
+          autoResume: true,
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _controller.dispose();
@@ -210,7 +216,11 @@ class _MavaeHostState extends State<MavaeHost> {
   }
 
   @override
-  Widget build(BuildContext context) => CallbackShortcuts(
+  Widget build(BuildContext context) => MavaeScope(
+    show: _show,
+    openMatch: openMatch,
+    agent: _agent,
+    child: CallbackShortcuts(
     bindings: {
       const SingleActivator(LogicalKeyboardKey.f2): () {
         unawaited(_show());
@@ -244,6 +254,7 @@ class _MavaeHostState extends State<MavaeHost> {
         ),
       ],
     ),
+  ),
   );
 }
 
@@ -1152,4 +1163,28 @@ class _MavaeConversationState extends State<_MavaeConversation>
       );
     },
   );
+}
+
+/// Lets screens below [MavaeHost] open Mavae or open a result the way Mavae does.
+class MavaeScope extends InheritedWidget {
+  const MavaeScope({
+    super.key,
+    required this.show,
+    required this.openMatch,
+    required this.agent,
+    required super.child,
+  });
+
+  final Future<void> Function() show;
+  final Future<void> Function(AiMediaMatch match) openMatch;
+  final MavaeAgentService agent;
+
+  static MavaeScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<MavaeScope>();
+
+  @override
+  bool updateShouldNotify(MavaeScope oldWidget) =>
+      show != oldWidget.show ||
+      openMatch != oldWidget.openMatch ||
+      agent != oldWidget.agent;
 }

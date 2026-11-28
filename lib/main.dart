@@ -7,6 +7,8 @@ import 'services/web_update_checker.dart';
 import 'services/home_preferences.dart';
 import 'screens/sleep_mode_panel.dart';
 import 'screens/home_app_tiles.dart';
+import 'screens/global_search_screen.dart';
+import 'screens/home/home_search_hero.dart';
 import 'screens/app_settings_screen.dart';
 import 'screens/customer_account_panel.dart';
 import 'services/household_billing.dart';
@@ -1626,6 +1628,39 @@ class _LauncherState extends State<Launcher>
     );
   }
 
+  void _openGlobalSearch() {
+    final mavae = MavaeScope.maybeOf(context);
+    if (mavae == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Search is starting up. Try again in a moment.')),
+      );
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => GlobalSearchScreen(
+            profileId: widget.profileId,
+            sources: GlobalSearchSources.fromAgent(mavae.agent),
+            onOpen: mavae.openMatch,
+            onAskMavae: mavae.show,
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _askMavae() {
+    final mavae = MavaeScope.maybeOf(context);
+    if (mavae == null) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Mavae is starting up. Try again in a moment.')),
+      );
+      return;
+    }
+    unawaited(mavae.show());
+  }
+
   Widget home() {
     final compact = MediaQuery.sizeOf(context).width < 1000;
     final preset = context.millitopTheme.layoutPreset;
@@ -1858,12 +1893,23 @@ class _LauncherState extends State<Launcher>
             ),
           ];
 
+    final searchHero = Padding(
+      padding: EdgeInsets.only(bottom: compact ? 22 : 34),
+      child: HomeSearchHero(
+        compact: compact,
+        autofocus: !serviceLocked,
+        onSearch: _openGlobalSearch,
+        onAskMavae: _askMavae,
+      ),
+    );
+
     if (AndroidTvPlatform.instance.isTv) {
       return ExcludeFocus(
         excluding: serviceLocked,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            searchHero,
             HomeAppTiles(profileId: widget.profileId),
             const SizedBox(height: 12),
             ExpansionTile(
@@ -1884,6 +1930,7 @@ class _LauncherState extends State<Launcher>
       );
     }
     final contentOrder = <Widget>[
+      searchHero,
       hero,
       SizedBox(height: compact ? 20 : 32),
       HomeAppTiles(profileId: widget.profileId),
@@ -1896,6 +1943,7 @@ class _LauncherState extends State<Launcher>
       contentOrder
         ..clear()
         ..addAll([
+          searchHero,
           HomeAppTiles(profileId: widget.profileId),
           const SizedBox(height: 30),
           hero,
@@ -1908,6 +1956,7 @@ class _LauncherState extends State<Launcher>
       contentOrder
         ..clear()
         ..addAll([
+          searchHero,
           hero,
           const SizedBox(height: 20),
           ...infoBlocks,

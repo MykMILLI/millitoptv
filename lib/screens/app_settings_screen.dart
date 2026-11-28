@@ -206,7 +206,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
   String tmdbApiKey = '';
   SharedFamilyAlbumSettings sharedFamilyAlbumSettings =
       const SharedFamilyAlbumSettings();
-  MillitopThemeId visualTheme = MillitopThemeId.auroraGlass;
+  MillitopThemeId visualTheme = MillitopThemeId.millitopMidnight;
   Map<String, dynamic> subtitleProviderSettings = const {};
   Map<String, dynamic> liveTvPlayerDefaults = const {};
   PlaybackPerformanceSettings playbackPerformance =

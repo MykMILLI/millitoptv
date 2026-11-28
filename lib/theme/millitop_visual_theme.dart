@@ -11,6 +11,7 @@ enum MillitopLayoutPreset {
 }
 
 enum MillitopThemeId {
+  millitopMidnight,
   auroraGlass,
   velocityRedline,
   cobaltHorizon,
@@ -248,6 +249,20 @@ class MillitopThemeController extends ChangeNotifier {
 
   static const List<MillitopThemeSpec> themes = [
     MillitopThemeSpec(
+      id: MillitopThemeId.millitopMidnight,
+      label: 'MILLITOP Midnight',
+      summary: 'Deep navy with purple glow, big search-first home.',
+      layoutPreset: MillitopLayoutPreset.cinematicTopBar,
+      background: Color(0xFF0B0C1F),
+      surface: Color(0xFF15172E),
+      surfaceVariant: Color(0xFF1F2140),
+      accent: Color(0xFF8B5CF6),
+      muted: Color(0xFFB9B9D9),
+      cardRadius: 20,
+      buttonRadius: 18,
+      fontFamily: 'Segoe UI',
+    ),
+    MillitopThemeSpec(
       id: MillitopThemeId.auroraGlass,
       label: 'Aurora Glass',
       summary: 'Glass panels, floating focus, cinematic spacing.',
@@ -364,13 +379,17 @@ class MillitopThemeController extends ChangeNotifier {
       case 'ember-canvas':
         return MillitopThemeId.emberCanvas;
       case 'aurora-glass':
-      default:
         return MillitopThemeId.auroraGlass;
+      case 'millitop-midnight':
+      default:
+        return MillitopThemeId.millitopMidnight;
     }
   }
 
   static String toStorage(MillitopThemeId id) {
     switch (id) {
+      case MillitopThemeId.millitopMidnight:
+        return 'millitop-midnight';
       case MillitopThemeId.auroraGlass:
         return 'aurora-glass';
       case MillitopThemeId.velocityRedline:

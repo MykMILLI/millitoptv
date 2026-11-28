@@ -1,0 +1,152 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:millitop_tv/features/millitop_ai/ai_models.dart';
+import 'package:millitop_tv/screens/global_search_screen.dart';
+import 'package:millitop_tv/theme/millitop_visual_theme.dart';
+
+AiMediaMatch _match(String title, String type, {int? year}) => AiMediaMatch(
+  sourceId: 'src',
+  sourceName: 'Source',
+  mediaId: title.toLowerCase(),
+  title: title,
+  mediaType: type,
+  cachedAt: DateTime(2026),
+  year: year,
+);
+
+GlobalSearchSources _sources({
+  List<AiMediaMatch> media = const [],
+  List<AiMediaMatch> channels = const [],
+  List<AiMediaMatch> music = const [],
+  bool musicFails = false,
+}) => GlobalSearchSources(
+  media: (_) async => AiReply(text: '', media: media),
+  channels: (_) async => AiReply(text: '', media: channels),
+  music: (_) async {
+    if (musicFails) throw StateError('offline');
+    return AiReply(text: '', media: music);
+  },
+);
+
+Future<void> _pump(
+  WidgetTester tester,
+  GlobalSearchSources sources, {
+  required void Function(AiMediaMatch) onOpen,
+  String query = 'chill',
+}) async {
+  tester.view.physicalSize = const Size(1600, 1000);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: MillitopThemeController.themes.first.toThemeData(),
+      home: GlobalSearchScreen(
+        profileId: 1,
+        sources: sources,
+        initialQuery: query,
+        onOpen: (match) async => onOpen(match),
+        onAskMavae: () async {},
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('shows a Mavae answer and rows for every source', (tester) async {
+    AiMediaMatch? opened;
+    await _pump(
+      tester,
+      _sources(
+        channels: [_match('Lofi Chill 24/7', 'channel')],
+        media: [
+          _match('The Big Chill', 'movie', year: 1983),
+          _match('Chilled', 'series'),
+        ],
+        music: [_match('Chill Out', 'music')],
+      ),
+      onOpen: (m) => opened = m,
+    );
+
+    expect(find.text('MAVAE'), findsOneWidget);
+    expect(
+      find.textContaining('Lofi Chill 24/7 is on Live TV.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('2 movies and shows and 1 song'), findsOneWidget);
+    expect(find.text('On Live TV'), findsOneWidget);
+    expect(find.text('Movies & shows'), findsOneWidget);
+    expect(find.text('Music'), findsOneWidget);
+    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.text('Show'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('global-search-play-best')));
+    await tester.pump();
+    expect(opened?.title, 'Lofi Chill 24/7');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an exact title match wins over the first channel', (tester) async {
+    await _pump(
+      tester,
+      _sources(
+        channels: [_match('Chill Out TV', 'channel')],
+        media: [_match('Chill', 'movie', year: 2024)],
+      ),
+      onOpen: (_) {},
+    );
+    expect(find.textContaining('I found Chill (2024).'), findsOneWidget);
+    expect(find.text('Play Chill'), findsOneWidget);
+  });
+
+  testWidgets('a failing source is reported, others still show', (tester) async {
+    await _pump(
+      tester,
+      _sources(media: [_match('Chilled', 'series')], musicFails: true),
+      onOpen: (_) {},
+    );
+    expect(find.textContaining('Couldn’t check Music right now.'), findsOneWidget);
+    expect(find.text('Movies & shows'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('no results gives a plain-language Mavae reply', (tester) async {
+    await _pump(tester, _sources(), onOpen: (_) {}, query: 'zzzz');
+    expect(find.textContaining('I couldn’t find anything for “zzzz”'), findsOneWidget);
+    expect(find.byKey(const ValueKey('global-search-play-best')), findsNothing);
+  });
+
+  testWidgets('remote OK on the play button opens the result', (tester) async {
+    AiMediaMatch? opened;
+    await _pump(
+      tester,
+      _sources(media: [_match('Dune', 'movie', year: 2021)]),
+      onOpen: (m) => opened = m,
+      query: 'dune',
+    );
+    final play = find.byKey(const ValueKey('global-search-play-best'));
+    await tester.tap(play); // tapping also gives it focus
+    await tester.pump();
+    opened = null;
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(opened?.title, 'Dune');
+  });
+
+  test('MILLITOP Midnight is the default theme and round-trips storage', () {
+    expect(MillitopThemeController.themes.first.id, MillitopThemeId.millitopMidnight);
+    expect(MillitopThemeController.fromStorage(null), MillitopThemeId.millitopMidnight);
+    expect(
+      MillitopThemeController.fromStorage(
+        MillitopThemeController.toStorage(MillitopThemeId.millitopMidnight),
+      ),
+      MillitopThemeId.millitopMidnight,
+    );
+    expect(MillitopThemeController.fromStorage('aurora-glass'), MillitopThemeId.auroraGlass);
+  });
+}

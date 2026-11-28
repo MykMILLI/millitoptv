@@ -1,0 +1,149 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../services/device_connection.dart';
+import '../theme/millitop_visual_theme.dart';
+
+/// A remote-friendly pressable surface.
+///
+/// D-pad arrows move focus, OK/Enter/Select/Space activates, and the focused
+/// item gets a thick white outline with an accent glow so people watching from
+/// the couch always know where they are.
+class MillitopFocusable extends StatefulWidget {
+  const MillitopFocusable({
+    super.key,
+    required this.onPressed,
+    required this.child,
+    this.semanticLabel,
+    this.autofocus = false,
+    this.borderRadius = 20,
+    this.focusNode,
+    this.focusScale = 1.04,
+  });
+
+  final VoidCallback onPressed;
+  final Widget child;
+  final String? semanticLabel;
+  final bool autofocus;
+  final double borderRadius;
+  final FocusNode? focusNode;
+  final double focusScale;
+
+  @override
+  State<MillitopFocusable> createState() => _MillitopFocusableState();
+}
+
+class _MillitopFocusableState extends State<MillitopFocusable> {
+  bool _focused = false;
+  bool _hovered = false;
+
+  static const _directions = <LogicalKeyboardKey, TraversalDirection>{
+    LogicalKeyboardKey.arrowUp: TraversalDirection.up,
+    LogicalKeyboardKey.arrowDown: TraversalDirection.down,
+    LogicalKeyboardKey.arrowLeft: TraversalDirection.left,
+    LogicalKeyboardKey.arrowRight: TraversalDirection.right,
+  };
+
+  static final _activateKeys = <LogicalKeyboardKey>{
+    LogicalKeyboardKey.enter,
+    LogicalKeyboardKey.numpadEnter,
+    LogicalKeyboardKey.space,
+    LogicalKeyboardKey.select,
+    LogicalKeyboardKey.gameButtonA,
+  };
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    DeviceConnection.instance.noteInteraction();
+    final direction = _directions[event.logicalKey];
+    if (direction != null) {
+      node.focusInDirection(direction);
+      return KeyEventResult.handled;
+    }
+    if (_activateKeys.contains(event.logicalKey)) {
+      if (event is KeyDownEvent) widget.onPressed();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _onFocusChange(bool value) {
+    setState(() => _focused = value);
+    if (!value) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 180),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.millitopTheme;
+    final radius = BorderRadius.circular(widget.borderRadius);
+    final lifted = _focused || _hovered;
+    return Semantics(
+      button: true,
+      label: widget.semanticLabel,
+      child: Focus(
+        focusNode: widget.focusNode,
+        autofocus: widget.autofocus,
+        onFocusChange: _onFocusChange,
+        onKeyEvent: _onKey,
+        child: Builder(
+          builder: (focusContext) => MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                Focus.of(focusContext).requestFocus();
+                widget.onPressed();
+              },
+              child: AnimatedScale(
+                scale: _focused ? widget.focusScale : (_hovered ? 1.015 : 1),
+                duration: const Duration(milliseconds: 150),
+                curve: Curves.easeOutCubic,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 150),
+                  foregroundDecoration: BoxDecoration(
+                    borderRadius: radius,
+                    border: Border.all(
+                      color: _focused
+                          ? Colors.white
+                          : _hovered
+                          ? tokens.accentColor.withAlpha(180)
+                          : Colors.transparent,
+                      width: 3,
+                    ),
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: radius,
+                    boxShadow: lifted
+                        ? [
+                            BoxShadow(
+                              color: tokens.accentColor.withAlpha(
+                                _focused ? 150 : 70,
+                              ),
+                              blurRadius: _focused ? 26 : 14,
+                              spreadRadius: _focused ? 2 : 0,
+                            ),
+                          ]
+                        : const [],
+                  ),
+                  child: ClipRRect(borderRadius: radius, child: widget.child),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

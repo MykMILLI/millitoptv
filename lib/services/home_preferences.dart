@@ -344,7 +344,7 @@ class HomePreferences {
       (await SharedPreferences.getInstance()).getString(
         'home.visualTheme.v1.$profile',
       ) ??
-      'aurora-glass';
+      'millitop-midnight';
 
   Future<void> setVisualTheme(int profile, String value) async {
     final normalized = value.trim();

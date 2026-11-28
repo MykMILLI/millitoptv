@@ -384,6 +384,12 @@ class MavaeAgentService implements AiService {
     }
   }
 
+  /// Global search: live channels whose name matches [query].
+  Future<AiReply> searchChannels(String query) => _channels(query);
+
+  /// Global search: songs, artists and albums in the cached music library.
+  Future<AiReply> searchMusic(String query) => _music(query, 'all');
+
   Future<AiReply> _music(
     String query,
     String category, {
