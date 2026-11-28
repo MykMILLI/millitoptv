@@ -37,7 +37,7 @@ class _MillitopFocusableState extends State<MillitopFocusable> {
   bool _focused = false;
   bool _hovered = false;
 
-  static const _directions = <LogicalKeyboardKey, TraversalDirection>{
+  static final _directions = <LogicalKeyboardKey, TraversalDirection>{
     LogicalKeyboardKey.arrowUp: TraversalDirection.up,
     LogicalKeyboardKey.arrowDown: TraversalDirection.down,
     LogicalKeyboardKey.arrowLeft: TraversalDirection.left,
