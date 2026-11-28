@@ -46,12 +46,14 @@ void main() {
 
   testWidgets('sidebar switches pages', (tester) async {
     await _pumpLauncher(tester, const Size(1920, 1080));
+    // Messages shows a loading spinner that never settles in tests, so wait a
+    // fixed time rather than pumpAndSettle.
     await tester.tap(find.byKey(const ValueKey('sidebar-page-4')));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
     final launcher = tester.state(find.byType(Launcher)) as dynamic;
     expect(launcher.page, 4);
     await tester.tap(find.byKey(const ValueKey('sidebar-page-0')));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(launcher.page, 0);
   });
 
