@@ -6,8 +6,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../features/millitop_ai/ai_models.dart';
 import '../features/millitop_ai/mavae_agent_service.dart';
+import '../services/android_tv_platform.dart';
 import '../theme/millitop_visual_theme.dart';
 import '../widgets/millitop_focusable.dart';
+import '../widgets/on_screen_keyboard.dart';
 import 'home/home_search_hero.dart';
 
 /// The searches behind global search. Mavae uses the same ones, so the search
@@ -39,6 +41,7 @@ class GlobalSearchScreen extends StatefulWidget {
     required this.onOpen,
     this.onAskMavae,
     this.initialQuery = '',
+    this.showKeyboardOnStart,
   });
 
   final int profileId;
@@ -46,6 +49,10 @@ class GlobalSearchScreen extends StatefulWidget {
   final Future<void> Function(AiMediaMatch match) onOpen;
   final Future<void> Function()? onAskMavae;
   final String initialQuery;
+
+  /// Open the on-screen keyboard right away. Defaults to on for Android TV
+  /// when there is no starting query.
+  final bool? showKeyboardOnStart;
 
   @override
   State<GlobalSearchScreen> createState() => _GlobalSearchScreenState();
@@ -66,6 +73,9 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   List<AiMediaMatch> _music = const [];
   List<String> _unavailable = const [];
   List<String> _recent = const [];
+  late bool _keyboard =
+      widget.showKeyboardOnStart ??
+      (AndroidTvPlatform.instance.isTv && widget.initialQuery.trim().isEmpty);
 
   String get _recentKey => 'search.recent.v1.${widget.profileId}';
 
@@ -218,8 +228,34 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     return '$lead I also found $list.';
   }
 
+  void _setText(String text) {
+    _query.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _onChanged(text);
+  }
+
+  void _typeKey(String key) => _setText(_query.text + key);
+
+  void _backspace() {
+    final text = _query.text;
+    if (text.isEmpty) return;
+    _setText(text.characters.skipLast(1).toString());
+  }
+
+  void _toggleKeyboard() => setState(() => _keyboard = !_keyboard);
+
   KeyEventResult _fieldKeys(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final ok = event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+        event.logicalKey == LogicalKeyboardKey.select;
+    if (ok && _query.text.trim().isEmpty) {
+      // Remotes without a keyboard press OK on the empty box: give them keys.
+      setState(() => _keyboard = true);
+      return KeyEventResult.handled;
+    }
     if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
       _field.focusInDirection(TraversalDirection.down);
       return KeyEventResult.handled;
@@ -291,6 +327,28 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
             ),
           ),
         ),
+        SizedBox(width: compact ? 8 : 16),
+        MillitopFocusable(
+          key: const ValueKey('global-search-keyboard-toggle'),
+          borderRadius: 30,
+          semanticLabel: _keyboard
+              ? 'Hide on-screen keyboard'
+              : 'Show on-screen keyboard',
+          onPressed: _toggleKeyboard,
+          child: Container(
+            width: compact ? 48 : 60,
+            height: compact ? 48 : 60,
+            color: _keyboard
+                ? tokens.accentColor.withAlpha(150)
+                : Colors.white.withAlpha(18),
+            child: Icon(
+              _keyboard
+                  ? Icons.keyboard_hide_outlined
+                  : Icons.keyboard_alt_outlined,
+              color: Colors.white,
+            ),
+          ),
+        ),
         if (widget.onAskMavae != null) ...[
           SizedBox(width: compact ? 8 : 16),
           MillitopFocusable(
@@ -332,6 +390,32 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
 
     final body = <Widget>[
       header,
+      if (_keyboard)
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: OnScreenKeyboard(
+              key: const ValueKey('global-search-keyboard'),
+              onKey: _typeKey,
+              onBackspace: _backspace,
+              onClear: () => _setText(''),
+              onSubmit: () => unawaited(_run(_query.text)),
+              onClose: () {
+                setState(() => _keyboard = false);
+                _field.requestFocus();
+              },
+            ),
+          ),
+        )
+      else if (_query.text.isEmpty && !compact)
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text(
+            'Using a remote with no keyboard? Press OK for on-screen keys.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: tokens.mutedColor, fontSize: 16),
+          ),
+        ),
       const SizedBox(height: 8),
       SizedBox(
         height: 4,

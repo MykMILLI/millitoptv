@@ -9,6 +9,8 @@ import 'screens/sleep_mode_panel.dart';
 import 'screens/home_app_tiles.dart';
 import 'screens/global_search_screen.dart';
 import 'screens/home/home_search_hero.dart';
+import 'screens/live_tv_media_screen.dart';
+import 'widgets/launcher_sidebar.dart';
 import 'screens/app_settings_screen.dart';
 import 'screens/customer_account_panel.dart';
 import 'services/household_billing.dart';
@@ -511,7 +513,14 @@ class _LauncherState extends State<Launcher>
     with SingleTickerProviderStateMixin {
   static const bool _sharedFamilyAlbumEnabled = false;
   // Stable page IDs: Account remains 3 and DVR remains 2.
-  final pages = ['Home', 'Discover', 'DVR', 'Account', 'Updates', 'Playlist'];
+  final pages = [
+    'Home',
+    'Discover',
+    'Recordings',
+    'Account',
+    'Messages',
+    'Playlist',
+  ];
   int _navigationPageAt(int index) => const [0, 1, 5, 2, 3, 4][index];
   void _closeProfilePip() {
     final previous = PipPlaybackController.instance.session;
@@ -532,6 +541,7 @@ class _LauncherState extends State<Launcher>
   Timer? serviceAccessPoll;
   late final AnimationController musicMiniSpinController;
   bool serviceLocked = false;
+  Set<String> _hiddenApps = const {};
   String serviceLockReason = '';
   final HouseholdBillingController _billingController =
       HouseholdBillingController();
@@ -631,6 +641,7 @@ class _LauncherState extends State<Launcher>
       _handleDeepLinkAction,
     );
     RemoteInbox.instance.notices.addListener(_onInboxUpdated);
+    unawaited(_loadHiddenApps());
     welcomeFadeTimer = Timer(const Duration(milliseconds: 1650), () {
       if (mounted) {
         setState(() => welcomeVisible = false);
@@ -1625,6 +1636,148 @@ class _LauncherState extends State<Launcher>
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _loadHiddenApps() async {
+    try {
+      final hidden = await HomePreferences().hiddenApps(widget.profileId);
+      if (mounted) setState(() => _hiddenApps = hidden);
+    } catch (_) {
+      // Sidebar falls back to showing every app.
+    }
+  }
+
+  bool _blockedByServiceLock() {
+    if (!serviceLocked) return false;
+    unawaited(
+      notice(
+        'Service locked',
+        serviceLockReason.isEmpty
+            ? 'This service is currently locked until billing is restored.'
+            : serviceLockReason,
+      ),
+    );
+    return true;
+  }
+
+  void _pushFromSidebar(Widget Function() builder) {
+    if (_blockedByServiceLock()) return;
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(builder: (_) => builder()),
+      ),
+    );
+  }
+
+  Widget _sidebar() {
+    final profileName =
+        SelectedProfileScope.maybeOf(context)?.profile.name.trim() ?? '';
+    SidebarEntry pageEntry(int index, IconData icon, {int badge = 0}) =>
+        SidebarEntry(
+          key: ValueKey('sidebar-page-$index'),
+          label: pages[index],
+          icon: icon,
+          selected: page == index,
+          badge: badge,
+          onPressed: () => _selectPage(index),
+        );
+    return ValueListenableBuilder<List<RemoteNotice>>(
+      valueListenable: RemoteInbox.instance.notices,
+      builder: (context, notices, _) => AnimatedBuilder(
+        animation: PipPlaybackController.instance,
+        builder: (context, _) => LauncherSidebar(
+          profileName: profileName,
+          primary: [
+            pageEntry(0, Icons.home_rounded),
+            SidebarEntry(
+              key: const ValueKey('sidebar-search'),
+              label: 'Search',
+              icon: Icons.search_rounded,
+              onPressed: () {
+                if (!_blockedByServiceLock()) _openGlobalSearch();
+              },
+            ),
+            if (!_hiddenApps.contains('native:iptvnator'))
+              SidebarEntry(
+                key: const ValueKey('sidebar-live-tv'),
+                label: 'Live TV',
+                icon: Icons.live_tv_rounded,
+                onPressed: () => _pushFromSidebar(
+                  () => LiveTvScreen(profileId: widget.profileId),
+                ),
+              ),
+            if (!_hiddenApps.contains('native:vod'))
+              SidebarEntry(
+                key: const ValueKey('sidebar-movies'),
+                label: 'Movies & Series',
+                icon: Icons.movie_filter_rounded,
+                onPressed: () => _pushFromSidebar(
+                  () => LiveTvMediaScreen(profileId: widget.profileId),
+                ),
+              ),
+            if (!_hiddenApps.contains('native:music'))
+              SidebarEntry(
+                key: const ValueKey('sidebar-music'),
+                label: 'Music',
+                icon: Icons.graphic_eq_rounded,
+                onPressed: () => _pushFromSidebar(
+                  () => MusicScreen(profileId: widget.profileId),
+                ),
+              ),
+            pageEntry(5, Icons.queue_music_rounded),
+          ],
+          more: [
+            pageEntry(1, Icons.explore_outlined),
+            pageEntry(2, Icons.fiber_manual_record_outlined),
+            pageEntry(
+              4,
+              Icons.campaign_outlined,
+              badge: notices.where((m) => !m.opened).length,
+            ),
+            pageEntry(3, Icons.person_outline_rounded),
+          ],
+          bottom: [
+            if (PipPlaybackController.instance.hasVisibleMiniPlayer)
+              SidebarEntry(
+                key: const ValueKey('tv-header-stop-pip'),
+                label: 'Stop playback',
+                icon: Icons.stop_circle_outlined,
+                onPressed: () =>
+                    unawaited(PipPlaybackController.instance.close()),
+              ),
+            SidebarEntry(
+              key: const ValueKey('launcher-themes'),
+              label: 'Themes',
+              icon: Icons.palette_outlined,
+              onPressed: () => unawaited(_openThemePicker()),
+            ),
+            SidebarEntry(
+              key: const ValueKey('launcher-settings'),
+              label: 'Settings',
+              icon: Icons.settings_outlined,
+              onPressed: _openSettings,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _withSidebar(bool compact, Widget content) {
+    if (compact) return content;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sidebar(),
+        const SizedBox(width: 32),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 24),
+            child: content,
+          ),
+        ),
+      ],
     );
   }
 
@@ -2991,16 +3144,20 @@ class _LauncherState extends State<Launcher>
               child: SafeArea(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
-                    compact ? 12 : 36,
-                    compact ? 12 : 24,
+                    compact ? 12 : 0,
+                    compact ? 12 : 0,
                     compact ? 12 : 36,
                     16,
                   ),
-                  child: Column(
+                  child: _withSidebar(
+                    compact,
+                    Column(
                     children: [
                       const HomeHubButton(),
-                      _navigationHeader(compact, themePreset),
-                      SizedBox(height: compact ? 14 : 30),
+                      if (compact) ...[
+                        _navigationHeader(compact, themePreset),
+                        const SizedBox(height: 14),
+                      ],
                       Expanded(
                         child: FocusTraversalGroup(
                           policy: ReadingOrderTraversalPolicy(),
@@ -3095,6 +3252,7 @@ class _LauncherState extends State<Launcher>
                         },
                       ),
                     ],
+                  ),
                   ),
                 ),
               ),

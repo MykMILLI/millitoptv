@@ -1,0 +1,76 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:millitop_tv/main.dart';
+import 'package:millitop_tv/widgets/launcher_sidebar.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+Future<void> _pumpLauncher(WidgetTester tester, Size size) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(const MaterialApp(home: Launcher(profileId: 1)));
+  await tester.pumpAndSettle();
+  await tester.pump(const Duration(milliseconds: 2500));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('wide screens get the sidebar with the short main menu', (
+    tester,
+  ) async {
+    await _pumpLauncher(tester, const Size(1920, 1080));
+    expect(find.byType(LauncherSidebar), findsOneWidget);
+    for (final key in [
+      'sidebar-page-0',
+      'sidebar-search',
+      'sidebar-live-tv',
+      'sidebar-movies',
+      'sidebar-music',
+      'sidebar-page-5',
+      'sidebar-page-1',
+      'sidebar-page-2',
+      'sidebar-page-4',
+      'sidebar-page-3',
+      'launcher-themes',
+      'launcher-settings',
+    ]) {
+      expect(find.byKey(ValueKey(key)), findsOneWidget, reason: key);
+    }
+    expect(find.text('Recordings'), findsOneWidget);
+    expect(find.text('Messages'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sidebar switches pages', (tester) async {
+    await _pumpLauncher(tester, const Size(1920, 1080));
+    await tester.tap(find.byKey(const ValueKey('sidebar-page-4')));
+    await tester.pumpAndSettle();
+    final launcher = tester.state(find.byType(Launcher)) as dynamic;
+    expect(launcher.page, 4);
+    await tester.tap(find.byKey(const ValueKey('sidebar-page-0')));
+    await tester.pumpAndSettle();
+    expect(launcher.page, 0);
+  });
+
+  testWidgets('apps hidden for a profile are not in the sidebar', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'home.hiddenApps.v1.1': ['native:music'],
+    });
+    await _pumpLauncher(tester, const Size(1920, 1080));
+    expect(find.byKey(const ValueKey('sidebar-music')), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar-live-tv')), findsOneWidget);
+  });
+
+  testWidgets('phones keep the compact top menu instead of the sidebar', (
+    tester,
+  ) async {
+    await _pumpLauncher(tester, const Size(412, 915));
+    expect(find.byType(LauncherSidebar), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}

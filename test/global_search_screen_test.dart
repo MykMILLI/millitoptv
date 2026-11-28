@@ -35,6 +35,7 @@ Future<void> _pump(
   GlobalSearchSources sources, {
   required void Function(AiMediaMatch) onOpen,
   String query = 'chill',
+  bool? keyboard,
 }) async {
   tester.view.physicalSize = const Size(1600, 1000);
   tester.view.devicePixelRatio = 1;
@@ -47,6 +48,7 @@ Future<void> _pump(
         profileId: 1,
         sources: sources,
         initialQuery: query,
+        showKeyboardOnStart: keyboard,
         onOpen: (match) async => onOpen(match),
         onAskMavae: () async {},
       ),
@@ -136,6 +138,63 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pump();
     expect(opened?.title, 'Dune');
+  });
+
+  testWidgets('on-screen keyboard types and searches', (tester) async {
+    await _pump(
+      tester,
+      _sources(media: [_match('Dune', 'movie', year: 2021)]),
+      onOpen: (_) {},
+      query: '',
+      keyboard: true,
+    );
+    expect(find.byKey(const ValueKey('global-search-keyboard')), findsOneWidget);
+    for (final key in ['d', 'u', 'n', 'e']) {
+      await tester.tap(find.byKey(ValueKey('osk-$key')));
+      await tester.pump();
+    }
+    final field = tester.widget<TextField>(
+      find.byKey(const ValueKey('global-search-field')),
+    );
+    expect(field.controller!.text, 'dune');
+    await tester.tap(find.byKey(const ValueKey('osk-delete')));
+    await tester.pump();
+    expect(field.controller!.text, 'dun');
+    await tester.tap(find.byKey(const ValueKey('osk-e')));
+    await tester.tap(find.byKey(const ValueKey('osk-search')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('I found Dune (2021).'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('OK on the empty search box opens the on-screen keyboard', (
+    tester,
+  ) async {
+    await _pump(tester, _sources(), onOpen: (_) {}, query: '', keyboard: false);
+    expect(find.byKey(const ValueKey('global-search-keyboard')), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('global-search-keyboard')), findsOneWidget);
+  });
+
+  testWidgets('on-screen keyboard fits a phone', (tester) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GlobalSearchScreen(
+          profileId: 1,
+          sources: _sources(),
+          showKeyboardOnStart: true,
+          onOpen: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('osk-search')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   test('MILLITOP Midnight is the default theme and round-trips storage', () {

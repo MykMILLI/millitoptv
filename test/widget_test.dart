@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:millitop_tv/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:millitop_tv/theme/millitop_visual_theme.dart';
+import 'package:millitop_tv/widgets/launcher_sidebar.dart';
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -18,7 +19,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('MILLITOP TV'), findsOneWidget);
-    expect(find.text('Live TV'), findsOneWidget);
+    // Live TV appears as a Home tile and, on wide screens, in the sidebar.
+    expect(find.text('Live TV'), findsWidgets);
+    expect(find.byType(LauncherSidebar), findsOneWidget);
     expect(find.text('Podcasts'), findsOneWidget);
     expect(find.text('YouTube'), findsOneWidget);
     expect(find.text('VLC player'), findsNothing);
@@ -61,11 +64,15 @@ void main() {
             await tester.scrollUntilVisible(
               find.text('Podcasts'),
               200,
+              // The page body, not the sidebar's own scroll area.
               scrollable: find
-                  .byWidgetPredicate(
-                    (widget) =>
-                        widget is Scrollable &&
-                        widget.axisDirection == AxisDirection.down,
+                  .descendant(
+                    of: find.byType(RefreshIndicator),
+                    matching: find.byWidgetPredicate(
+                      (widget) =>
+                          widget is Scrollable &&
+                          widget.axisDirection == AxisDirection.down,
+                    ),
                   )
                   .first,
             );
@@ -83,3 +90,4 @@ void main() {
     },
   );
 }
+
