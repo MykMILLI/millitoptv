@@ -26,14 +26,15 @@ function Git-Text($ref, $path) {
 # Files that already exist on the host: installed only when the host copy is
 # one we shipped before (any version in this repo's history), never over
 # someone's hand edits.
-$managed = @('server/index.mjs', 'server/dvr-routes.mjs', 'server/device-routes.mjs', 'Dockerfile', 'web/main.jsx', 'web/DevicesPanel.jsx')
+$managed = @('server/index.mjs', 'server/dvr-routes.mjs', 'server/device-routes.mjs', 'Dockerfile', 'web/main.jsx', 'web/DevicesPanel.jsx', 'server/ai-provider.mjs', 'server/ai-planner.mjs')
 # Files owned by this deploy: copied as they are.
 $added = @(
   'server/stream-proxy.mjs', 'server/stream-proxy.test.mjs',
   'server/account-routes.mjs', 'server/account-mailer.mjs', 'server/account-routes.test.mjs', 'server/account-schema.sql',
   'server/account-web/index.html', 'server/account-web/join.js', 'server/account-web/join.css',
   'web/HouseholdLoginsPanel.jsx', 'web/PlaybackDiagnosticsPanel.jsx', 'server/playback-diagnostics-routes.mjs',
-  'server/hub-mavae-routes.mjs', 'server/hub-mavae-routes.test.mjs'
+  'server/hub-mavae-routes.mjs', 'server/hub-mavae-routes.test.mjs',
+  'server/mavae-voice.mjs', 'server/mavae-voice.test.mjs', 'server/mavae-persona.mjs'
 )
 
 foreach ($f in $managed) {

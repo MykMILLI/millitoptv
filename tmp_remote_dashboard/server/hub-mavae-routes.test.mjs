@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { hubMavaeAnswer, readBridgeKey, registerHubMavaeRoutes } from './hub-mavae-routes.mjs';
+import { homeContext, hubMavaeAnswer, parseModelAnswer, readBridgeKey, registerHubMavaeRoutes, systemPrompt } from './hub-mavae-routes.mjs';
 
 test('open requests navigate', () => {
   assert.equal(hubMavaeAnswer('open the calendar').actions[0].url, '/calendar');
@@ -50,6 +50,36 @@ test('open-ended questions go to the model, with a safe fallback', async () => {
   });
   await serve({ bridgeKey: () => 'k', ask: async () => { throw new Error('down'); } }, async url => {
     const reply = await (await post(url, { message: 'what can you help me with today?' }, 'k')).json();
-    assert.match(reply.text, /not sure/);
+    assert.match(reply.text, /lists|chores|stars/);
   });
+});
+
+test('the model can hand Home Hub an action, which never claims to be done', () => {
+  const reply = parseModelAnswer('Oh no, out of milk again? I can fix that.\nACTION: {"tool":"shopping.add","items":["milk"],"list":""}');
+  assert.equal(reply.text, 'Oh no, out of milk again? I can fix that.');
+  assert.deepEqual(reply.intent, { tool: 'shopping.add', items: ['milk'], list: '' });
+  assert.equal(parseModelAnswer('Sure!\nACTION: {"tool":"rm -rf"}').intent, undefined);
+  assert.equal(parseModelAnswer('Sure!\nACTION: {not json').text, 'Sure!');
+  const nav = parseModelAnswer('The calendar has it.\nPAGE: /calendar');
+  assert.equal(nav.actions[0].url, '/calendar');
+});
+
+test('Mavae knows the family and who may give stars', () => {
+  const home = homeContext({ shopping_lists: ['Groceries', 'Costco'], people: ['Mykal', 'Avery'], kids: ['Avery'], can_give_stars: false });
+  const prompt = systemPrompt({ name: 'Grandma Jo' }, home);
+  assert.match(prompt, /Groceries, Costco/);
+  assert.match(prompt, /cannot give gold stars/);
+  assert.match(prompt, /talking with Grandma/);
+  assert.match(prompt, /warm, upbeat/);
+  assert.equal(homeContext(null).lists.length, 0);
+});
+
+test('the AI is told about the household it is helping', async () => {
+  let seen;
+  await serve({ bridgeKey: () => 'k', ask: async (m, h, member, home) => { seen = home; return { text: 'ok', actions: [], intent: { tool: 'star.give', who: 'Avery' } }; } }, async url => {
+    const reply = await (await post(url, { message: 'my little one was so kind to her sister today', home: { kids: ['Avery'], can_give_stars: true } }, 'k')).json();
+    assert.equal(reply.intent.tool, 'star.give');
+  });
+  assert.deepEqual(seen.kids, ['Avery']);
+  assert.equal(seen.canGiveStars, true);
 });

@@ -881,6 +881,31 @@ class DeviceConnection {
     }
   }
 
+  /// Mavae's own voice: the dashboard turns [text] into speech and returns a
+  /// short-lived link to the clip (the same voice Home Hub uses). Null when
+  /// her voice isn't available, so the app falls back to the device voice.
+  Future<Uri?> mavaeSpeechUrl(String text) async {
+    final saved = _record;
+    if (saved == null || _suspended || text.trim().isEmpty) return null;
+    try {
+      final server = validateServer(saved['serverUrl'] as String);
+      final data = await _post(
+        server,
+        '/api/device/mavae/speech',
+        {'text': text.length > 600 ? text.substring(0, 600) : text},
+        token: saved['deviceToken'] as String,
+        requestTimeout: const Duration(seconds: 30),
+      );
+      final path = '${data['url'] ?? ''}';
+      if (!RegExp(r'^/api/mavae/voice/[A-Za-z0-9_-]{24}\.mp3$').hasMatch(path)) {
+        return null;
+      }
+      return server.resolve(path);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Sends a "forgot password" email. Always answers the same way so it does
   /// not reveal which emails have accounts.
   Future<String> requestPasswordReset(String address, String email) async {

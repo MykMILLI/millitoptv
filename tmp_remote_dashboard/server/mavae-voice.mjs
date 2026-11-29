@@ -1,0 +1,180 @@
+// Mavae's voice: one voice for MILLITOP TV (Android, Windows, web) and Home Hub.
+//
+// Speech is made by a local Kokoro TTS server (container `mavae-voice`, set up by
+// tools/setup-mavae-voice.ps1) on the same Docker network as the dashboard, so
+// nothing she says leaves the house. Clips are cached briefly and served from an
+// unguessable URL so every player (media_kit, <audio>) can stream them without
+// custom headers.
+//
+//   POST /api/device/mavae/speech   device credential  {text} -> {url, voice}
+//   POST /api/hub/mavae/speech      x-hub-key (Home Hub) {text} -> audio/mpeg
+//   GET  /api/mavae/voice/:id.mp3   the clip (10 minutes, then gone)
+//   GET  /api/device/mavae/voice    device credential  -> {available, voice}
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+
+export const DEFAULT_VOICE = 'af_heart';
+const CLIP_TTL_MS = 10 * 60 * 1000;
+const MAX_CLIPS = 200;
+const MAX_TEXT = 600;
+
+export function speechText(raw) {
+  return String(raw ?? '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B50}\u{FE0F}]/gu, '')
+    .replace(/[*_`#>]+/g, '')
+    .replace(/https?:\/\/\S+/g, 'the link')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_TEXT);
+}
+
+export class MavaeVoice {
+  constructor({
+    baseUrl = process.env.MAVAE_TTS_URL || 'http://mavae-voice:8880',
+    voice = process.env.MAVAE_TTS_VOICE || DEFAULT_VOICE,
+    speed = Number(process.env.MAVAE_TTS_SPEED || 1.0),
+    fetchImpl = fetch,
+    now = () => Date.now(),
+  } = {}) {
+    this.baseUrl = String(baseUrl).replace(/\/+$/, '');
+    this.voice = voice;
+    this.speed = Number.isFinite(speed) && speed >= 0.7 && speed <= 1.3 ? speed : 1.0;
+    this.fetch = fetchImpl;
+    this.now = now;
+    this.byText = new Map(); // sha -> {id, audio, at}
+    this.byId = new Map(); // id -> entry
+  }
+
+  prune() {
+    const cutoff = this.now() - CLIP_TTL_MS;
+    for (const [sha, entry] of this.byText) {
+      if (entry.at < cutoff || this.byText.size > MAX_CLIPS) {
+        this.byText.delete(sha);
+        this.byId.delete(entry.id);
+      }
+    }
+  }
+
+  async available() {
+    try {
+      const r = await this.fetch(`${this.baseUrl}/v1/audio/voices`, { signal: AbortSignal.timeout(4000) });
+      return r.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async synthesize(rawText) {
+    const text = speechText(rawText);
+    if (!text) return null;
+    this.prune();
+    const sha = createHash('sha256').update(`${this.voice}|${this.speed}|${text}`).digest('hex');
+    const cached = this.byText.get(sha);
+    if (cached) {
+      cached.at = this.now();
+      return cached;
+    }
+    const response = await this.fetch(`${this.baseUrl}/v1/audio/speech`, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(25000),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'kokoro', input: text, voice: this.voice, response_format: 'mp3', speed: this.speed, stream: false }),
+    });
+    if (!response.ok) throw new Error(`Voice server answered ${response.status}`);
+    const audio = Buffer.from(await response.arrayBuffer());
+    if (!audio.length || audio.length > 8 * 1024 * 1024) throw new Error('Voice clip was empty or too large');
+    const entry = { id: randomBytes(18).toString('base64url'), audio, at: this.now() };
+    this.byText.set(sha, entry);
+    this.byId.set(entry.id, entry);
+    return entry;
+  }
+
+  clip(id) {
+    this.prune();
+    return this.byId.get(id) ?? null;
+  }
+}
+
+function sameKey(a, b) {
+  const left = Buffer.from(String(a));
+  const right = Buffer.from(String(b));
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export function registerMavaeVoiceRoutes(app, { pool, limiter, bridgeKey, voice = new MavaeVoice(), log = console } = {}) {
+  const limit = limiter({ windowMs: 60000, limit: 90, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Mavae needs a moment to catch her breath.' } });
+
+  async function device(req, res, next) {
+    const match = /^Bearer (mtv_[A-Za-z0-9_-]{43})$/.exec(req.get('authorization') ?? '');
+    if (!match) return res.status(401).json({ error: 'Device authentication required.' });
+    try {
+      const result = await pool.query(`
+        SELECT d.id
+        FROM millitop_tv.device_credentials c
+        JOIN millitop_tv.devices d ON d.id = c.device_id
+        JOIN millitop_tv.households h ON h.id = d.household_id
+        WHERE c.token_hash = $1
+          AND c.revoked_at IS NULL
+          AND (c.expires_at IS NULL OR c.expires_at > now())
+          AND d.revoked_at IS NULL AND h.active = true
+        LIMIT 1`, [createHash('sha256').update(match[1]).digest('hex')]);
+      if (!result.rowCount) return res.status(401).json({ error: 'Device credential is invalid or revoked.' });
+      next();
+    } catch {
+      res.status(503).json({ error: 'Device access could not be verified.' });
+    }
+  }
+
+  function hub(req, res, next) {
+    const key = bridgeKey?.();
+    if (!key) return res.status(503).json({ error: 'Home Hub is not connected yet.' });
+    if (!sameKey(req.get('x-hub-key') ?? '', key)) return res.status(401).json({ error: 'Not allowed.' });
+    next();
+  }
+
+  async function make(req, res) {
+    try {
+      return await voice.synthesize(req.body?.text);
+    } catch (error) {
+      log.warn?.(`Mavae voice unavailable: ${error?.message ?? error}`);
+      res.status(503).json({ error: 'Mavae’s voice is resting right now.', fallback: 'device' });
+      return undefined;
+    }
+  }
+
+  app.get('/api/device/mavae/voice', limit, device, async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({ available: await voice.available(), voice: voice.voice });
+  });
+
+  app.post('/api/device/mavae/speech', limit, device, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const clip = await make(req, res);
+    if (clip === undefined) return;
+    if (!clip) return res.status(204).end();
+    res.json({ url: `/api/mavae/voice/${clip.id}.mp3`, voice: voice.voice });
+  });
+
+  app.post('/api/hub/mavae/speech', limit, hub, async (req, res) => {
+    const clip = await make(req, res);
+    if (clip === undefined) return;
+    if (!clip) return res.status(204).end();
+    res.set({ 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'Content-Length': String(clip.audio.length) });
+    res.end(clip.audio);
+  });
+
+  app.get('/api/mavae/voice/:id.mp3', (req, res) => {
+    const clip = /^[A-Za-z0-9_-]{24}$/.test(req.params.id) ? voice.clip(req.params.id) : null;
+    if (!clip) return res.status(404).end();
+    res.set({
+      'Content-Type': 'audio/mpeg',
+      'Cache-Control': 'private, max-age=600',
+      'CDN-Cache-Control': 'no-store',
+      'Cloudflare-CDN-Cache-Control': 'no-store',
+      'Accept-Ranges': 'none',
+      'Content-Length': String(clip.audio.length),
+      'Access-Control-Allow-Origin': '*',
+    });
+    res.end(clip.audio);
+  });
+}

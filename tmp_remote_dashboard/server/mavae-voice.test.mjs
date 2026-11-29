@@ -1,0 +1,86 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import { MavaeVoice, registerMavaeVoiceRoutes, speechText } from './mavae-voice.mjs';
+
+test('speech text drops emoji, markdown and links', () => {
+  assert.equal(speechText('Yay! ⭐ **Avery** got a star 🎉 https://x.y/z'), 'Yay! Avery got a star the link');
+  assert.equal(speechText('   '), '');
+  assert.equal(speechText('a'.repeat(900)).length, 600);
+});
+
+function fakeTts() {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, body: init?.body ? JSON.parse(init.body) : null });
+    if (url.endsWith('/v1/audio/voices')) return new Response('{"voices":[]}', { status: 200 });
+    return new Response(Buffer.from('ID3-fake-mp3'), { status: 200, headers: { 'content-type': 'audio/mpeg' } });
+  };
+  return { calls, fetchImpl };
+}
+
+test('one voice, cached clips, unguessable ids', async () => {
+  const { calls, fetchImpl } = fakeTts();
+  const voice = new MavaeVoice({ baseUrl: 'http://tts:8880/', fetchImpl });
+  const a = await voice.synthesize('Hi Mykal!');
+  const b = await voice.synthesize('Hi Mykal!');
+  assert.equal(a.id, b.id);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'http://tts:8880/v1/audio/speech');
+  assert.deepEqual({ voice: calls[0].body.voice, format: calls[0].body.response_format }, { voice: 'af_heart', format: 'mp3' });
+  assert.match(a.id, /^[A-Za-z0-9_-]{24}$/);
+  assert.equal(voice.clip(a.id).audio.toString(), 'ID3-fake-mp3');
+  assert.equal(await voice.synthesize('🎉'), null);
+});
+
+test('clips expire after ten minutes', async () => {
+  let now = 0;
+  const { fetchImpl } = fakeTts();
+  const voice = new MavaeVoice({ fetchImpl, now: () => now });
+  const clip = await voice.synthesize('Hello');
+  now = 11 * 60 * 1000;
+  assert.equal(voice.clip(clip.id), null);
+});
+
+async function serve(options, fn) {
+  const app = express();
+  app.use(express.json());
+  registerMavaeVoiceRoutes(app, { limiter: () => (req, res, next) => next(), log: { warn() {} }, ...options });
+  const server = app.listen(0);
+  try { await fn(`http://127.0.0.1:${server.address().port}`); } finally { server.close(); }
+}
+
+const goodToken = 'mtv_' + 'a'.repeat(43);
+const pool = { query: async (_sql, [hash]) => ({ rowCount: hash ? 1 : 0, rows: [{ id: 'd1' }] }) };
+
+test('devices get a playable URL; Home Hub gets audio with its key', async () => {
+  const { fetchImpl } = fakeTts();
+  const voice = new MavaeVoice({ fetchImpl });
+  await serve({ pool, voice, bridgeKey: () => 'hub-key' }, async base => {
+    const post = (path, body, headers = {}) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    assert.equal((await post('/api/device/mavae/speech', { text: 'Hi' })).status, 401);
+    const made = await (await post('/api/device/mavae/speech', { text: 'Hi there' }, { authorization: `Bearer ${goodToken}` })).json();
+    assert.match(made.url, /^\/api\/mavae\/voice\/[A-Za-z0-9_-]{24}\.mp3$/);
+    const clip = await fetch(base + made.url);
+    assert.equal(clip.headers.get('content-type'), 'audio/mpeg');
+    assert.equal(clip.headers.get('cloudflare-cdn-cache-control'), 'no-store');
+    assert.equal((await fetch(base + '/api/mavae/voice/' + 'x'.repeat(24) + '.mp3')).status, 404);
+
+    assert.equal((await post('/api/hub/mavae/speech', { text: 'Hi' }, { 'x-hub-key': 'nope-nope' })).status, 401);
+    const hub = await post('/api/hub/mavae/speech', { text: 'Hi Rachel' }, { 'x-hub-key': 'hub-key' });
+    assert.equal(hub.status, 200);
+    assert.equal(Buffer.from(await hub.arrayBuffer()).toString(), 'ID3-fake-mp3');
+    assert.equal((await post('/api/hub/mavae/speech', { text: '' }, { 'x-hub-key': 'hub-key' })).status, 204);
+  });
+});
+
+test('when the voice server is down, apps are told to use the device voice', async () => {
+  const voice = new MavaeVoice({ fetchImpl: async () => { throw new Error('connection refused'); } });
+  await serve({ pool, voice, bridgeKey: () => 'hub-key' }, async base => {
+    const res = await fetch(base + '/api/device/mavae/speech', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${goodToken}` }, body: JSON.stringify({ text: 'Hi' }) });
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).fallback, 'device');
+    const status = await (await fetch(base + '/api/device/mavae/voice', { headers: { authorization: `Bearer ${goodToken}` } })).json();
+    assert.equal(status.available, false);
+  });
+});

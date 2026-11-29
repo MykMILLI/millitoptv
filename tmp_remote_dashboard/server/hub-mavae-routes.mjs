@@ -1,13 +1,17 @@
 // Mavae for MILLITOP Home Hub. Home Hub's server forwards its members'
 // questions here (shared key), so there is one Mavae for both apps.
 //
-//   POST /api/hub/mavae   header x-hub-key, body { message, page, member }
-//   -> { text, actions: [{ label, url, open? }] }
+//   POST /api/hub/mavae   header x-hub-key, body { message, page, member, home }
+//   -> { text, actions: [{ label, url, open? }], intent? }
 //
-// This round Mavae guides and navigates: she explains Home Hub and MILLITOP
-// TV and opens pages; she does not change Home Hub data yet.
+// Mavae talks (personality in mavae-persona.mjs), explains Home Hub and
+// MILLITOP TV, and opens pages. When someone asks in their own words for a
+// shopping item, chore, memo or gold star, she returns an `intent`; Home Hub
+// checks it, asks any follow-up (which list, who for) and carries it out as
+// that person. She never changes Home Hub data from here.
 import { readFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
+import { MAVAE_PERSONA } from './mavae-persona.mjs';
 
 export const HUB_PAGES = [
   { id: 'home', name: 'Home', path: '/', keywords: ['home', 'home page', 'welcome', 'dashboard', 'main page'],
@@ -111,21 +115,76 @@ export function hubMavaeAnswer(message) {
   return null;
 }
 
-function systemPrompt(member) {
+const TOOLS = ['shopping.add', 'chore.add', 'memo.add', 'star.give'];
+
+function cleanList(value, limit = 12) {
+  return Array.isArray(value) ? value.filter(v => typeof v === 'string' && v.trim()).map(v => v.trim().slice(0, 60)).slice(0, limit) : [];
+}
+
+export function homeContext(raw) {
+  const home = raw && typeof raw === 'object' ? raw : {};
+  return {
+    lists: cleanList(home.shopping_lists),
+    people: cleanList(home.people, 20),
+    kids: cleanList(home.kids),
+    canGiveStars: home.can_give_stars === true,
+    canAddChores: home.can_add_chores !== false,
+  };
+}
+
+function timeOfDay(now = new Date()) {
+  const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hour12: false, timeZone: process.env.TZ || 'America/New_York' }).format(now));
+  return hour < 5 ? 'late at night' : hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : hour < 21 ? 'evening' : 'night';
+}
+
+export function systemPrompt(member, home = homeContext()) {
   const pages = HUB_PAGES.map(p => `- ${p.name} (${p.path}): ${p.help}`).join('\n');
   const tv = TV_TOPICS.map(t => `- ${t.help}`).join('\n');
-  return `You are Mavae, the friendly assistant for MILLITOP Home Hub (the family hub) and MILLITOP TV.
-You are talking to ${member?.name || 'a family member'} inside Home Hub. Keep answers to 1-4 short, plain sentences for non-technical people.
-You can explain how things work and point to a page. You cannot change data, see private information, or do anything in the apps yourself yet; say so kindly if asked, and point to the page where they can do it.
-Never invent buttons, settings or features that are not described here. If you are not sure, say so and suggest the closest page.
+  const first = String(member?.name || '').split(' ')[0] || 'a family member';
+  return `${MAVAE_PERSONA}
+
+Right now you're talking with ${first} in Home Hub. It's ${timeOfDay()}.
+
+What you can do in Home Hub (Home Hub asks any follow-up and makes the change as ${first}, with an Undo):
+- Add things to a shopping list.${home.lists.length ? ` Their lists: ${home.lists.join(', ')}.` : ''}
+- ${home.canAddChores ? 'Add a chore or to-do for someone.' : 'Chores are not open to this person.'}${home.people.length ? ` People: ${home.people.join(', ')}.` : ''}
+- Post a memo on the family board.
+- ${home.canGiveStars ? `Give a kid a gold star.${home.kids.length ? ` Kids: ${home.kids.join(', ')}.` : ''} Kids then stick the star on their chart themselves.` : 'This person cannot give gold stars; only Mykal, Rachel, or a grown-up they allow can.'}
+When ${first} clearly wants one of these, say one short natural sentence, then put this on the last line, with exactly one JSON object:
+ACTION: {"tool":"shopping.add","items":["milk"],"list":""}
+ACTION: {"tool":"chore.add","text":"take out the trash","who":"","type":"chore"}
+ACTION: {"tool":"memo.add","text":"pizza night Friday","who":""}
+ACTION: {"tool":"star.give","who":"","note":"helping with dinner","count":1}
+Leave "list" or "who" empty unless they said it; Home Hub will ask. Never say it is already done.
+Only use ACTION for a clear request, never for questions about how something works.
+
 Home Hub pages:
 ${pages}
 MILLITOP TV (opened from Home Hub at ${TV.path}, already signed in):
 ${tv}
-When one page is the right next step, end your answer with a final line exactly like: PAGE: /path`;
+Never invent buttons, settings or features that are not described here. If one page is the right next step, end with a final line exactly like: PAGE: /path`;
 }
 
-async function askModel(message, history, member, {
+export function parseModelAnswer(raw) {
+  let answer = String(raw ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+  let intent = null;
+  const actionLine = /\n?\s*ACTION:\s*(\{[^\n]*\})\s*$/.exec(answer);
+  if (actionLine) {
+    answer = answer.slice(0, actionLine.index).trim();
+    try {
+      const parsed = JSON.parse(actionLine[1]);
+      if (parsed && typeof parsed === 'object' && TOOLS.includes(parsed.tool)) intent = parsed;
+    } catch { /* ignore a malformed action, keep the words */ }
+  }
+  const pageLine = /\n?\s*PAGE:\s*(\/[A-Za-z0-9/_-]*)\s*$/.exec(answer);
+  const text = (pageLine ? answer.slice(0, pageLine.index) : answer).replace(/\n?\s*ACTION:.*$/s, '').trim();
+  const path = pageLine?.[1];
+  const page = HUB_PAGES.find(p => p.path === path);
+  const actions = page ? [pageAction(page)] : path === TV.path ? [tvAction] : [];
+  return { text: text.slice(0, 1200), actions, ...(intent ? { intent } : {}) };
+}
+
+async function askModel(message, history, member, home, {
   fetchImpl = fetch,
   baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
   model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b'
@@ -142,9 +201,9 @@ async function askModel(message, history, member, {
       stream: false,
       think: false,
       keep_alive: '15m',
-      options: { num_ctx: 8192, num_predict: 320, temperature: 0.2 },
+      options: { num_ctx: 8192, num_predict: 320, temperature: 0.6 },
       messages: [
-        { role: 'system', content: systemPrompt(member) },
+        { role: 'system', content: systemPrompt(member, home) },
         ...history.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text })),
         { role: 'user', content: message },
       ],
@@ -152,14 +211,9 @@ async function askModel(message, history, member, {
   });
   if (!response.ok) throw new Error('Local AI request failed');
   const data = await response.json();
-  const answer = String(data?.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-  if (!answer) throw new Error('Empty AI answer');
-  const pageLine = /\n?\s*PAGE:\s*(\/[A-Za-z0-9/_-]*)\s*$/.exec(answer);
-  const text = pageLine ? answer.slice(0, pageLine.index).trim() : answer;
-  const path = pageLine?.[1];
-  const page = HUB_PAGES.find(p => p.path === path);
-  const actions = page ? [pageAction(page)] : path === TV.path ? [tvAction] : [];
-  return { text: text.slice(0, 1200), actions };
+  const reply = parseModelAnswer(data?.message?.content);
+  if (!reply.text && !reply.intent) throw new Error('Empty AI answer');
+  return reply;
 }
 
 export function readBridgeKey({ env = process.env, read = readFileSync } = {}) {
@@ -190,7 +244,7 @@ export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey
       name: String(req.body.member.name ?? '').slice(0, 80),
     } : {};
     const history = Array.isArray(req.body?.history)
-      ? req.body.history.slice(-6).filter(m => m && typeof m.text === 'string').map(m => ({ role: m.role, text: m.text.slice(0, 800) }))
+      ? req.body.history.slice(-8).filter(m => m && typeof m.text === 'string').map(m => ({ role: m.role, text: m.text.slice(0, 800) }))
       : [];
     const direct = hubMavaeAnswer(message);
     // Answer directly when it's clearly about one page; otherwise ask the model.
@@ -204,11 +258,11 @@ export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey
       return res.json(reply);
     }
     try {
-      return res.json(await ask(message, history, member));
+      return res.json(await ask(message, history, member, homeContext(req.body?.home)));
     } catch (error) {
       log.warn?.(`Hub Mavae model unavailable: ${error?.message ?? error}`);
       return res.json({
-        text: "I'm not sure about that one yet. Try asking how to use a page, like \u201chow do I add to the shopping list?\u201d, or say \u201copen the calendar\u201d.",
+        text: "Sorry, my thoughts are a little slow right now. I can still add things to your lists, hand out chores, post memos or give stars. Just tell me what you need!",
         actions: direct ? direct.actions : [],
       });
     }

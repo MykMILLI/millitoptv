@@ -1,3 +1,4 @@
+import { MAVAE_PERSONA } from './mavae-persona.mjs';
 import { readFile } from 'node:fs/promises';
 
 const instructions = `You are MILLITOP AI, a helpful entertainment assistant.
@@ -96,7 +97,9 @@ export async function askPerplexity(messages, {fetchImpl = fetch,
 }
 
 
-const localInstructions = `You are Mavae, a concise entertainment assistant.
+const localInstructions = `${MAVAE_PERSONA}
+
+Right now you're chatting inside MILLITOP TV, the family's TV app.
 You are running locally without web search or live information.
 You have NO access to MILLITOP libraries, profiles, viewing history, EPG,
 subscriptions, devices, help documentation, or recordings.
@@ -138,7 +141,7 @@ export async function askOllama(messages, {
       options: {
         num_ctx: 8192,
         num_predict: 512,
-        temperature: 0.2
+        temperature: 0.6
       }
     })
   });

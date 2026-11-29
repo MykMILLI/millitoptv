@@ -18,7 +18,7 @@ RUN node --check server/dvr-routes.mjs && node --check server/dvr-recorder.mjs &
 RUN node --check server/media-library-routes.mjs && node --test server/media-library-catalog-version.test.mjs
 RUN node --check server/stream-proxy.mjs && node --test server/stream-proxy.test.mjs
 RUN node --check server/ai-routes.mjs && node --check server/ai-provider.mjs && node --check server/ai-planner.mjs && node --test server/ai-routes.test.mjs && node --test server/ai-planner.test.mjs && node --test server/ai-registration.test.mjs
-RUN node --check server/account-routes.mjs && node --check server/account-mailer.mjs && node --check server/account-web/join.js && node --test server/account-routes.test.mjs && node --check server/hub-mavae-routes.mjs && node --test server/hub-mavae-routes.test.mjs
+RUN node --check server/account-routes.mjs && node --check server/account-mailer.mjs && node --check server/account-web/join.js && node --test server/account-routes.test.mjs && node --check server/hub-mavae-routes.mjs && node --test server/hub-mavae-routes.test.mjs && node --check server/mavae-voice.mjs && node --check server/mavae-persona.mjs && node --test server/mavae-voice.test.mjs
 RUN npm prune --omit=dev
 
 FROM node:24-bookworm-slim

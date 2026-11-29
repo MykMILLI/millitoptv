@@ -11,6 +11,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../services/app_log.dart';
 import '../../services/home_preferences.dart';
+import 'mavae_own_voice.dart';
 
 enum VoiceAvailability {
   unknown,
@@ -326,14 +327,14 @@ class MavaeVoiceController extends ChangeNotifier {
     MavaeSpeechSynthesizer? synthesizer,
   }) : _preferences = preferences ?? HomePreferences(),
        _recognizer = recognizer ?? SpeechToTextRecognizer(),
-       _synthesizer = synthesizer ?? FlutterTtsSynthesizer();
+       _synthesizer = synthesizer ?? MavaeOwnVoiceSynthesizer();
 
   final int profileId;
   final HomePreferences _preferences;
   final MavaeSpeechRecognizer _recognizer;
   final MavaeSpeechSynthesizer _synthesizer;
   static const previewSample =
-      "Hi, I'm Mavae. I can help you find something to watch, play your music, and navigate MILLITOPTV.";
+      "Hi, I'm Mavae! I can find you something to watch, put on some music, or just keep you company. What sounds good?";
 
   VoiceAvailability availability = VoiceAvailability.unknown;
   bool ttsReady = false;
@@ -357,6 +358,7 @@ class MavaeVoiceController extends ChangeNotifier {
   String _draftBase = '';
   bool _disposed = false;
   bool _initialized = false;
+  bool _needsOwnVoice = false;
   bool _submitInFlight = false;
   int _listenToken = 0;
   int _lastSpokenMessageIndex = -1;
@@ -418,12 +420,23 @@ class MavaeVoiceController extends ChangeNotifier {
       },
     );
     await refreshVoices();
+    if (_needsOwnVoice && selectedVoiceById(mavaeOwnVoiceId) != null) {
+      // Mavae now has her own voice (the same in MILLITOP TV and Home Hub),
+      // and she speaks her replies unless someone turns that off.
+      preferredVoiceId = mavaeOwnVoiceId;
+      preferredVoiceName = mavaeOwnVoice.name;
+      preferredVoiceLocale = mavaeOwnVoice.locale;
+      speakResponses = true;
+      _resolveEffectiveVoice();
+      await _saveSettings();
+    }
     _initialized = true;
     notifyListeners();
   }
 
   Future<MavaeSpeechPrefs> _loadPrefs() async {
     final settings = await _preferences.mavaeVoiceSettings(profileId);
+    _needsOwnVoice = (int.tryParse('${settings['voiceVersion'] ?? ''}') ?? 1) < 2;
     double asDouble(dynamic value, double fallback) {
       final parsed = double.tryParse(value?.toString() ?? '');
       return parsed ?? fallback;
@@ -525,6 +538,7 @@ class MavaeVoiceController extends ChangeNotifier {
     }
     final recommended = recommendedWarmVoices();
     final fallback =
+        selectedVoiceById(mavaeOwnVoiceId) ??
         (recommended.isNotEmpty ? recommended.first : null) ??
         _firstWhereOrNull(_voices, (voice) => voice.languageCode == 'en') ??
         (_voices.isEmpty ? null : _voices.first);
@@ -593,7 +607,7 @@ class MavaeVoiceController extends ChangeNotifier {
     }).toList();
     preferred.sort((a, b) {
       int score(MavaeTtsVoice voice) {
-        var value = 0;
+        var value = voice.id == mavaeOwnVoiceId ? 100 : 0;
         if (voice.likelyFemale) {
           value += 4;
         }
@@ -643,17 +657,16 @@ class MavaeVoiceController extends ChangeNotifier {
   }
 
   Future<void> restoreDefaults() async {
-    final english = _firstWhereOrNull(
-      _voices,
-      (voice) => voice.languageCode == 'en',
-    );
+    final english =
+        selectedVoiceById(mavaeOwnVoiceId) ??
+        _firstWhereOrNull(_voices, (voice) => voice.languageCode == 'en');
     preferredVoiceId = english?.id;
     preferredVoiceName = english?.name;
     preferredVoiceLocale = english?.locale;
     speechRate = 0.48;
     speechVolume = 1.0;
     speechPitch = 1.0;
-    speakResponses = false;
+    speakResponses = english?.id == mavaeOwnVoiceId;
     speakSensitiveResponses = false;
     _resolveEffectiveVoice();
     await _saveSettings();
@@ -688,6 +701,7 @@ class MavaeVoiceController extends ChangeNotifier {
       'speechRate': speechRate,
       'speechVolume': speechVolume,
       'speechPitch': speechPitch,
+      'voiceVersion': 2,
     });
   }
 
@@ -903,10 +917,9 @@ class MavaeVoiceController extends ChangeNotifier {
       clean = '${clean.substring(0, 257).trimRight()}...';
     }
     if (resultCount > 1) {
-      clean =
-          '$clean I found $resultCount options. Review the visible list for details.';
+      clean = '$clean I found $resultCount, and they\'re on screen for you.';
     } else if (resultCount == 1) {
-      clean = '$clean I found one matching option on screen.';
+      clean = '$clean It\'s right there on screen.';
     }
     return VoiceMessageSummary(text: clean, sensitive: sensitive);
   }
