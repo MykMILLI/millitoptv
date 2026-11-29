@@ -12,6 +12,7 @@ import 'screens/home/home_search_hero.dart';
 import 'screens/home/home_welcome_bar.dart';
 import 'screens/live_tv_media_screen.dart';
 import 'widgets/launcher_sidebar.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'screens/app_settings_screen.dart';
 import 'screens/customer_account_panel.dart';
 import 'services/household_billing.dart';
@@ -1747,6 +1748,18 @@ class _LauncherState extends State<Launcher>
             ),
           ],
           bottom: [
+            SidebarEntry(
+              key: const ValueKey('sidebar-home-hub'),
+              label: 'Home Hub',
+              icon: Icons.home_work_outlined,
+              // The family Home Hub; the browser version opens it in place.
+              onPressed: () => unawaited(
+                launchUrl(
+                  Uri.parse(homeHubHomeScreenUrl),
+                  webOnlyWindowName: '_self',
+                ),
+              ),
+            ),
             SidebarEntry(
               key: const ValueKey('sidebar-help'),
               label: 'Get help',

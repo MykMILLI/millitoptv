@@ -38,6 +38,7 @@ void main() {
       'sidebar-page-3',
       'sidebar-app-store',
       'sidebar-help',
+      'sidebar-home-hub',
       'launcher-themes',
       'launcher-settings',
     ]) {

@@ -633,9 +633,23 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
     );
   }
 
+  /// Player tracks without the built-in "auto"/"no" entries, which have no
+  /// name or language and showed up as "unknown".
+  static List<T> _real<T>(List<T> tracks, String Function(T) id) =>
+      tracks.where((t) => id(t) != 'auto' && id(t) != 'no').toList();
+
+  static String _trackName(String? title, String? language, String fallback) {
+    final name = (title ?? '').trim();
+    if (name.isNotEmpty) return name;
+    final lang = (language ?? '').trim();
+    if (lang.isNotEmpty && lang != 'und') return lang.toUpperCase();
+    return fallback;
+  }
+
   Future<void> _pickSubtitle() async {
     final current = player;
-    if (current == null || tracks.subtitle.isEmpty) {
+    final options = _real<SubtitleTrack>(tracks.subtitle, (t) => t.id);
+    if (current == null) {
       return;
     }
     await showModalBottomSheet<void>(
@@ -643,17 +657,39 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
       builder: (ctx) => SafeArea(
         child: ListView(
           children: [
-            for (final track in tracks.subtitle)
+            ListTile(
+              leading: Icon(
+                selectedTrack.subtitle.id == 'no'
+                    ? Icons.check_circle
+                    : Icons.subtitles_off_outlined,
+              ),
+              title: const Text('Off'),
+              onTap: () async {
+                await current.setSubtitleTrack(SubtitleTrack.no());
+                if (ctx.mounted) Navigator.pop(ctx);
+              },
+            ),
+            if (options.isEmpty)
+              const ListTile(
+                leading: Icon(Icons.info_outline),
+                title: Text('This video has no subtitles'),
+              ),
+            for (var i = 0; i < options.length; i++)
               ListTile(
                 leading: Icon(
-                  selectedTrack.subtitle == track
+                  selectedTrack.subtitle == options[i]
                       ? Icons.check_circle
                       : Icons.subtitles_outlined,
                 ),
-                title: Text(track.title ?? '(Subtitle ${track.id})'),
-                subtitle: Text(track.language ?? 'unknown'),
+                title: Text(
+                  _trackName(
+                    options[i].title,
+                    options[i].language,
+                    'Subtitles ${i + 1}',
+                  ),
+                ),
                 onTap: () async {
-                  await current.setSubtitleTrack(track);
+                  await current.setSubtitleTrack(options[i]);
                   if (ctx.mounted) {
                     Navigator.pop(ctx);
                   }
@@ -667,7 +703,8 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
 
   Future<void> _pickAudioTrack() async {
     final current = player;
-    if (current == null || tracks.audio.isEmpty) {
+    final audio = _real<AudioTrack>(tracks.audio, (t) => t.id);
+    if (current == null || audio.isEmpty) {
       return;
     }
     await showModalBottomSheet<void>(
@@ -675,15 +712,20 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
       builder: (ctx) => SafeArea(
         child: ListView(
           children: [
-            for (final track in tracks.audio)
+            for (final track in audio)
               ListTile(
                 leading: Icon(
                   selectedTrack.audio == track
                       ? Icons.check_circle
                       : Icons.audiotrack_outlined,
                 ),
-                title: Text(track.title ?? '(Audio ${track.id})'),
-                subtitle: Text(track.language ?? 'unknown'),
+                title: Text(
+                  _trackName(
+                    track.title,
+                    track.language,
+                    'Audio ${audio.indexOf(track) + 1}',
+                  ),
+                ),
                 onTap: () async {
                   await current.setAudioTrack(track);
                   if (ctx.mounted) {
@@ -699,7 +741,8 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
 
   Future<void> _pickVideoTrack() async {
     final current = player;
-    if (current == null || tracks.video.isEmpty) {
+    final video = _real<VideoTrack>(tracks.video, (t) => t.id);
+    if (current == null || video.isEmpty) {
       return;
     }
     await showModalBottomSheet<void>(
@@ -707,15 +750,20 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
       builder: (ctx) => SafeArea(
         child: ListView(
           children: [
-            for (final track in tracks.video)
+            for (final track in video)
               ListTile(
                 leading: Icon(
                   selectedTrack.video == track
                       ? Icons.check_circle
                       : Icons.high_quality_outlined,
                 ),
-                title: Text(track.title ?? '(Quality ${track.id})'),
-                subtitle: Text(track.language ?? 'unknown'),
+                title: Text(
+                  _trackName(
+                    track.title,
+                    null,
+                    'Quality ${video.indexOf(track) + 1}',
+                  ),
+                ),
                 onTap: () async {
                   await current.setVideoTrack(track);
                   if (ctx.mounted) {

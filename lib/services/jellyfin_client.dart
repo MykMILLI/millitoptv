@@ -894,6 +894,62 @@ class JellyfinApi {
     'tag': tag,
   }).toString();
 
+  /// Subtitle files Jellyfin keeps beside the video (.srt, .ass, .vtt). The
+  /// direct stream only carries subtitles inside the video file itself, so
+  /// these must be added to the player separately.
+  Future<List<JellyfinSubtitle>> externalSubtitles(
+    String itemId, {
+    String? userId,
+  }) async {
+    final result = await _request(
+      'GET',
+      '/Items/$itemId/PlaybackInfo',
+      query: {'userId': userId},
+    );
+    if (result is! Map) return const [];
+    final sources = result['MediaSources'];
+    if (sources is! List || sources.isEmpty || sources.first is! Map) {
+      return const [];
+    }
+    final source = sources.first as Map;
+    final sourceId = source['Id']?.toString() ?? itemId;
+    final streams = source['MediaStreams'];
+    if (streams is! List) return const [];
+    final subtitles = <JellyfinSubtitle>[];
+    for (final stream in streams) {
+      if (stream is! Map ||
+          stream['Type'] != 'Subtitle' ||
+          stream['IsExternal'] != true ||
+          stream['IsTextSubtitleStream'] == false) {
+        continue;
+      }
+      final index = stream['Index'];
+      if (index is! int) continue;
+      final codec = (stream['Codec']?.toString() ?? 'srt').toLowerCase();
+      final extension = switch (codec) {
+        'ass' || 'ssa' => codec,
+        'webvtt' || 'vtt' => 'vtt',
+        _ => 'srt',
+      };
+      final language = stream['Language']?.toString();
+      subtitles.add(
+        JellyfinSubtitle(
+          url: uri(
+            '/Videos/$itemId/$sourceId/Subtitles/$index/Stream.$extension',
+            {'api_key': accessToken},
+          ).toString(),
+          title:
+              (stream['DisplayTitle'] ?? stream['Title'] ?? language ?? 'Subtitles')
+                  .toString(),
+          language: language,
+          isDefault: stream['IsDefault'] == true,
+          isForced: stream['IsForced'] == true,
+        ),
+      );
+    }
+    return subtitles;
+  }
+
   /// Direct stream; mpv handles nearly every container, so no transcoding.
   String streamUrl(String itemId) => uri('/Videos/$itemId/stream', {
     'static': 'true',
@@ -1071,9 +1127,27 @@ class JellyfinApi {
 
 /// Reports playback to Jellyfin so resume points and watched state follow
 /// the user to every Jellyfin client. Progress is throttled to every 10s.
+/// A subtitle file stored beside a Jellyfin video.
+class JellyfinSubtitle {
+  const JellyfinSubtitle({
+    required this.url,
+    required this.title,
+    this.language,
+    this.isDefault = false,
+    this.isForced = false,
+  });
+
+  final String url;
+  final String title;
+  final String? language;
+  final bool isDefault;
+  final bool isForced;
+}
+
 class JellyfinPlaybackReporter {
   final JellyfinApi api;
   final String itemId;
+  final String? userId;
   final String playSessionId;
   final int? resumeMs;
   final bool enabled;
@@ -1084,6 +1158,7 @@ class JellyfinPlaybackReporter {
   JellyfinPlaybackReporter({
     required this.api,
     required this.itemId,
+    this.userId,
     this.resumeMs,
     this.enabled = true,
   }) : playSessionId =
@@ -1091,6 +1166,9 @@ class JellyfinPlaybackReporter {
            '${Random().nextInt(1 << 30).toRadixString(36)}';
 
   String get playUrl => api.streamUrl(itemId);
+
+  Future<List<JellyfinSubtitle>> externalSubtitles() =>
+      api.externalSubtitles(itemId, userId: userId);
 
   void progress(int positionMs, {required bool paused}) {
     if (!enabled || _stopped) {

@@ -690,6 +690,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     return JellyfinPlaybackReporter(
       api: api,
       itemId: itemId,
+      userId: account.userId,
       resumeMs: userData == null || userData.played
           ? null
           : userData.positionMs,
@@ -7889,6 +7890,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         await created.open(Media(WebProxy.instance.media(candidate)), play: playImmediately);
         lastError = null;
         openedUrl = candidate;
+        unawaited(_addJellyfinSubtitles(created, targetReporter));
         AppLog.info(
           LogCategory.playback,
           'Playback opened "${targetMedia.title}"',
@@ -8254,6 +8256,49 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
 
   String get _effectiveStreamUrl => jellyfin?.playUrl ?? _activeMedia.streamUrl;
 
+  /// Adds Jellyfin's separate subtitle files (.srt/.ass/.vtt next to the
+  /// video) to the player; the direct stream only carries embedded ones.
+  Future<void> _addJellyfinSubtitles(
+    Player target,
+    JellyfinPlaybackReporter? reporter,
+  ) async {
+    if (reporter == null) return;
+    final platform = target.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      final subtitles = await reporter.externalSubtitles();
+      // The first open happens before the player is stored; later ones must
+      // still be the current player (not one already replaced).
+      if (subtitles.isEmpty || (player != null && !identical(player, target))) {
+        return;
+      }
+      for (final subtitle in subtitles) {
+        try {
+          await platform.command([
+            'sub-add',
+            subtitle.url,
+            'auto',
+            subtitle.title,
+            subtitle.language ?? '',
+          ]);
+        } catch (_) {
+          await platform.setProperty('sub-files-append', subtitle.url);
+        }
+      }
+      // Re-apply the viewer's subtitle preference now that more tracks exist.
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      if (mounted && identical(player, target) && subtitlesEnabled) {
+        await _selectSubtitleByPolicy();
+      }
+    } catch (error) {
+      AppLog.warn(
+        LogCategory.playback,
+        'Jellyfin subtitle files could not be added',
+        error: error,
+      );
+    }
+  }
+
   String _streamHost() {
     final uri = Uri.tryParse(_effectiveStreamUrl);
     return uri?.host.toLowerCase() ?? '';
@@ -8322,30 +8367,48 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     await memory.savePrefs(widget.profileKey, prefs);
   }
 
+  static const _languageNames = {
+    'en': 'English', 'eng': 'English', 'es': 'Spanish', 'spa': 'Spanish',
+    'fr': 'French', 'fra': 'French', 'fre': 'French', 'de': 'German',
+    'ger': 'German', 'deu': 'German', 'it': 'Italian', 'ita': 'Italian',
+    'pt': 'Portuguese', 'por': 'Portuguese', 'pt-br': 'Portuguese (Brazil)',
+    'ru': 'Russian', 'rus': 'Russian', 'ar': 'Arabic', 'ara': 'Arabic',
+    'zh': 'Chinese', 'chi': 'Chinese', 'zho': 'Chinese', 'ja': 'Japanese',
+    'jpn': 'Japanese', 'ko': 'Korean', 'kor': 'Korean', 'hi': 'Hindi',
+    'hin': 'Hindi', 'nl': 'Dutch', 'dut': 'Dutch', 'nld': 'Dutch',
+    'pl': 'Polish', 'pol': 'Polish', 'tr': 'Turkish', 'tur': 'Turkish',
+    'sv': 'Swedish', 'swe': 'Swedish', 'no': 'Norwegian', 'nor': 'Norwegian',
+    'nob': 'Norwegian', 'da': 'Danish', 'dan': 'Danish', 'fi': 'Finnish',
+    'fin': 'Finnish', 'el': 'Greek', 'gre': 'Greek', 'ell': 'Greek',
+    'he': 'Hebrew', 'heb': 'Hebrew', 'vi': 'Vietnamese', 'vie': 'Vietnamese',
+    'th': 'Thai', 'tha': 'Thai', 'id': 'Indonesian', 'ind': 'Indonesian',
+    'ro': 'Romanian', 'rum': 'Romanian', 'ron': 'Romanian', 'hu': 'Hungarian',
+    'hun': 'Hungarian', 'cs': 'Czech', 'cze': 'Czech', 'ces': 'Czech',
+    'uk': 'Ukrainian', 'ukr': 'Ukrainian', 'tl': 'Filipino', 'fil': 'Filipino',
+    'ht': 'Haitian Creole', 'hat': 'Haitian Creole',
+  };
+
   String _langLabel(String? value) {
     final code = (value ?? '').trim().toLowerCase();
-    if (code.isEmpty || code == 'und' || code == 'unknown') {
+    if (code.isEmpty || code == 'und' || code == 'unknown' || code == 'mis') {
       return 'Unknown';
     }
-
-    switch (code) {
-      case 'en':
-      case 'eng':
-        return 'English';
-      case 'es':
-      case 'spa':
-        return 'Spanish';
-      case 'fr':
-      case 'fra':
-        return 'French';
-      case 'de':
-      case 'ger':
-      case 'deu':
-        return 'German';
-      default:
-        return code.toUpperCase();
+    final known = _languageNames[code] ??
+        _languageNames[code.split(RegExp(r'[-_]')).first];
+    if (known != null) return known;
+    // Some files already spell it out ("English", "english (sdh)").
+    if (code.length > 3) {
+      return code[0].toUpperCase() + code.substring(1);
     }
+    return code.toUpperCase();
   }
+
+  /// Real subtitle tracks only. The player also lists two built-in entries
+  /// ("auto" and "no") that have no name or language; showing or choosing
+  /// them is what produced "Unknown" and subtitles that never appeared.
+  List<SubtitleTrack> get _realSubtitles => tracks.subtitle
+      .where((track) => track.id != 'auto' && track.id != 'no')
+      .toList();
 
   String _subtitleTrackTitle(SubtitleTrack track, int index) {
     final title = (track.title ?? '').trim();
@@ -8358,10 +8421,11 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     }
     final language = _langLabel(track.language);
     final kind = _trackKindLabel(title);
+    final name = language == 'Unknown' ? 'Subtitles' : language;
     if (kind == 'Standard') {
-      return '$language subtitle ${index + 1}';
+      return language == 'Unknown' ? '$name ${index + 1}' : name;
     }
-    return '$language $kind ${index + 1}';
+    return '$name ($kind)';
   }
 
   String _movieQueueMetadata(_MovieQueueEntry entry) {
@@ -8532,7 +8596,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     try {
       if (!value) {
         await current.setSubtitleTrack(SubtitleTrack.no());
-      } else if (tracks.subtitle.isNotEmpty) {
+      } else if (_realSubtitles.isNotEmpty) {
         await _selectSubtitleByPolicy();
       }
       if (mounted) {
@@ -8636,13 +8700,13 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
 
   Future<void> _selectSubtitleByPolicy() async {
     final current = player;
-    if (current == null || tracks.subtitle.isEmpty) {
+    if (current == null || _realSubtitles.isEmpty) {
       return;
     }
     SubtitleTrack? forced;
     SubtitleTrack? sdh;
     SubtitleTrack? language;
-    for (final track in tracks.subtitle) {
+    for (final track in _realSubtitles) {
       final title = track.title ?? '';
       final lower = title.toLowerCase();
       final lang = (track.language ?? '').toLowerCase();
@@ -8669,7 +8733,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     }
     chosen ??= language;
     if (chosen == null) {
-      chosen = tracks.subtitle.first;
+      chosen = _realSubtitles.first;
       if (mounted) {
         setState(
           () => statusMessage =
@@ -8682,7 +8746,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     if (mounted) {
       setState(
         () => statusMessage =
-            'Subtitle selected: ${_langLabel(chosenTrack.language)} · ${_trackKindLabel(chosenTrack.title ?? '')}',
+            'Subtitles: ${_subtitleTrackTitle(chosenTrack, _realSubtitles.indexOf(chosenTrack))}',
       );
     }
   }
@@ -9125,6 +9189,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     }
     jellyfin = widget.jellyfinFor?.call(nextStream);
     await current.open(Media(WebProxy.instance.media(jellyfin?.playUrl ?? nextStream)), play: true);
+    unawaited(_addJellyfinSubtitles(current, jellyfin));
     resumePositionMs = 0;
     nextEpisodePrompted = false;
     if (mounted) {
@@ -9170,6 +9235,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         Media(WebProxy.instance.media(jellyfin?.playUrl ?? entry.streamUrl)),
         play: true,
       );
+      unawaited(_addJellyfinSubtitles(current, jellyfin));
       if (!mounted) {
         return;
       }
@@ -9792,6 +9858,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     _lastManualSeekAtUtc = null;
     _lastManualSeekTargetMs = null;
     await current.open(Media(WebProxy.instance.media(jellyfin?.playUrl ?? stream)), play: true);
+    unawaited(_addJellyfinSubtitles(current, jellyfin));
     if (!mounted) {
       return true;
     }
@@ -10070,7 +10137,6 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                       : Icons.high_quality_outlined,
                 ),
                 title: Text(track.title ?? '(Quality ${track.id})'),
-                subtitle: Text(track.language ?? 'unknown'),
                 onTap: () async {
                   await current.setVideoTrack(track);
                   if (mounted) {
@@ -10482,7 +10548,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     final sourceScheme =
         Uri.tryParse(_activeMedia.streamUrl)?.scheme.toLowerCase() ?? 'unknown';
     final canSelectAudio = tracks.audio.isNotEmpty;
-    final canSelectSubtitle = tracks.subtitle.isNotEmpty;
+    final canSelectSubtitle = _realSubtitles.isNotEmpty;
     final canSelectQuality = tracks.video.isNotEmpty;
     final canUseFallback = player != null;
     await showDialog<void>(
@@ -10801,7 +10867,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   }
 
   Future<void> _subtitleQualityReport() async {
-    final items = tracks.subtitle;
+    final items = _realSubtitles;
     final summary = <String>[];
     if (items.isEmpty) {
       summary.add('No subtitle tracks were exposed by this source.');
@@ -11205,7 +11271,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
 
   Future<void> _pickSecondarySubtitleTrack() async {
     final current = player;
-    if (current == null || tracks.subtitle.isEmpty) {
+    if (current == null || _realSubtitles.isEmpty) {
       return;
     }
     final platform = current.platform;
@@ -11223,11 +11289,10 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                 style: TextStyle(fontWeight: FontWeight.w700),
               ),
             ),
-            for (var i = 0; i < tracks.subtitle.length; i++)
+            for (var i = 0; i < _realSubtitles.length; i++)
               ListTile(
-                title: Text(_subtitleTrackTitle(tracks.subtitle[i], i)),
-                subtitle: Text(_langLabel(tracks.subtitle[i].language)),
-                onTap: () => Navigator.pop(ctx, tracks.subtitle[i]),
+                title: Text(_subtitleTrackTitle(_realSubtitles[i], i)),
+                onTap: () => Navigator.pop(ctx, _realSubtitles[i]),
               ),
           ],
         ),
@@ -11372,7 +11437,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     if (current == null) {
       return;
     }
-    final options = tracks.subtitle;
+    final options = _realSubtitles;
     await showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -11422,7 +11487,11 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                     ),
                     title: Text(_subtitleTrackTitle(track, i)),
                     subtitle: Text(
-                      '${_langLabel(track.language)} • ${_trackKindLabel(track.title ?? '')}',
+                      [
+                        if (_langLabel(track.language) != 'Unknown')
+                          _langLabel(track.language),
+                        _trackKindLabel(track.title ?? ''),
+                      ].join(' • '),
                     ),
                     onTap: () async {
                       try {
