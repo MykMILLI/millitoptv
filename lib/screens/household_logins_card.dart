@@ -165,8 +165,8 @@ class _HouseholdLoginsCardState extends State<HouseholdLoginsCard> {
             const SizedBox(height: 8),
             Text(
               member == null
-                  ? 'This device was set up with a pairing code for ${household['name'] ?? 'your household'}. '
-                        'People in your household can sign in on new devices with their email and password.'
+                  ? 'This device was connected to ${household['name'] ?? 'your household'} before email sign-in. '
+                        'Sign out (Connected button at the bottom), then sign in with your email to link it to your account.'
                   : 'Signed in as ${member['email']} · ${owner ? 'Owner' : 'Member'} of ${household['name'] ?? 'your household'}',
               style: const TextStyle(fontSize: 16, height: 1.4),
             ),

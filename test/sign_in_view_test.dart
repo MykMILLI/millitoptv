@@ -8,19 +8,13 @@ Widget _signIn({List<String>? log}) => MaterialApp(
     body: SignInView(
       address: TextEditingController(text: 'https://tvadmin.millitop.net'),
       onSignedIn: () async => log?.add('signed-in'),
-      pairingView: (back) => Column(
-        children: [
-          const Text('PAIRING FORM'),
-          TextButton(onPressed: back, child: const Text('back')),
-        ],
-      ),
     ),
   ),
 );
 
 void main() {
   for (final size in const [Size(360, 740), Size(1920, 1080)]) {
-    testWidgets('sign-in screen fits ${size.width.toInt()}px and offers email, password and pairing', (tester) async {
+    testWidgets('sign-in screen fits ${size.width.toInt()}px and offers email and password', (tester) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -34,16 +28,10 @@ void main() {
     });
   }
 
-  testWidgets('pairing code stays one tap away and comes back', (tester) async {
+  testWidgets('there is no pairing code option any more', (tester) async {
     await tester.pumpWidget(_signIn());
-    await tester.ensureVisible(find.byKey(const ValueKey('sign-in-use-code')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('sign-in-use-code')));
-    await tester.pump();
-    expect(find.text('PAIRING FORM'), findsOneWidget);
-    await tester.tap(find.text('back'));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('sign-in-email')), findsOneWidget);
+    expect(find.textContaining('pairing code'), findsNothing);
+    expect(find.textContaining('Ask the account owner'), findsOneWidget);
   });
 
   testWidgets('forgot password asks for the email only', (tester) async {
@@ -116,7 +104,7 @@ void main() {
         'member': null,
       }));
       await tester.pumpAndSettle();
-      expect(find.textContaining('set up with a pairing code'), findsOneWidget);
+      expect(find.textContaining('before email sign-in'), findsOneWidget);
       expect(find.byKey(const ValueKey('household-sign-out')), findsNothing);
     });
 

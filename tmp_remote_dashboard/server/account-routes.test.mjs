@@ -146,7 +146,7 @@ test('sign-in issues a normal device credential linked to the member', async () 
     const body = await response.json();
     assert.match(body.deviceToken, /^mtv_[A-Za-z0-9_-]{43}$/);
     assert.equal(body.householdId, HOUSE);
-    assert.equal(body.deviceName, 'Living room TV');
+    assert.equal(body.deviceName, "Ana's Living room TV");
     assert.equal(body.member.role, 'owner');
     assert.equal(state.credentials[0].token_hash, digest(body.deviceToken));
     assert.equal(state.signIns[0].member_id, state.members[0].id);

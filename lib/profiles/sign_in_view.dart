@@ -2,30 +2,30 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:package_info_plus/package_info_plus.dart';
+
 import '../services/device_connection.dart';
 import '../theme/millitop_visual_theme.dart';
 
 /// First screen on a new device: sign in with email and password, then the
-/// normal profile picker. "Use a pairing code" shows the original pairing
-/// form, which keeps working.
+/// normal profile picker. Signing in adds this device to the household and
+/// links it to the person who signed in.
 class SignInView extends StatefulWidget {
   const SignInView({
     super.key,
     required this.address,
     required this.onSignedIn,
-    required this.pairingView,
   });
 
   /// Dashboard server address (shared with the pairing form).
   final TextEditingController address;
   final Future<void> Function() onSignedIn;
-  final Widget Function(VoidCallback backToSignIn) pairingView;
 
   @override
   State<SignInView> createState() => _SignInViewState();
 }
 
-enum _Mode { signIn, forgot, choose, pairing }
+enum _Mode { signIn, forgot, choose }
 
 class _SignInViewState extends State<SignInView> {
   final _email = TextEditingController();
@@ -37,6 +37,7 @@ class _SignInViewState extends State<SignInView> {
   String? _error;
   String? _notice;
   List<SignInHousehold> _households = const [];
+  late final Future<PackageInfo> _packageInfo = PackageInfo.fromPlatform();
 
   DeviceConnection get _connection => DeviceConnection.instance;
 
@@ -101,9 +102,6 @@ class _SignInViewState extends State<SignInView> {
 
   @override
   Widget build(BuildContext context) {
-    if (_mode == _Mode.pairing) {
-      return widget.pairingView(() => setState(() => _mode = _Mode.signIn));
-    }
     final width = MediaQuery.sizeOf(context).width;
     final compact = width < 700;
     final tokens = context.millitopTheme;
@@ -268,15 +266,25 @@ class _SignInViewState extends State<SignInView> {
                         }),
                         child: const Text('Back to sign in'),
                       ),
-                    TextButton(
-                      key: const ValueKey('sign-in-use-code'),
-                      onPressed: _busy ? null : () => setState(() {
-                        _mode = _Mode.pairing;
-                        _error = null;
-                      }),
-                      child: const Text('Use a pairing code instead'),
-                    ),
                   ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  "Don't have a login? Ask the account owner in your household to invite you.",
+                  style: TextStyle(fontSize: 15, height: 1.4),
+                ),
+                FutureBuilder<PackageInfo>(
+                  future: _packageInfo,
+                  builder: (context, snapshot) => snapshot.hasData
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 16),
+                          child: Text(
+                            'Version ${snapshot.data!.version}+${snapshot.data!.buildNumber}',
+                            key: const ValueKey('sign-in-version'),
+                            style: TextStyle(fontSize: 12, color: theme.hintColor),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
                 ),
                 if (_connection.isEnrolled && _connection.isSuspended) ...[
                   const SizedBox(height: 8),

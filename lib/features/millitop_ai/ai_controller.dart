@@ -59,7 +59,7 @@ class AiController extends ChangeNotifier {
       if (_disposed || generation != _generation) return;
       _messages.removeLast();
       _error =
-          'Unable to get a reply. Check pairing or connection, or wait a moment and try again.';
+          'Unable to get a reply. Check that this device is signed in and online, or wait a moment and try again.';
       AppLog.error(
         LogCategory.network,
         'Mavae reply failed',

@@ -264,7 +264,7 @@ export default function DevicesPanel({ request, households, token }) {
   async function deleteDevice(device) {
     if (
       !window.confirm(
-        `Delete ${device.name} from this console? It will need a new pairing code to reconnect.`,
+        `Delete ${device.name} from this console? They will need to sign in again on it.`,
       )
     ) {
       return;
@@ -443,52 +443,13 @@ export default function DevicesPanel({ request, households, token }) {
     <section className="panel">
       <h2>Devices</h2>
       <p>
-        Generate a pairing code, then enter it in the Windows app.
-        Codes expire after ten minutes and can be used once.
+        Devices appear here on their own when someone signs in to MILLITOP TV with
+        their email and password, named after that person (for example
+        "Mike's Windows PC"). Delete a device to sign it out. People are managed
+        under Household logins.
       </p>
 
       {error && <div className="error" role="alert">{error}</div>}
-
-      {households.length > 0 ? (
-        <form className="pairing-form" onSubmit={generate}>
-          <label>
-            Household
-            <select
-              value={householdId || households[0]?.id || ''}
-              onChange={event => setHouseholdId(event.target.value)}
-            >
-              {households.map(household => (
-                <option key={household.id} value={household.id}>
-                  {household.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            Device name
-            <input
-              required
-              maxLength={120}
-              value={deviceName}
-              onChange={event => setDeviceName(event.target.value)}
-            />
-          </label>
-
-          <button disabled={busy}>{busy ? 'Working…' : 'Generate pairing code'}</button>
-        </form>
-      ) : (
-        <p>Create a household first.</p>
-      )}
-
-      {pairing && (
-        <div className="pairing-result">
-          <div>Pairing code for {pairing.deviceName}</div>
-          <strong>{pairing.code}</strong>
-          <small>Expires: {formatDate(pairing.expiresAt)}</small>
-          <p>Anyone with this code can enroll a device into this household.</p>
-        </div>
-      )}
 
       <section className="device-live-tv">
         <h3>Household media ACL (SMB libraries)</h3>
@@ -659,6 +620,9 @@ export default function DevicesPanel({ request, households, token }) {
                 <div>
                   <h3>{device.name}</h3>
                   <p>{device.household_name}</p>
+                  <p>{device.signed_in_email
+                    ? `Signed in by ${device.signed_in_name ? `${device.signed_in_name} (${device.signed_in_email})` : device.signed_in_email}${device.signed_in_role === 'owner' ? ' · account owner' : ''}`
+                    : 'Connected before email sign-in'}</p>
                 </div>
                 <span className={`device-state ${device.connection_status}`}>
                   {device.connection_status}

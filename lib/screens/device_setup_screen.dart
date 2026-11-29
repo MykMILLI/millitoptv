@@ -1,7 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import '../profiles/profile_gate.dart';
 import '../services/device_connection.dart';
 import '../theme/millitop_visual_theme.dart';
 
+/// Footer "Connected" button: shows who is signed in on this device and lets
+/// them sign out. (Devices are added by signing in; there are no pairing
+/// codes any more.)
 class DeviceSetupScreen extends StatefulWidget {
   const DeviceSetupScreen({super.key});
 
@@ -10,206 +17,99 @@ class DeviceSetupScreen extends StatefulWidget {
 }
 
 class _DeviceSetupScreenState extends State<DeviceSetupScreen> {
-  final address = TextEditingController(text: 'https://tvadmin.millitop.net');
-  final code = TextEditingController();
+  bool _busy = false;
 
-  bool busy = false;
-  String? error;
-
-  DeviceConnection get connection => DeviceConnection.instance;
+  DeviceConnection get _connection => DeviceConnection.instance;
 
   @override
   void initState() {
     super.initState();
-    connection.start();
+    unawaited(_connection.start());
   }
 
-  @override
-  void dispose() {
-    address.dispose();
-    code.dispose();
-    super.dispose();
-  }
-
-  Future<void> pair() async {
-    setState(() {
-      busy = true;
-      error = null;
-    });
-
-    try {
-      await connection.enroll(address.text, code.text);
-      code.clear();
-    } catch (exception) {
-      if (mounted) {
-        setState(() => error = exception.toString());
-      }
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Future<void> disconnect() async {
+  Future<void> _signOut() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Disconnect this PC?'),
+        title: const Text('Sign out of this device?'),
         content: const Text(
-          'This removes the saved connection from this Windows user and '
-          'stops reporting. It does not revoke or remove the dashboard '
-          'record. Revoke that record in the dashboard if it is no longer used.',
+          'You can sign in again any time with your email and password.',
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Disconnect'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Sign out')),
         ],
       ),
     );
-
     if (confirmed != true || !mounted) return;
-
-    setState(() => busy = true);
-
-    try {
-      await connection.disconnect();
-    } catch (_) {
-      if (mounted) {
-        setState(
-          () => error = 'Windows could not remove the saved connection.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
+    final scope = SelectedProfileScope.maybeOf(context);
+    final navigator = Navigator.of(context);
+    setState(() => _busy = true);
+    await _connection.signOut();
+    if (!mounted) return;
+    navigator.pop();
+    scope?.switchProfile();
   }
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.sizeOf(context).width;
-    final compact = width < 700;
-    final horizontalPadding = compact ? 16.0 : 36.0;
-    final titleSize = compact ? 26.0 : 34.0;
-    final statusSize = compact ? 18.0 : 23.0;
-    final bodySize = compact ? 16.0 : 21.0;
-
-    return PopScope(
-      canPop: !busy,
-      child: Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        appBar: AppBar(title: const Text('Device setup')),
-        body: Center(
-          child: SingleChildScrollView(
-            padding: EdgeInsets.all(horizontalPadding),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: compact ? 560 : 760),
-              child: ValueListenableBuilder<String>(
-                valueListenable: connection.status,
-                builder: (context, status, _) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+    final tokens = context.millitopTheme;
+    final email = _connection.memberEmail;
+    final household = _connection.householdName;
+    return Scaffold(
+      appBar: AppBar(title: const Text('This device')),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: ValueListenableBuilder<String>(
+              valueListenable: _connection.status,
+              builder: (context, status, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Text(
-                        'Connect to MILLITOP',
-                        style: TextStyle(fontSize: titleSize),
+                      Icon(
+                        _connection.isConnected ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
+                        color: tokens.accentColor,
+                        size: 32,
                       ),
-                      const SizedBox(height: 18),
-                      Text(
-                        status,
-                        style: TextStyle(
-                          fontSize: statusSize,
-                          color: context.millitopTheme.accentColor,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          _connection.isConnected ? 'Connected to MILLITOP' : status,
+                          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
                         ),
-                      ),
-                      const SizedBox(height: 24),
-                      if (connection.isEnrolled) ...[
-                        Text(
-                          connection.deviceName,
-                          style: TextStyle(fontSize: compact ? 20 : 25),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(connection.serverUrl),
-                        const SizedBox(height: 24),
-                        Wrap(
-                          spacing: 16,
-                          runSpacing: 16,
-                          children: [
-                            FilledButton(
-                              onPressed: busy || connection.isSuspended
-                                  ? null
-                                  : () => connection.checkNow(),
-                              child: const Text('Check connection'),
-                            ),
-                            OutlinedButton(
-                              onPressed: busy ? null : disconnect,
-                              child: const Text('Disconnect this PC'),
-                            ),
-                          ],
-                        ),
-                      ] else ...[
-                        Text(
-                          'Generate a pairing code in the admin dashboard, '
-                          'then enter it here.',
-                          style: TextStyle(fontSize: bodySize, height: 1.5),
-                        ),
-                        const SizedBox(height: 24),
-                        TextField(
-                          controller: address,
-                          enabled: !busy,
-                          autocorrect: false,
-                          decoration: const InputDecoration(
-                            labelText: 'Dashboard server',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        TextField(
-                          controller: code,
-                          enabled: !busy,
-                          autofocus: true,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          textCapitalization: TextCapitalization.characters,
-                          decoration: const InputDecoration(
-                            labelText: 'Pairing code',
-                            hintText: 'ABCD-1234-EF56',
-                            border: OutlineInputBorder(),
-                          ),
-                          onSubmitted: (_) {
-                            if (!busy) pair();
-                          },
-                        ),
-                        const SizedBox(height: 24),
-                        FilledButton.icon(
-                          onPressed: busy ? null : pair,
-                          icon: const Icon(Icons.link),
-                          label: Text(busy ? 'Pairing…' : 'Connect this PC'),
-                        ),
-                      ],
-                      if (error != null) ...[
-                        const SizedBox(height: 24),
-                        Text(
-                          error!,
-                          style: TextStyle(
-                            color: Colors.orangeAccent,
-                            fontSize: compact ? 15 : 19,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 30),
-                      const Text(
-                        'Use your secure dashboard origin, for example '
-                        'https://tvadmin.millitop.net.',
-                        style: TextStyle(color: Colors.white60),
                       ),
                     ],
-                  );
-                },
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    email != null
+                        ? 'Signed in as $email${household == null ? '' : ' · $household'}'
+                        : 'This device was connected before email sign-in. Sign out, then sign in with your email to link it to your account.',
+                    style: const TextStyle(fontSize: 17, height: 1.4),
+                  ),
+                  const SizedBox(height: 24),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : () => unawaited(_connection.checkNow()),
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Check connection'),
+                      ),
+                      FilledButton.icon(
+                        key: const ValueKey('device-sign-out'),
+                        onPressed: _busy || !_connection.isEnrolled ? null : _signOut,
+                        icon: const Icon(Icons.logout),
+                        label: Text(_busy ? 'Signing out…' : 'Sign out of this device'),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),

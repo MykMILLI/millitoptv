@@ -382,7 +382,10 @@ export function registerAccountRoutes(app, pool, {
     const result = await transaction(async db => {
       const deviceId = randomUUID();
       const token = `mtv_${randomBytes(32).toString('base64url')}`;
-      const name = deviceName(req.body?.deviceName, `${chosen.display_name || email.split('@')[0]}'s device`);
+      // e.g. "Mike's Windows PC", so the dashboard shows whose device it is.
+      const who = (chosen.display_name || email.split('@')[0]).split(' ')[0];
+      const kind = deviceName(req.body?.deviceName, 'device');
+      const name = deviceName(`${who}'s ${kind}`, `${who}'s device`);
       await db.query('INSERT INTO millitop_tv.devices (id, household_id, name) VALUES ($1, $2, $3)', [deviceId, chosen.household_id, name]);
       await db.query('INSERT INTO millitop_tv.device_credentials (device_id, token_hash) VALUES ($1, $2)', [deviceId, digest(token)]);
       await db.query('INSERT INTO millitop_tv.device_sign_ins (device_id, member_id) VALUES ($1, $2)', [deviceId, chosen.id]);

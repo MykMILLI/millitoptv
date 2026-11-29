@@ -26,7 +26,7 @@ function Git-Text($ref, $path) {
 # Files that already exist on the host: installed only when the host copy is
 # one we shipped before (any version in this repo's history), never over
 # someone's hand edits.
-$managed = @('server/index.mjs', 'server/dvr-routes.mjs', 'Dockerfile', 'web/main.jsx')
+$managed = @('server/index.mjs', 'server/dvr-routes.mjs', 'server/device-routes.mjs', 'Dockerfile', 'web/main.jsx', 'web/DevicesPanel.jsx')
 # Files owned by this deploy: copied as they are.
 $added = @(
   'server/stream-proxy.mjs', 'server/stream-proxy.test.mjs',

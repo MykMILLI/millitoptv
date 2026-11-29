@@ -248,11 +248,13 @@ const mavaeManual = <MavaeManualTopic>[
   ),
   MavaeManualTopic(
     id: 'connection',
-    title: 'Connection & pairing',
-    keywords: ['connected', 'disconnected', 'pair', 'pairing', 'pairing code', 'offline', 'internet', 'connection'],
+    title: 'Signing in & connection',
+    keywords: ['connected', 'disconnected', 'pair', 'pairing', 'pairing code', 'offline', 'internet', 'connection', 'sign in', 'log in', 'login', 'sign out', 'log out', 'password', 'forgot password', 'invite', 'new device', 'account owner'],
     answer:
-        'The Connected/Disconnected button at the bottom shows whether this device is linked to your MILLITOP service; select it to see device setup. '
-        'A new device is linked once with a pairing code from your administrator.',
+        'On a new device, sign in with your email and password, then pick your profile. That adds the device to your household automatically; there are no pairing codes. '
+        'Forgot your password? Choose Forgot password? on the sign-in screen and we will email you a link. '
+        "Don't have a login yet? Ask your household's account owner to invite you from Account > Household logins. "
+        'The Connected/Disconnected button at the bottom shows whether this device is online and who is signed in; select it to sign out.',
   ),
   MavaeManualTopic(
     id: 'apps',

@@ -28,7 +28,6 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
   static const Duration _householdRefreshInterval = Duration(seconds: 20);
   final liveTvControl = LiveTvControlService();
   final address = TextEditingController(text: 'https://tvadmin.millitop.net');
-  final code = TextEditingController();
 
   late Future<void> initialization;
   Timer? _householdSyncTimer;
@@ -37,8 +36,6 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
   List<HouseholdProfile> profiles = [];
   String? error;
   String? syncError;
-  bool pairing = false;
-  String? pairingError;
   int _themeSelectionGeneration = 0;
 
   DeviceConnection get connection => DeviceConnection.instance;
@@ -55,7 +52,6 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
     _householdSyncTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     address.dispose();
-    code.dispose();
     super.dispose();
   }
 
@@ -442,39 +438,6 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> pair() async {
-    setState(() {
-      pairing = true;
-      pairingError = null;
-    });
-    try {
-      await connection.enroll(address.text, code.text);
-      code.clear();
-      initialization = load();
-      await initialization;
-    } catch (exception) {
-      if (mounted) {
-        setState(() => pairingError = exception.toString());
-      }
-    } finally {
-      if (mounted) {
-        setState(() => pairing = false);
-      }
-    }
-  }
-
-  Future<void> disconnect() async {
-    _householdSyncTimer?.cancel();
-    _householdSyncTimer = null;
-    await connection.disconnect();
-    if (mounted) {
-      setState(() {
-        selected = null;
-        profiles = [];
-      });
-    }
-  }
-
   Future<void> _selectProfile(HouseholdProfile profile) async {
     final generation = ++_themeSelectionGeneration;
     final prefs = HomePreferences();
@@ -519,114 +482,6 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
                   child: Icon(Icons.person, size: 70),
                 ),
               ),
-      ),
-    );
-  }
-
-  Widget _pairingView({VoidCallback? onBack}) {
-    final width = MediaQuery.sizeOf(context).width;
-    final compact = width < 700;
-    final tokens = context.millitopTheme;
-
-    return Center(
-      child: SingleChildScrollView(
-        padding: EdgeInsets.all(compact ? 16 : 36),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: compact ? 560 : 760),
-          child: ValueListenableBuilder<String>(
-            valueListenable: connection.status,
-            builder: (context, status, _) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Pair this device first',
-                    style: TextStyle(
-                      fontSize: compact ? 30 : 44,
-                      fontWeight: FontWeight.w300,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    status,
-                    style: TextStyle(
-                      fontSize: compact ? 18 : 23,
-                      color: tokens.accentColor,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Text(
-                    'Generate a pairing code in the admin dashboard, then connect this device. Profiles will sync automatically before login.',
-                    style: TextStyle(fontSize: compact ? 16 : 21, height: 1.5),
-                  ),
-                  const SizedBox(height: 24),
-                  TextField(
-                    controller: address,
-                    enabled: !pairing,
-                    autocorrect: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Dashboard server',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  TextField(
-                    controller: code,
-                    enabled: !pairing,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    textCapitalization: TextCapitalization.characters,
-                    decoration: const InputDecoration(
-                      labelText: 'Pairing code',
-                      hintText: 'ABCD-1234-EF56',
-                      border: OutlineInputBorder(),
-                    ),
-                    onSubmitted: (_) {
-                      if (!pairing) {
-                        pair();
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 24),
-                  Wrap(
-                    spacing: 16,
-                    runSpacing: 16,
-                    children: [
-                      FilledButton.icon(
-                        onPressed: pairing ? null : pair,
-                        icon: const Icon(Icons.link),
-                        label: Text(
-                          pairing ? 'Pairing…' : 'Connect this device',
-                        ),
-                      ),
-                      if (connection.isEnrolled)
-                        OutlinedButton(
-                          onPressed: pairing ? null : disconnect,
-                          child: const Text('Disconnect and pair again'),
-                        ),
-                      if (onBack != null)
-                        TextButton(
-                          key: const ValueKey('pairing-back-to-sign-in'),
-                          onPressed: pairing ? null : onBack,
-                          child: const Text('Sign in with email instead'),
-                        ),
-                    ],
-                  ),
-                  if (pairingError != null) ...[
-                    const SizedBox(height: 24),
-                    Text(
-                      pairingError!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.secondary,
-                        fontSize: compact ? 15 : 19,
-                      ),
-                    ),
-                  ],
-                ],
-              );
-            },
-          ),
-        ),
       ),
     );
   }
@@ -676,7 +531,6 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
                 await initialization;
                 if (mounted) setState(() {});
               },
-              pairingView: (back) => _pairingView(onBack: back),
             );
           }
 

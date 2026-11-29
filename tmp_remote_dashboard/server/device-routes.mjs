@@ -112,6 +112,9 @@ export function registerDeviceRoutes(app, pool) {
           d.last_seen_at,
           d.last_activity_at,
           d.reported_state,
+          m.email AS signed_in_email,
+          m.display_name AS signed_in_name,
+          m.role AS signed_in_role,
           CASE
             WHEN d.last_seen_at > now() - interval '90 seconds'
               THEN 'online'
@@ -119,6 +122,8 @@ export function registerDeviceRoutes(app, pool) {
           END AS connection_status
         FROM millitop_tv.devices d
         JOIN millitop_tv.households h ON h.id = d.household_id
+        LEFT JOIN millitop_tv.device_sign_ins s ON s.device_id = d.id
+        LEFT JOIN millitop_tv.household_members m ON m.id = s.member_id
         WHERE d.revoked_at IS NULL
         ORDER BY d.enrolled_at DESC
       `);
