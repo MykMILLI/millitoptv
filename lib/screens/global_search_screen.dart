@@ -22,6 +22,7 @@ class GlobalSearchSources {
     this.ask,
     this.onTv,
     this.confirm,
+    this.whatsOn,
   });
 
   factory GlobalSearchSources.fromAgent(MavaeAgentService agent) =>
@@ -31,6 +32,7 @@ class GlobalSearchSources {
         music: agent.searchMusic,
         onTv: agent.searchOnTv,
         confirm: agent.executeConfirmed,
+        whatsOn: agent.whatsOnChannel,
         ask: (question) => agent.reply(
           AiRequest(
             profileId: agent.profileId.toString(),
@@ -63,6 +65,9 @@ class GlobalSearchSources {
 
   /// What's on TV for these keywords (guide titles, event channel names).
   final Future<AiReply> Function(String query)? onTv;
+
+  /// What's on a channel right now (for "food network" style searches).
+  final Future<String?> Function(AiMediaMatch channel)? whatsOn;
 
   /// Carries out an action Mavae offered, such as recording a game.
   final Future<String> Function(AiActionProposal proposal)? confirm;
@@ -108,6 +113,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   List<AiMediaMatch> _music = const [];
   List<AiMediaMatch> _onTv = const [];
   AiReply? _answer;
+  String? _whatsOn;
   String? _actionResult;
   bool _confirming = false;
   List<String> _unavailable = const [];
@@ -180,6 +186,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     setState(() {
       _loading = true;
       _searched = query;
+      _whatsOn = null;
     });
     final unavailable = <String>[];
     Future<List<AiMediaMatch>> safe(
@@ -227,6 +234,15 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     });
     if (answer != null || results.any((list) => list.isNotEmpty)) {
       unawaited(_remember(query));
+    }
+    // A channel name on its own ("food network"): say what's on it.
+    final best = _best;
+    final whatsOn = widget.sources.whatsOn;
+    if (answer == null && best != null && best.mediaType == 'channel' && whatsOn != null) {
+      final text = await whatsOn(best);
+      if (mounted && generation == _generation && text != null) {
+        setState(() => _whatsOn = text);
+      }
     }
   }
 
@@ -280,7 +296,8 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         '$showing is on ${best.title} right now.',
       'channel' when showing.isNotEmpty =>
         '$showing is on ${best.title} at $whenText.',
-      'channel' => '${best.title} is on Live TV.',
+      'channel' =>
+        '${best.title} is on Live TV.${_whatsOn == null ? '' : ' $_whatsOn'} Want me to tune in?',
       'music' => 'I found ${best.title} in your music.',
       'series' => 'I found the show ${best.title}.',
       _ => 'I found ${best.title}${best.year == null ? '' : ' (${best.year})'}.',

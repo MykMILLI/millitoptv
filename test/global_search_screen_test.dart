@@ -21,7 +21,9 @@ GlobalSearchSources _sources({
   List<AiMediaMatch> channels = const [],
   List<AiMediaMatch> music = const [],
   bool musicFails = false,
+  String? whatsOn,
 }) => GlobalSearchSources(
+  whatsOn: whatsOn == null ? null : (_) async => whatsOn,
   media: (_) async => AiReply(text: '', media: media),
   channels: (_) async => AiReply(text: '', media: channels),
   music: (_) async {
@@ -319,5 +321,30 @@ void main() {
       MillitopThemeId.millitopMidnight,
     );
     expect(MillitopThemeController.fromStorage('aurora-glass'), MillitopThemeId.auroraGlass);
+  });
+
+  testWidgets('a channel name on its own shows what is on and offers to tune in', (tester) async {
+    await _pump(
+      tester,
+      _sources(
+        channels: [
+          AiMediaMatch(
+            sourceId: 's',
+            sourceName: 'Provider',
+            mediaId: 'tvg:food',
+            title: 'Food Network',
+            mediaType: 'channel',
+            cachedAt: DateTime(2026),
+          ),
+        ],
+        whatsOn: 'Right now: Chopped (until 3:00 PM), then Beat Bobby Flay.',
+      ),
+      onOpen: (_) {},
+      query: 'food network',
+    );
+    expect(find.textContaining('Food Network is on Live TV.'), findsOneWidget);
+    expect(find.textContaining('Right now: Chopped'), findsOneWidget);
+    expect(find.textContaining('Want me to tune in?'), findsOneWidget);
+    expect(find.textContaining('couldn’t find'), findsNothing);
   });
 }

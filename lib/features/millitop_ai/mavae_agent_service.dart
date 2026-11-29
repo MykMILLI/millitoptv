@@ -1,3 +1,4 @@
+import 'dart:math' show max;
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
@@ -637,6 +638,35 @@ class MavaeAgentService implements AiService {
 
   /// Global search: live channels whose name matches [query].
   Future<AiReply> searchChannels(String query) => _channels(query);
+
+  /// "Right now: Chopped (until 3:00 PM), then Beat Bobby Flay." for a
+  /// channel found by search, or null when its guide isn't available.
+  Future<String?> whatsOnChannel(AiMediaMatch channel) async {
+    if (channel.mediaType != 'channel') return null;
+    try {
+      final sources = await _liveTvSourcesLoader(profileId);
+      final source = sources.where((s) => s.id == channel.sourceId).firstOrNull;
+      if (source == null) return null;
+      final found = await LiveTvNowPlayingService.instance
+          .channelForKey(source, channel.mediaId)
+          .timeout(const Duration(seconds: 8));
+      if (found == null) return null;
+      final programs = await LiveTvNowPlayingService.instance
+          .programsFor(source, found)
+          .timeout(const Duration(seconds: 10));
+      final slot = LiveTvNowPlayingService.nowAndNext(programs, DateTime.now());
+      final now = slot.now;
+      final next = slot.next;
+      if (now == null && next == null) return null;
+      if (now == null) {
+        return 'Next: ${next!.title} at ${MavaeGameFinder.clockLabel(next.start)}.';
+      }
+      return 'Right now: ${now.title} (until ${MavaeGameFinder.clockLabel(now.end)})'
+          '${next == null ? '.' : ', then ${next.title}.'}';
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Global search: what's on your channels for these keywords, from guide
   /// titles and event channel names ("Duke Basketball" -> FOX, on now).
@@ -1689,6 +1719,7 @@ class MavaeAgentService implements AiService {
   }) async {
     final sources = await _liveTvSourcesLoader(profileId);
     final cards = <AiMediaMatch>[];
+    final scores = <AiMediaMatch, int>{};
     final failed = <String>[];
     for (final source in sources) {
       if (AdultContent.isAdultLabel(source.name)) {
@@ -1700,14 +1731,20 @@ class MavaeAgentService implements AiService {
         ).timeout(const Duration(seconds: 15));
         for (final channel in list.channels) {
           if (AdultContent.isAdultLabel(channel.group) ||
-              AdultContent.isAdultTitle(channel.title) ||
-              !mavaeMatchesTitle(
-                '${channel.title} ${channel.group ?? ''}',
-                query,
-              )) {
+              AdultContent.isAdultTitle(channel.title)) {
             continue;
           }
-          if (cards.length < limit) {
+          // The channel's own name first; its group only as a fallback.
+          final score = max(
+            mavaeChannelScore(channel.title, query),
+            mavaeMatchesTitle('${channel.title} ${channel.group ?? ''}', query)
+                ? 60
+                : 0,
+          );
+          if (score < 60) {
+            continue;
+          }
+          if (cards.length < limit * 4) {
             final channelId = channel.tvgId?.trim().isNotEmpty == true
                 ? 'tvg:${channel.tvgId!.trim()}'
                 : 'name:${channel.title.toLowerCase()}';
@@ -1723,13 +1760,20 @@ class MavaeAgentService implements AiService {
                 overview: channel.group,
               ),
             );
+            scores[cards.last] = score;
           }
         }
       } catch (_) {
         failed.add(source.name);
       }
     }
-    return _ChannelLookupOutcome(cards: cards, failed: failed);
+    // Best names first: "Food Network" before "Food Network Canada" etc.
+    final ranked = [...cards]
+      ..sort((a, b) {
+        final byScore = (scores[b] ?? 0).compareTo(scores[a] ?? 0);
+        return byScore != 0 ? byScore : a.title.length.compareTo(b.title.length);
+      });
+    return _ChannelLookupOutcome(cards: ranked.take(limit).toList(), failed: failed);
   }
 
   Future<Map<String, dynamic>> _loadChannelPreferenceStore() async {

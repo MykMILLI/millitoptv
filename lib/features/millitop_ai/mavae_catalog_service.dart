@@ -52,6 +52,42 @@ bool mavaeMatchesTitle(String title, String query) {
   return score >= 70;
 }
 
+/// Words people add to a channel name that providers often leave out
+/// ("food network" is listed as "US: FOOD HD").
+const _channelFiller = {
+  'the', 'network', 'networks', 'channel', 'channels', 'tv', 'hd', 'fhd',
+  'uhd', '4k', 'sd', 'east', 'west', 'us', 'usa', 'live', 'station',
+};
+
+/// How well a channel name fits what someone typed (0 = no match). Accepts
+/// bare names ("food network"), run-together provider names
+/// ("FOODNETWORK"), and names without the generic words.
+int mavaeChannelScore(String channelTitle, String query) {
+  final strict = _matchScore(channelTitle, query);
+  if (strict >= 70) return strict;
+  final t = mavaeNormalizeTitle(channelTitle);
+  final q = mavaeNormalizeTitle(_cleanQuery(query));
+  if (t.isEmpty || q.isEmpty) return 0;
+  final titleTokens = t.split(' ').toSet();
+  final allQuery = q.split(' ').where((w) => w.isNotEmpty).toList();
+  var core = allQuery.where((w) => !_channelFiller.contains(w)).toList();
+  if (core.isEmpty) core = allQuery;
+  final compactTitle = t.replaceAll(' ', '');
+  // "FOODNETWORK" / "FoodNetworkHD": the whole name run together.
+  final compactQuery = allQuery.join();
+  if (compactQuery.length >= 5 && compactTitle.contains(compactQuery)) return 75;
+  // Distinguishing words all present ("food" in "US: FOOD HD").
+  if (core.every(titleTokens.contains)) {
+    return core.join().length >= 3 ? 70 : 0;
+  }
+  final compactCore = core.join();
+  if (compactCore.length >= 5 && compactTitle.contains(compactCore)) return 65;
+  return 0;
+}
+
+bool mavaeMatchesChannel(String channelTitle, String query) =>
+    mavaeChannelScore(channelTitle, query) >= 65;
+
 enum CatalogIntentType { explicitAvailability, catalogSearch, ambiguous, none }
 
 class CatalogIntent {
