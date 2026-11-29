@@ -339,7 +339,7 @@ registerAccountRoutes(app, pool, {
   limiter: rateLimit,
   publicOrigin: process.env.PUBLIC_ORIGIN ?? 'https://tvadmin.millitop.net'
 });
-app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0 }));
+app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
 registerLiveTvRoutes(
   app,
   pool,
@@ -444,6 +444,14 @@ registerStreamProxyRoutes(app, {
   userAgent: process.env.STREAM_PROXY_USER_AGENT || undefined
 });
 
+// Cloudflare must never keep its own copy of the app: a cached build means
+// people keep getting an old version after a deploy. Browsers revalidate.
+function noEdgeCache(res) {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Cloudflare-CDN-Cache-Control', 'no-store');
+}
+
 // Flutter web build (see web-app/README.md). Needs wasm-unsafe-eval for
 // CanvasKit and blob: for the HLS player's media source and workers.
 const webAppCsp = [
@@ -469,7 +477,8 @@ app.use(
   express.static(resolve(process.env.WEB_APP_DIR ?? 'web-app'), {
     index: 'index.html',
     dotfiles: 'deny',
-    maxAge: 0
+    maxAge: 0,
+    setHeaders: noEdgeCache
   })
 );
 

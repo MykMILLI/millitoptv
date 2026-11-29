@@ -110,6 +110,22 @@ docker exec "$NEW" node -e "fetch('http://127.0.0.1:3000/app/').then(r=>{console
 docker exec "$NEW" node -e "fetch('http://127.0.0.1:3000/join/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" || { rollback; die "/join/ not served"; }
 ok "web app live at $PUBLIC/app/ ; invite page at $PUBLIC/join"
 
+# What people actually get goes through Cloudflare: make sure it is this build.
+if command -v curl >/dev/null && command -v sha256sum >/dev/null; then
+  want="$(sha256sum web-app/main.dart.js | cut -d' ' -f1)"
+  got="$(curl -s --max-time 60 "$PUBLIC/app/main.dart.js?deploy-check=$(date +%s)" | sha256sum | cut -d' ' -f1)"
+  plain="$(curl -s --max-time 60 "$PUBLIC/app/main.dart.js" | sha256sum | cut -d' ' -f1)"
+  if [[ "$plain" == "$want" ]]; then
+    ok "public site serves this build"
+  elif [[ "$got" == "$want" ]]; then
+    warn "Cloudflare is still handing out an OLD cached copy of the app."
+    warn "Purge it: Cloudflare > Caching > Configuration > Purge Cache > Custom Purge > Prefix: ${PUBLIC#https://}/app/"
+    warn "and add a Cache Rule: hostname ${PUBLIC#https://} and URI path starts with /app/ -> Bypass cache."
+  else
+    warn "Could not confirm what the public site serves (network or Cloudflare problem). Open $PUBLIC/app/ and check the version under Sign in."
+  fi
+fi
+
 if docker exec "$NEW" sh -c 'test -s /run/secrets/supabase_service_role_key || test -n "$SUPABASE_SERVICE_ROLE_KEY"'; then
   ok "Supabase service role key found"
 else
