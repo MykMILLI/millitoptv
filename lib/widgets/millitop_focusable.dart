@@ -20,6 +20,7 @@ class MillitopFocusable extends StatefulWidget {
     this.focusNode,
     this.focusScale = 1.04,
     this.onSecondaryAction,
+    this.onHighlightChanged,
   });
 
   final VoidCallback onPressed;
@@ -34,6 +35,10 @@ class MillitopFocusable extends StatefulWidget {
   /// long-press, right-click, or the Menu/Delete key on a remote or keyboard.
   final VoidCallback? onSecondaryAction;
 
+  /// Called when the item becomes (or stops being) highlighted by the remote
+  /// or the mouse; Home cards use it to start and stop previews.
+  final ValueChanged<bool>? onHighlightChanged;
+
   @override
   State<MillitopFocusable> createState() => _MillitopFocusableState();
 }
@@ -41,6 +46,20 @@ class MillitopFocusable extends StatefulWidget {
 class _MillitopFocusableState extends State<MillitopFocusable> {
   bool _focused = false;
   bool _hovered = false;
+  bool _wasHighlighted = false;
+
+  void _notifyHighlight() {
+    final highlighted = _focused || _hovered;
+    if (highlighted == _wasHighlighted) return;
+    _wasHighlighted = highlighted;
+    widget.onHighlightChanged?.call(highlighted);
+  }
+
+  @override
+  void dispose() {
+    if (_wasHighlighted) widget.onHighlightChanged?.call(false);
+    super.dispose();
+  }
 
   static final _directions = <LogicalKeyboardKey, TraversalDirection>{
     LogicalKeyboardKey.arrowUp: TraversalDirection.up,
@@ -83,6 +102,7 @@ class _MillitopFocusableState extends State<MillitopFocusable> {
 
   void _onFocusChange(bool value) {
     setState(() => _focused = value);
+    _notifyHighlight();
     if (!value) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -110,8 +130,14 @@ class _MillitopFocusableState extends State<MillitopFocusable> {
         child: Builder(
           builder: (focusContext) => MouseRegion(
             cursor: SystemMouseCursors.click,
-            onEnter: (_) => setState(() => _hovered = true),
-            onExit: (_) => setState(() => _hovered = false),
+            onEnter: (_) {
+              setState(() => _hovered = true);
+              _notifyHighlight();
+            },
+            onExit: (_) {
+              setState(() => _hovered = false);
+              _notifyHighlight();
+            },
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () {

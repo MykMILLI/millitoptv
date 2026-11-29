@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../features/millitop_ai/ai_models.dart';
+import '../../services/preview_playback.dart';
 import 'home_continue_card.dart';
 
 /// Home's "Picked for you" row: Movies & Series titles chosen from what this
@@ -13,7 +14,11 @@ class HomePicksRow extends StatefulWidget {
     required this.load,
     required this.onOpen,
     this.compact = false,
+    this.preview,
   });
+
+  /// Finds a preview stream for a pick (see PreviewPlayback.forMedia).
+  final Future<PreviewStream?> Function(AiMediaMatch pick)? preview;
 
   final Future<List<AiMediaMatch>> Function() load;
   final Future<void> Function(AiMediaMatch match) onOpen;
@@ -86,6 +91,10 @@ class _HomePicksRowState extends State<HomePicksRow> {
                     ...pick.genres.take(2),
                   ].join(' · '),
                   onPressed: () => unawaited(widget.onOpen(pick)),
+                  previewKey: 'pick:${pick.sourceId}|${pick.mediaId}',
+                  preview: widget.preview == null
+                      ? null
+                      : () => widget.preview!(pick),
                 );
               },
             ),

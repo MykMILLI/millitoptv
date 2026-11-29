@@ -11,6 +11,7 @@ import 'screens/global_search_screen.dart';
 import 'screens/home/home_search_hero.dart';
 import 'screens/home/home_welcome_bar.dart';
 import 'screens/home/home_picks_row.dart';
+import 'services/preview_playback.dart';
 import 'screens/live_tv_media_screen.dart';
 import 'widgets/launcher_sidebar.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -252,7 +253,10 @@ class _MillitopAppState extends State<MillitopApp> {
       animation: MillitopThemeController.instance,
       builder: (context, _) => MaterialApp(
         navigatorKey: overnightNavigatorKey,
-        navigatorObservers: [appLogNavigatorObserver],
+        navigatorObservers: [
+          appLogNavigatorObserver,
+          PreviewPlayback.routeObserver,
+        ],
         title: 'MILLITOP TV',
         debugShowCheckedModeBanner: false,
         builder: (context, child) => Listener(
@@ -2137,6 +2141,12 @@ class _LauncherState extends State<Launcher>
                   compact: compact,
                   load: mavae.agent.recommendations,
                   onOpen: mavae.openMatch,
+                  preview: (pick) => PreviewPlayback.forMedia(
+                    widget.profileId,
+                    sourceId: pick.sourceId,
+                    mediaId: pick.mediaId,
+                    mediaType: pick.mediaType,
+                  ),
                 ),
         ),
         // On wide screens these live in the sidebar (Messages, Get help,

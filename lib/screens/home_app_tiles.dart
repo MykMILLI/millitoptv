@@ -8,6 +8,7 @@ import '../services/device_connection.dart';
 import '../services/live_tv_epg.dart';
 import '../services/live_tv_now_playing.dart';
 import 'home/home_continue_card.dart';
+import '../services/preview_playback.dart';
 import '../services/live_tv_control.dart';
 import '../services/live_tv_playlist.dart';
 import '../services/live_tv_source.dart';
@@ -963,6 +964,13 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           badgeColor: const Color(0xFFDC2626),
           icon: Icons.live_tv_rounded,
           title: recentLiveTv.first.channelName,
+          previewKey:
+              'live:${recentLiveTv.first.sourceId}|${recentLiveTv.first.channelId}',
+          preview: () => PreviewPlayback.forChannel(
+            widget.profileId,
+            recentLiveTv.first.sourceId,
+            recentLiveTv.first.channelId,
+          ),
           onRemove: () => unawaited(_removeRecentLiveTv(recentLiveTv.first)),
           subtitle: recentNowProgram != null
               ? 'On now: ${recentNowProgram!.title}'
@@ -983,6 +991,14 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           icon: Icons.movie_outlined,
           imageUrl: recentMedia.first.posterUrl,
           title: recentMedia.first.title,
+          previewKey:
+              'media:${recentMedia.first.sourceId}|${recentMedia.first.mediaId}',
+          preview: () => PreviewPlayback.forMedia(
+            widget.profileId,
+            sourceId: recentMedia.first.sourceId,
+            mediaId: recentMedia.first.mediaId,
+            mediaType: recentMedia.first.mediaType,
+          ),
           onRemove: () => unawaited(_removeRecentMedia(recentMedia.first)),
           subtitle: (recentMedia.first.subtitle ?? '').trim().isNotEmpty
               ? recentMedia.first.subtitle!.trim()
