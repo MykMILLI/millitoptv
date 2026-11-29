@@ -6,8 +6,12 @@ Live TV, recordings and billing are unchanged. Pairing codes still work
 ("Use a pairing code instead"), and devices that are already paired stay
 connected.
 
-## Who can sign in
-* Each household has **one owner** and any number of **members**.
+## How it works (like a Netflix account)
+* Each household is one account with **one account owner** (the person who
+  pays) and any number of **members**.
+* Everyone signs in with their own email and password and gets the same
+  profiles, channels, movies and shows. **Only the owner sees billing**;
+  members see "Billing is handled by your account owner".
 * The admin adds the owner in the dashboard: **Household logins → Add a person
   → Role: Owner**. The owner gets a branded invite email, sets a password at
   `https://tvadmin.millitop.net/join`, then signs in on any device.
@@ -23,16 +27,17 @@ connected.
 1. **Deploy**: `tools\web-deploy\build-and-deploy-web.ps1` installs the new
    files and creates the sign-in tables (new tables only; existing ones are
    not changed).
-2. **Email**: in the dashboard, **Household logins → Email**, enter the SMTP
-   settings Home Hub uses (Home Hub → Settings → Email), save, then
-   **Send test email**.
+2. **Email**: copy Home Hub's working email settings over (nothing to type):
+   `powershell -ExecutionPolicy Bypass -File tools\copy-homehub-email.ps1`
+   It reads them from Home Hub on mfin-225 and saves `secrets/smtp.json` on
+   the dashboard server. Then press **Send test email** on the dashboard's
+   Household logins page. Re-run it if Home Hub's email settings change.
+2b. **Database**: run `tmp_remote_dashboard/server/account-schema.sql` in the
+   Supabase SQL Editor (http://192.168.1.161:8100). It only adds tables.
 3. **Supabase admin key** (needed so accepted invites are created already
    confirmed, and for password resets). On the server, in the dashboard folder:
-   * save the Supabase **service_role** key (Supabase → Project settings → API)
-     to a file next to the existing `supabase_public_key` secret, named
-     `supabase_service_role_key`, readable only by you (`chmod 600`);
-   * in the compose file, add it under the top-level `secrets:` the same way
-     `supabase_public_key` is defined, and add `- supabase_service_role_key`
-     to the dashboard service's `secrets:` list;
-   * restart: `docker compose up -d dashboard`.
+   * save the Supabase **service_role** key as
+     `~/millitop-tv-dashboard/secrets/supabase_service_role_key` (the whole
+     secrets folder is already shared with the dashboard);
+   * restart: `docker restart millitop-tv-dashboard-dashboard-1`.
    The dashboard's Household logins page shows a checklist of all three.

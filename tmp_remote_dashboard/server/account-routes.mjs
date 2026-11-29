@@ -108,6 +108,19 @@ export function registerAccountRoutes(app, pool, {
         if (!res.headersSent) res.status(error.status).json({ error: error.message, ...error.extra });
         return;
       }
+      // Missing tables or grants: say what to do instead of a generic 500.
+      if (error?.code === '42P01' || error?.code === '42501') {
+        schemaReady = false;
+        log.error?.(`Account tables problem (${error.code}): ${error.message}`);
+        if (!res.headersSent) {
+          res.status(503).json({
+            error: error.code === '42501'
+              ? "The dashboard isn't allowed to use the sign-in tables yet. Run account-schema.sql again in the Supabase SQL Editor."
+              : "The sign-in tables don't exist yet. Run account-schema.sql in the Supabase SQL Editor."
+          });
+        }
+        return;
+      }
       next(error);
     }
   };
@@ -566,12 +579,28 @@ export function registerAccountRoutes(app, pool, {
   app.get('/api/admin/accounts/status', async (req, res, next) => {
     try {
       let ready = true;
-      try { await ensureSchema(); } catch { ready = false; }
-      const smtp = ready ? await settings.read('smtp') : { value: null, secret: undefined };
+      let schemaProblem = null;
+      try {
+        await ensureSchema();
+        // Tables exist; make sure the dashboard may write to them.
+        const grants = await pool.query(
+          `SELECT bool_and(has_table_privilege(t, 'INSERT')) AS ok
+           FROM unnest(ARRAY['millitop_tv.household_members','millitop_tv.household_invites','millitop_tv.device_sign_ins']) AS t`
+        );
+        if (!grants.rows[0].ok) {
+          ready = false;
+          schemaProblem = "The sign-in tables exist but the dashboard can't write to them. Run account-schema.sql again in the Supabase SQL Editor.";
+        }
+      } catch (error) {
+        ready = false;
+        schemaProblem = error instanceof AccountError ? "The sign-in tables don't exist yet. Run account-schema.sql in the Supabase SQL Editor." : String(error?.message ?? error);
+      }
+      const smtp = await mailer.describe();
       res.json({
         schemaReady: ready,
+        schemaProblem,
         serviceKeyConfigured: Boolean(adminClient()),
-        smtp: smtp.value ? { ...smtp.value, hasPassword: Boolean(smtp.secret) } : null
+        smtp
       });
     } catch (error) {
       next(error);

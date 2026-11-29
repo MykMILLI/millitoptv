@@ -1225,7 +1225,9 @@ class _LauncherState extends State<Launcher>
   }
 
   Future<void> _refreshBillingNotices() async {
-    if (!mounted || _billingNoticeDialogOpen) {
+    if (!mounted ||
+        _billingNoticeDialogOpen ||
+        DeviceConnection.instance.billingHidden) {
       return;
     }
     final candidate = await _billingNotices.refresh(
@@ -3135,7 +3137,9 @@ class _LauncherState extends State<Launcher>
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            serviceLockReason.isEmpty
+                            DeviceConnection.instance.billingHidden
+                                ? 'Service is paused. Ask your account owner to check the bill.'
+                                : serviceLockReason.isEmpty
                                 ? 'Open Account to restore access.'
                                 : serviceLockReason,
                             textAlign: TextAlign.center,

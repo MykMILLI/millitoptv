@@ -688,6 +688,11 @@ class DeviceConnection {
   String? get memberRole => _record?['memberRole'] as String?;
   String? get householdName => _record?['householdName'] as String?;
 
+  /// Members signed in by the account owner's invite don't see billing
+  /// (like a Netflix account: only the owner manages the bill). Owners and
+  /// devices set up with a pairing code see it as before.
+  bool get billingHidden => memberRole == 'member';
+
   /// A friendly default name the dashboard shows for this device.
   static String defaultDeviceName() {
     if (kIsWeb) return 'Web browser';
@@ -820,7 +825,21 @@ class DeviceConnection {
   }
 
   /// Household account details for this device (members when it's the owner).
-  Future<Map<String, dynamic>> account() => _accountPost('/api/device/account', const {});
+  Future<Map<String, dynamic>> account() async {
+    final result = await _accountPost('/api/device/account', const {});
+    // Keep the saved role current (the owner can change in the dashboard).
+    final member = result['member'];
+    final saved = _record;
+    if (member is Map && saved != null && member['role'] is String &&
+        member['role'] != saved['memberRole']) {
+      saved['memberRole'] = member['role'];
+      saved['memberEmail'] = member['email'] ?? saved['memberEmail'];
+      try {
+        await _storage.write(key: _storageKey, value: jsonEncode(saved));
+      } catch (_) {}
+    }
+    return result;
+  }
 
   Future<Map<String, dynamic>> inviteMember(String email, {String? name}) =>
       _accountPost('/api/device/account/members', {

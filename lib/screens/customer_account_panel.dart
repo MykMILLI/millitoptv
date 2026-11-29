@@ -416,6 +416,9 @@ class _CustomerAccountPanelState extends State<CustomerAccountPanel>
   );
   @override
   Widget build(BuildContext context) {
+    if (DeviceConnection.instance.billingHidden) {
+      return const _BillingForOwnerOnly();
+    }
     final data = account.snapshot;
     final notice = pendingBillNotice;
     return Column(
@@ -685,6 +688,37 @@ class _CustomerAccountPanelState extends State<CustomerAccountPanel>
             'Payments are handled on Square’s hosted page. Project status and invoice payment status are separate. Contact support for account or project corrections.',
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// What members (not the account owner) see in place of billing.
+class _BillingForOwnerOnly extends StatelessWidget {
+  const _BillingForOwnerOnly();
+
+  @override
+  Widget build(BuildContext context) {
+    final connection = DeviceConnection.instance;
+    return Column(
+      key: const ValueKey('billing-owner-only'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Your account',
+          style: TextStyle(fontSize: 34, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 12),
+        Text(
+          'You are signed in as ${connection.memberEmail ?? 'a member'}'
+          '${connection.householdName == null ? '' : ' of ${connection.householdName}'}.',
+          style: const TextStyle(fontSize: 18),
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Billing is handled by your account owner. Everything else in MILLITOP TV is yours to enjoy.',
+          style: TextStyle(fontSize: 16, height: 1.4),
+        ),
       ],
     );
   }

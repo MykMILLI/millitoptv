@@ -48,6 +48,18 @@ test('SMTP settings validate and keep the password out of storage', () => {
   assert.throws(() => smtpSettings({ host: 'h', port: 25, security: 'tls', fromEmail: 'a@b.co' }), /STARTTLS/);
 });
 
+test('Home Hub email settings are read from the copied file', async () => {
+  const { smtpFromFile } = await import('./account-mailer.mjs');
+  const file = JSON.stringify({ host: 'smtp.office365.com', port: 587, security: 'starttls', username: 'tv@x.co', password: 'pw', fromEmail: 'tv@x.co', source: 'Home Hub' });
+  const smtp = smtpFromFile({ read: () => file });
+  assert.equal(smtp.host, 'smtp.office365.com');
+  assert.equal(smtp.fromName, 'MILLITOP TV');
+  assert.equal(smtp.password, 'pw');
+  assert.equal(smtpFromFile({ read: () => { throw new Error('missing'); } }), null);
+  assert.equal(smtpFromFile({ read: () => '{"host":""}' }), null);
+  assert.equal(smtpFromFile({ read: () => JSON.stringify({ host: 'h', port: 465 }) }).security, 'ssl');
+});
+
 test('sealed settings open with the same key only', () => {
   const sealer = new SettingsSealer('a-long-master-secret');
   const sealed = sealer.seal({ secret: 'smtp-pass' });
@@ -107,7 +119,7 @@ async function withServer(state, auth, fn) {
   registerAccountRoutes(app, fakePool(state), {
     authClient: () => ({ auth: { signInWithPassword: auth } }),
     adminClient: () => null,
-    mailer: { send: async () => ({ delivered: false, error: 'off' }), configured: async () => false },
+    mailer: { send: async () => ({ delivered: false, error: 'off' }), configured: async () => false, describe: async () => null },
     settings: { read: async () => ({ value: null }) },
     limiter: () => (req, res, next) => next(),
     log: { warn() {} }

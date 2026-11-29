@@ -93,6 +93,41 @@ export class AccountSettings {
   }
 }
 
+/**
+ * SMTP settings copied from Home Hub (tools/copy-homehub-email.ps1 writes
+ * secrets/smtp.json on the dashboard server). Null when not copied yet.
+ */
+export function smtpFromFile({ read = readFileSync, path = '/run/secrets/smtp.json' } = {}) {
+  let raw;
+  try {
+    raw = read(path, 'utf8');
+  } catch {
+    return null;
+  }
+  try {
+    const value = JSON.parse(raw);
+    if (!value || typeof value.host !== 'string' || !value.host.trim()) return null;
+    const port = Number(value.port) || 587;
+    const security = ['ssl', 'starttls', 'none'].includes(value.security)
+      ? value.security
+      : (port === 465 ? 'ssl' : 'starttls');
+    return {
+      enabled: value.enabled !== false,
+      host: value.host.trim(),
+      port,
+      security,
+      username: typeof value.username === 'string' && value.username.trim() ? value.username.trim() : null,
+      password: typeof value.password === 'string' ? value.password : '',
+      fromEmail: String(value.fromEmail ?? '').trim(),
+      fromName: String(value.fromName ?? '').trim() || 'MILLITOP TV',
+      replyTo: value.replyTo || null,
+      source: String(value.source ?? 'Home Hub')
+    };
+  } catch {
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------- emails
 function layout({ eyebrow, heading, intro, steps, buttonLabel, link, note, footer }) {
   const stepsText = steps.map((step, i) => `  ${i + 1}. ${step}`);
@@ -187,6 +222,20 @@ export class AccountMailer {
   constructor({ loadSmtp, importNodemailer = () => import('nodemailer') }) {
     this.loadSmtp = loadSmtp;
     this.importNodemailer = importNodemailer;
+  }
+
+  /** What the dashboard shows about email (never the password). */
+  async describe() {
+    const settings = await this.loadSmtp().catch(() => null);
+    if (!settings?.host) return null;
+    return {
+      enabled: settings.enabled !== false,
+      host: settings.host,
+      port: settings.port,
+      fromEmail: settings.fromEmail,
+      fromName: settings.fromName,
+      source: settings.source ?? 'Dashboard'
+    };
   }
 
   async configured() {
