@@ -190,6 +190,9 @@ class _HomeWelcomeBarState extends State<HomeWelcomeBar> {
                   forecast == null
                       ? 'Weather'
                       : '${forecast.temperature.round()}°${forecast.unit}',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: compact ? 17 : 24,
                     fontWeight: FontWeight.w700,
@@ -222,6 +225,8 @@ class _HomeWelcomeBarState extends State<HomeWelcomeBar> {
       children: [
         Text(
           widget.time,
+          maxLines: 1,
+          softWrap: false,
           style: TextStyle(
             fontSize: compact ? 22 : 34,
             fontWeight: FontWeight.w700,
@@ -229,6 +234,9 @@ class _HomeWelcomeBarState extends State<HomeWelcomeBar> {
         ),
         Text(
           widget.date.toUpperCase(),
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: compact ? 11 : 15,
             fontWeight: FontWeight.w600,
@@ -252,7 +260,14 @@ class _HomeWelcomeBarState extends State<HomeWelcomeBar> {
                 child: Align(alignment: Alignment.centerLeft, child: weather),
               ),
               const SizedBox(width: 12),
-              clock,
+              // The clock keeps at most ~55% of a phone row; its date line
+              // shortens with an ellipsis on the narrowest phones.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.sizeOf(context).width * 0.55,
+                ),
+                child: clock,
+              ),
             ],
           ),
         ],
