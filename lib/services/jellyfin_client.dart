@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
 import 'package:millitop_tv/services/io_compat.dart';
 import 'dart:math';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -951,6 +952,26 @@ class JellyfinApi {
   }
 
   /// Direct stream; mpv handles nearly every container, so no transcoding.
+  /// A stream web browsers can play: Jellyfin's HLS endpoint (what its own
+  /// web player uses). Jellyfin copies H.264 video as-is and converts only
+  /// what browsers can't handle (MKV, HEVC, surround audio).
+  String browserStreamUrl(String itemId, {required String playSessionId}) =>
+      uri('/Videos/$itemId/master.m3u8', {
+        'MediaSourceId': itemId,
+        'PlaySessionId': playSessionId,
+        'DeviceId': deviceId,
+        'api_key': accessToken,
+        'VideoCodec': 'h264',
+        'AudioCodec': 'aac,mp3',
+        'MaxAudioChannels': '2',
+        'TranscodingMaxAudioChannels': '2',
+        'AudioBitrate': '192000',
+        'VideoBitrate': '15000000',
+        'SegmentContainer': 'ts',
+        'MinSegments': '1',
+        'BreakOnNonKeyFrames': 'true',
+      }).toString();
+
   String streamUrl(String itemId) => uri('/Videos/$itemId/stream', {
     'static': 'true',
     'api_key': accessToken,
@@ -1165,7 +1186,11 @@ class JellyfinPlaybackReporter {
            '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}'
            '${Random().nextInt(1 << 30).toRadixString(36)}';
 
-  String get playUrl => api.streamUrl(itemId);
+  /// The original file for the native players; an HLS stream in browsers,
+  /// which can't play MKV/HEVC/surround files directly.
+  String get playUrl => kIsWeb
+      ? api.browserStreamUrl(itemId, playSessionId: playSessionId)
+      : api.streamUrl(itemId);
 
   Future<List<JellyfinSubtitle>> externalSubtitles() =>
       api.externalSubtitles(itemId, userId: userId);

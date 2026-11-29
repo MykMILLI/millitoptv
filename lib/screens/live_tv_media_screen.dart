@@ -8180,6 +8180,27 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
           if (!done) {
             return;
           }
+          // A stream that fails to load also reports "completed" (notably in
+          // browsers). Only move on when the video really reached its end,
+          // otherwise every next episode fails the same way in a tight loop
+          // and freezes the page.
+          if (!_reachedEnd()) {
+            AppLog.warn(
+              LogCategory.playback,
+              'Playback ended early for "${_activeMedia.title}"; not moving to the next item',
+              details: {
+                'positionMs': position.inMilliseconds,
+                'durationMs': duration.inMilliseconds,
+              },
+            );
+            if (mounted) {
+              setState(
+                () => error =
+                    'This video stopped unexpectedly. Try again, or choose another episode.',
+              );
+            }
+            return;
+          }
           unawaited(_handlePlaybackCompleted());
         }),
       );
@@ -9029,6 +9050,25 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     } catch (_) {}
   }
 
+  /// True when playback got to (near) the end of a video of known length.
+  bool _reachedEnd() {
+    final total = duration.inMilliseconds;
+    if (total <= 0) return false;
+    return position.inMilliseconds >= total - 45000 ||
+        position.inMilliseconds >= total * 0.95;
+  }
+
+  /// Waits (briefly) until the player knows the video's length, so seeking
+  /// to a resume point lands in the right place instead of at 0:00.
+  Future<void> _waitUntilLoaded(Player current) async {
+    if (current.state.duration > Duration.zero) return;
+    try {
+      await current.stream.duration
+          .firstWhere((value) => value > Duration.zero)
+          .timeout(const Duration(seconds: 20));
+    } catch (_) {}
+  }
+
   bool _needsResumeChoice() {
     final resumeMs = resumePositionMs;
     if (resumeMs == null || resumeMs <= 15000) {
@@ -9082,6 +9122,8 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       return false;
     }
     if (action == 'resume') {
+      await _waitUntilLoaded(current);
+      if (!mounted || player != current) return false;
       await current.seek(Duration(milliseconds: resumeMs));
     } else {
       await current.seek(Duration.zero);
