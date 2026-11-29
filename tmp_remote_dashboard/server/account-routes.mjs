@@ -587,7 +587,13 @@ export function registerAccountRoutes(app, pool, {
           `SELECT bool_and(has_table_privilege(t, 'INSERT')) AS ok
            FROM unnest(ARRAY['millitop_tv.household_members','millitop_tv.household_invites','millitop_tv.device_sign_ins']) AS t`
         );
-        if (!grants.rows[0].ok) {
+        // Row-level security is on, so each table also needs its access rule.
+        const policies = await pool.query(
+          `SELECT count(DISTINCT tablename)::int AS n FROM pg_policies
+           WHERE schemaname = 'millitop_tv'
+             AND tablename IN ('household_members','household_invites','device_sign_ins','account_settings')`
+        );
+        if (!grants.rows[0].ok || policies.rows[0].n < 4) {
           ready = false;
           schemaProblem = "The sign-in tables exist but the dashboard can't write to them. Run account-schema.sql again in the Supabase SQL Editor.";
         }

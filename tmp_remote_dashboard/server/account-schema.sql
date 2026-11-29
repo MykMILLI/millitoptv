@@ -82,4 +82,17 @@ GRANT SELECT, INSERT, UPDATE ON millitop_tv.household_members, millitop_tv.house
   millitop_tv.account_settings TO "millitop_tv_api";
 GRANT SELECT, INSERT, UPDATE, DELETE ON millitop_tv.device_sign_ins TO "millitop_tv_api";
 
+-- Row-level security is on: let the dashboard's role use every row (same as
+-- the DVR tables).
+DROP POLICY IF EXISTS backend_access ON millitop_tv.account_schema;
+CREATE POLICY backend_access ON millitop_tv.account_schema FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS backend_access ON millitop_tv.household_members;
+CREATE POLICY backend_access ON millitop_tv.household_members FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS backend_access ON millitop_tv.household_invites;
+CREATE POLICY backend_access ON millitop_tv.household_invites FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS backend_access ON millitop_tv.device_sign_ins;
+CREATE POLICY backend_access ON millitop_tv.device_sign_ins FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS backend_access ON millitop_tv.account_settings;
+CREATE POLICY backend_access ON millitop_tv.account_settings FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
+
 INSERT INTO millitop_tv.account_schema (version) VALUES (1) ON CONFLICT DO NOTHING;
