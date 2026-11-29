@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../../services/live_tv_now_playing.dart';
+import '../../services/live_tv_control.dart';
 import 'mavae_game_finder.dart';
 import 'mavae_manual.dart';
 import '../../services/device_connection.dart';
@@ -30,6 +31,15 @@ typedef LiveTvPlaylistLoader = Future<LiveTvPlaylist> Function(LiveTvSource);
 typedef SportsLookupSender =
     Future<Map<String, dynamic>> Function(Map<String, dynamic> payload);
 
+/// Schedules a DVR recording (arguments of a confirmed record_program
+/// proposal plus the connection it was proposed on).
+typedef DvrScheduler =
+    Future<void> Function(
+      int profileId,
+      String connectionKey,
+      Map<String, dynamic> args,
+    );
+
 class _ChannelLookupOutcome {
   const _ChannelLookupOutcome({required this.cards, required this.failed});
   final List<AiMediaMatch> cards;
@@ -50,7 +60,9 @@ class MavaeAgentService implements AiService {
     LiveTvPlaylistLoader? liveTvPlaylistLoader,
     SportsLookupSender? sportsSend,
     MavaeGameFinder? gameFinder,
+    DvrScheduler? dvrScheduler,
   }) : _planSend = planSend,
+       _dvrScheduler = dvrScheduler ?? _defaultDvrScheduler,
        _gameFinderOverride = gameFinder,
        _chat = chat ?? BackendAiService.pairedDevice(),
        _billingSnapshotLoader =
@@ -83,6 +95,40 @@ class MavaeAgentService implements AiService {
   final LiveTvPlaylistLoader _liveTvPlaylistLoader;
   final SportsLookupSender? _sportsSend;
   final MavaeGameFinder? _gameFinderOverride;
+  final DvrScheduler _dvrScheduler;
+
+  static Future<void> _defaultDvrScheduler(
+    int profileId,
+    String connectionKey,
+    Map<String, dynamic> args,
+  ) => LiveTvControlService().scheduleDvr(
+    expectedConnection: connectionKey,
+    profileId: profileId,
+    sourceId: args['sourceId'] as String,
+    channelId: args['channelId'] as String,
+    channelName: args['channelName'] as String,
+    title: args['title'] as String,
+    startUtc: DateTime.parse(args['startUtc'] as String),
+    endUtc: DateTime.parse(args['endUtc'] as String),
+    streamUrl: (args['streamUrl'] as String?) ?? '',
+  );
+
+  Future<String> _executeRecording(AiActionProposal proposal) async {
+    if (_consumed.contains(proposal) ||
+        DateTime.now().difference(proposal.createdAt) >
+            const Duration(minutes: 30) ||
+        DeviceConnection.instance.connectionKey != proposal.connectionKey) {
+      throw StateError('That offer expired or was already used. Ask again.');
+    }
+    _consumed.add(proposal);
+    final args = proposal.arguments;
+    final start = DateTime.parse(args['startUtc'] as String);
+    await _dvrScheduler(profileId, proposal.connectionKey, args);
+    return 'Done — I’ll record “${args['title']}” on ${args['channelName']} '
+        '${_dayLabel(start, DateTime.now())} at '
+        '${MavaeGameFinder.clockLabel(start.add(const Duration(minutes: 5)))}. '
+        'It will be in Recordings.';
+  }
   late final MavaeGameFinder _gameFinder =
       _gameFinderOverride ??
       MavaeGameFinder(
@@ -402,6 +448,19 @@ class MavaeAgentService implements AiService {
   /// Global search: live channels whose name matches [query].
   Future<AiReply> searchChannels(String query) => _channels(query);
 
+  /// Global search: what's on your channels for these keywords, from guide
+  /// titles and event channel names ("Duke Basketball" -> FOX, on now).
+  Future<AiReply> searchOnTv(String query) async {
+    final hits = await _gameFinder.find(
+      profileId,
+      query,
+      requireAll: true,
+      limit: 12,
+    );
+    final now = DateTime.now();
+    return AiReply(text: '', media: [for (final hit in hits) hit.toMatch(now)]);
+  }
+
   /// Global search: songs, artists and albums in the cached music library.
   Future<AiReply> searchMusic(String query) => _music(query, 'all');
 
@@ -620,38 +679,241 @@ class MavaeAgentService implements AiService {
       _lastPresentedChannelMatches = matchedChannels.take(8).toList();
     }
 
+    final answer = _gameAnswer(
+      query: query,
+      hits: gameHits,
+      events: events,
+      now: now,
+    );
     final lines = <String>[];
-    if (summary != null && summary.isNotEmpty) {
-      lines.add(summary);
-    } else if (!webChecked) {
-      lines.add('I couldn’t reach the online sports schedule right now.');
-    }
-    if (gameHits.isNotEmpty) {
-      final described = gameHits.take(3).map((hit) {
-        final program = hit.program;
-        if (program == null) return hit.channel.title;
-        final when = program.contains(now.toUtc())
-            ? 'on now'
-            : 'at ${MavaeGameFinder.clockLabel(program.start)}';
-        return '${hit.channel.title} ($when: ${program.title})';
-      });
-      lines.add('On your channels: ${described.join('; ')}.');
-    } else if (matchedChannels.isNotEmpty) {
-      lines.add(
-        'It should be on ${matchedChannels.take(3).map((c) => c.title).join(', ')}.',
-      );
+    if (answer != null) {
+      lines.add(answer.text);
     } else {
-      lines.add(
-        'I couldn’t find it in your channel names or your TV guide yet. '
-        'Try the team name on its own, or the network, like “ESPN”.',
-      );
+      if (summary != null && summary.isNotEmpty) {
+        lines.add(summary);
+      } else if (!webChecked) {
+        lines.add('I couldn’t reach the online sports schedule right now.');
+      }
+      if (matchedChannels.isNotEmpty) {
+        lines.add(
+          'It should be on ${matchedChannels.take(3).map((c) => c.title).join(', ')}.',
+        );
+      } else {
+        lines.add(
+          'I couldn’t find it in your channel names or your TV guide yet. '
+          'Try the team name on its own, or the network, like “ESPN”.',
+        );
+      }
     }
     if (sourceTitles.isNotEmpty) {
       lines.add('Sources: ${sourceTitles.join('; ')}.');
     }
+    final record = answer?.record;
     return AiReply(
       text: lines.join('\n'),
       media: matchedChannels.take(8).toList(),
+      proposal: record == null
+          ? null
+          : AiActionProposal(
+              tool: recordProgramTool,
+              arguments: record,
+              summary:
+                  'Record “${record['title']}” on ${record['channelName']}, '
+                  '${_dayLabel(DateTime.parse(record['startUtc'] as String), now)} at '
+                  '${MavaeGameFinder.clockLabel(DateTime.parse(record['startUtc'] as String))}. '
+                  'It will appear in Recordings.',
+              connectionKey: key,
+              stateKey: 'dvr',
+            ),
+    );
+  }
+
+  /// Tool name for a confirmed DVR schedule proposed by Mavae.
+  static const recordProgramTool = 'record_program';
+
+  static const _weekdayNames = [
+    'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday',
+    'Sunday',
+  ];
+  static const _monthNames = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct',
+    'Nov', 'Dec',
+  ];
+
+  static DateTime _day(DateTime value) {
+    final local = value.toLocal();
+    return DateTime(local.year, local.month, local.day);
+  }
+
+  static String _dayLabel(DateTime when, DateTime now) {
+    final days = _day(when).difference(_day(now)).inDays;
+    final local = when.toLocal();
+    if (days == 0) return local.hour >= 17 ? 'tonight' : 'today';
+    if (days == 1) return 'tomorrow (${_weekdayNames[local.weekday - 1]})';
+    if (days > 1 && days < 7) return _weekdayNames[local.weekday - 1];
+    return '${_weekdayNames[local.weekday - 1]}, ${_monthNames[local.month - 1]} ${local.day}';
+  }
+
+  /// The day the question asks about: 0 = today/tonight, 1 = tomorrow,
+  /// 1-7 for a named weekday (days from now), null when no day was named.
+  static int? _askedDayOffset(String lowered, DateTime now) {
+    if (RegExp(r'\b(tonight|today|this (evening|afternoon|morning)|right now|now)\b')
+        .hasMatch(lowered)) {
+      return 0;
+    }
+    if (lowered.contains('tomorrow')) return 1;
+    final today = now.toLocal().weekday;
+    for (var i = 0; i < _weekdayNames.length; i++) {
+      if (lowered.contains(_weekdayNames[i].toLowerCase())) {
+        final diff = (i + 1 - today) % 7;
+        return diff;
+      }
+    }
+    return null;
+  }
+
+  /// Plain-language answer to "Do the Browns play tonight?" built from the
+  /// user's own channels and guide (and the online schedule's start times),
+  /// plus the details needed to offer a recording.
+  ({String text, Map<String, dynamic>? record})? _gameAnswer({
+    required String query,
+    required List<GameHit> hits,
+    required List<dynamic> events,
+    required DateTime now,
+  }) {
+    if (hits.isEmpty) return null;
+    final lowered = query.toLowerCase();
+    final nowUtc = now.toUtc();
+
+    // Who: the team the user named, in their words.
+    final terms = MavaeGameFinder.termsFrom(query)
+        .where((t) => !MavaeGameFinder.sportWords.contains(t))
+        .toList();
+    final teamWord = terms.isEmpty ? 'the game' : terms.first;
+    final team = teamWord
+        .split(' ')
+        .map((w) => w.isEmpty ? w : w[0].toUpperCase() + w.substring(1))
+        .join(' ');
+    final plural = team.endsWith('s');
+    final subject = terms.isEmpty ? 'The game' : (plural ? 'The $team' : team);
+    final play = plural ? 'play' : 'plays';
+    final dontPlay = plural ? 'don’t play' : 'doesn’t play';
+
+    // Where: prefer a regular channel over a 4K one for watching/recording.
+    final ordered = [...hits]
+      ..sort((a, b) {
+        final a4k = a.channel.title.toLowerCase().contains('4k') ? 1 : 0;
+        final b4k = b.channel.title.toLowerCase().contains('4k') ? 1 : 0;
+        return a4k - b4k;
+      });
+    final best = ordered.first;
+    final matchup =
+        hits.map((h) => h.matchup).whereType<String>().firstOrNull ?? 'the game';
+    final channelNames = ordered.take(2).map((h) => h.channel.title).join(' or ');
+
+    // Live right now?
+    final live = ordered.where((h) => h.liveAt(nowUtc)).firstOrNull;
+    if (live != null) {
+      return (
+        text: 'Yes — $matchup is on right now on ${live.channel.title}. '
+            'Press Watch to tune in.',
+        record: null,
+      );
+    }
+
+    // When: the online schedule's start time, then a dated guide entry or
+    // event channel, then a channel that only names a clock time.
+    DateTime? start;
+    for (final event in events) {
+      if (event is! Map) continue;
+      final parsed = DateTime.tryParse(
+        event['start_time_local']?.toString() ?? '',
+      );
+      if (parsed != null && parsed.isAfter(nowUtc.subtract(const Duration(hours: 4)))) {
+        start = parsed;
+        break;
+      }
+    }
+    final dated = hits
+        .where((h) => h.eventStart != null && h.eventDated)
+        .where(
+          (h) => h.eventStart!.add(const Duration(hours: 4)).isAfter(nowUtc),
+        )
+        .toList()
+      ..sort((a, b) => a.eventStart!.compareTo(b.eventStart!));
+    final clockOnly = hits
+        .where((h) => h.eventStart != null && !h.eventDated)
+        .firstOrNull;
+    if (start == null && dated.isNotEmpty) {
+      start = dated.first.eventStart;
+      // A channel naming the kickoff ("8:20pm") is more precise than a
+      // stream window ("19:00:00"): keep the date, use the kickoff time.
+      if (clockOnly != null && dated.first.program == null) {
+        final kickoff = clockOnly.eventStart!.toLocal();
+        final day = start!.toLocal();
+        start = DateTime(day.year, day.month, day.day, kickoff.hour, kickoff.minute);
+      }
+    }
+    if (start == null && clockOnly != null) {
+      final kickoff = clockOnly.eventStart!;
+      if (kickoff.isAfter(nowUtc.subtract(const Duration(hours: 3)))) {
+        start = kickoff;
+      }
+    }
+
+    if (start == null) {
+      return (
+        text: 'I found $matchup on $channelNames, but the listing doesn’t say '
+            'when it starts.',
+        record: null,
+      );
+    }
+
+    final when = '${_dayLabel(start, now)} at ${MavaeGameFinder.clockLabel(start)}';
+    final askedOffset = _askedDayOffset(lowered, now);
+    final gameOffset = _day(start).difference(_day(now)).inDays;
+    final String lead;
+    if (askedOffset == null) {
+      lead = '$subject $play $matchup $when on $channelNames.';
+    } else if (askedOffset == gameOffset) {
+      lead = 'Yes — ${subject.replaceFirst('The', 'the')} $play $when: '
+          '$matchup on $channelNames.';
+    } else {
+      final askedLabel = askedOffset == 0
+          ? (lowered.contains('tonight') ? 'tonight' : 'today')
+          : askedOffset == 1
+          ? 'tomorrow'
+          : _weekdayNames[(now.toLocal().weekday - 1 + askedOffset) % 7];
+      lead = 'No, ${subject.replaceFirst('The', 'the')} $dontPlay $askedLabel. '
+          'Their next game is $matchup, $when, on $channelNames.';
+    }
+
+    final endUtc = best.program?.end ??
+        start.add(const Duration(hours: 3, minutes: 30));
+    final canRecord = endUtc.isAfter(nowUtc) &&
+        best.channel.streamUrl.trim().isNotEmpty;
+    final tvg = best.channel.tvgId?.trim() ?? '';
+    return (
+      text: canRecord ? '$lead Want me to record it?' : lead,
+      record: canRecord
+          ? {
+              'sourceId': best.source.id,
+              'channelId': tvg.isNotEmpty
+                  ? 'tvg:$tvg'
+                  : 'name:${best.channel.title.toLowerCase()}',
+              'channelName': best.channel.title,
+              'title': matchup == 'the game' ? best.channel.title : matchup,
+              'startUtc': start
+                  .subtract(const Duration(minutes: 5))
+                  .toUtc()
+                  .toIso8601String(),
+              'endUtc': endUtc
+                  .add(const Duration(minutes: 20))
+                  .toUtc()
+                  .toIso8601String(),
+              'streamUrl': best.channel.streamUrl,
+            }
+          : null,
     );
   }
 
@@ -1236,6 +1498,9 @@ class MavaeAgentService implements AiService {
   }
 
   Future<String> executeConfirmed(AiActionProposal proposal) async {
+    if (proposal.tool == recordProgramTool) {
+      return _executeRecording(proposal);
+    }
     if (_executing ||
         _consumed.contains(proposal) ||
         DateTime.now().difference(proposal.createdAt) >

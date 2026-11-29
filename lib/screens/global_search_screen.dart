@@ -20,6 +20,8 @@ class GlobalSearchSources {
     required this.channels,
     required this.music,
     this.ask,
+    this.onTv,
+    this.confirm,
   });
 
   factory GlobalSearchSources.fromAgent(MavaeAgentService agent) =>
@@ -27,6 +29,8 @@ class GlobalSearchSources {
         media: (query) => agent.catalog.search(query),
         channels: agent.searchChannels,
         music: agent.searchMusic,
+        onTv: agent.searchOnTv,
+        confirm: agent.executeConfirmed,
         ask: (question) => agent.reply(
           AiRequest(
             profileId: agent.profileId.toString(),
@@ -56,6 +60,12 @@ class GlobalSearchSources {
 
   /// Mavae herself, for questions like "Is the Browns game on tonight?".
   final Future<AiReply> Function(String question)? ask;
+
+  /// What's on TV for these keywords (guide titles, event channel names).
+  final Future<AiReply> Function(String query)? onTv;
+
+  /// Carries out an action Mavae offered, such as recording a game.
+  final Future<String> Function(AiActionProposal proposal)? confirm;
 }
 
 class GlobalSearchScreen extends StatefulWidget {
@@ -96,7 +106,10 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   List<AiMediaMatch> _channels = const [];
   List<AiMediaMatch> _media = const [];
   List<AiMediaMatch> _music = const [];
+  List<AiMediaMatch> _onTv = const [];
   AiReply? _answer;
+  String? _actionResult;
+  bool _confirming = false;
   List<String> _unavailable = const [];
   List<String> _recent = const [];
   late bool _keyboard =
@@ -191,18 +204,24 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
             return null;
           })
         : Future<AiReply?>.value(null);
+    final onTv = widget.sources.onTv;
     final results = await Future.wait([
       safe('Live TV', widget.sources.channels),
       safe('Movies & shows', widget.sources.media),
       safe('Music', widget.sources.music),
+      // Keyword search of what's on: guide titles and event channels.
+      if (onTv != null && !isQuestion && query.length >= 3)
+        safe('the TV guide', onTv),
     ]);
     final answer = await answerFuture;
     if (!mounted || generation != _generation) return;
     setState(() {
       _answer = answer;
+      _actionResult = null;
       _channels = results[0];
       _media = results[1];
       _music = results[2];
+      _onTv = results.length > 3 ? results[3] : const [];
       _unavailable = unavailable;
       _loading = false;
     });
@@ -229,9 +248,14 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
       return null;
     }
 
+    final liveOnTv = _onTv
+        .where((m) => (m.overview ?? '').startsWith('On now'))
+        .firstOrNull;
     return exact(_media) ??
         exact(_channels) ??
         exact(_music) ??
+        liveOnTv ??
+        (_onTv.isNotEmpty ? _onTv.first : null) ??
         (_channels.isNotEmpty
             ? _channels.first
             : _media.isNotEmpty
@@ -247,7 +271,15 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     if (best == null) {
       return 'I couldn’t find anything for “$_searched”. Try another word, or ask me in your own words.';
     }
+    final overview = best.overview ?? '';
+    final split = overview.indexOf(': ');
+    final showing = split > 0 ? overview.substring(split + 2).trim() : '';
+    final whenText = split > 0 ? overview.substring(0, split) : '';
     final lead = switch (best.mediaType) {
+      'channel' when showing.isNotEmpty && whenText == 'On now' =>
+        '$showing is on ${best.title} right now.',
+      'channel' when showing.isNotEmpty =>
+        '$showing is on ${best.title} at $whenText.',
       'channel' => '${best.title} is on Live TV.',
       'music' => 'I found ${best.title} in your music.',
       'series' => 'I found the show ${best.title}.',
@@ -256,7 +288,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     final others = <String>[];
     int remaining(List<AiMediaMatch> list) =>
         list.length - (list.contains(best) ? 1 : 0);
-    final channels = remaining(_channels);
+    final channels = remaining(_channels) + remaining(_onTv);
     final media = remaining(_media);
     final music = remaining(_music);
     if (channels > 0) others.add('$channels ${channels == 1 ? 'channel' : 'channels'}');
@@ -484,6 +516,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
       }
       body.addAll([
         _row('Mavae found', _answer?.media ?? const [], compact),
+        _row('On TV now & later', _onTv, compact),
         _row('On Live TV', _channels, compact),
         _row('Movies & shows', _media, compact),
         _row('Music', _music, compact),
@@ -587,7 +620,7 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   ) {
     final colors = HomeSearchHero.gradientFor(tokens.accentColor);
     final sentence = Text(
-      _mavaeSentence(best),
+      _actionResult ?? _mavaeSentence(best),
       style: TextStyle(fontSize: compact ? 17 : 23, height: 1.35),
     );
     final play = best == null
@@ -624,6 +657,60 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
               ),
             ),
           );
+    final proposal = _answer?.proposal;
+    final confirm = widget.sources.confirm;
+    final record = proposal == null || confirm == null || _actionResult != null
+        ? null
+        : MillitopFocusable(
+            key: const ValueKey('global-search-confirm'),
+            borderRadius: 36,
+            semanticLabel: 'Yes, record it',
+            onPressed: () async {
+              if (_confirming) return;
+              setState(() => _confirming = true);
+              String result;
+              try {
+                result = await confirm(proposal);
+              } catch (error) {
+                result = 'I couldn’t schedule that: '
+                    '${error.toString().replaceFirst('Bad state: ', '')}';
+              }
+              if (!mounted) return;
+              setState(() {
+                _confirming = false;
+                _actionResult = result;
+              });
+            },
+            child: Container(
+              height: compact ? 54 : 70,
+              padding: EdgeInsets.symmetric(horizontal: compact ? 20 : 28),
+              color: Colors.white.withAlpha(30),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _confirming
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2.5),
+                        )
+                      : const Icon(Icons.fiber_manual_record, color: Color(0xFFEF4444)),
+                  const SizedBox(width: 10),
+                  Text(
+                    'Yes, record it',
+                    style: TextStyle(
+                      fontSize: compact ? 16 : 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+    final actions = <Widget>[
+      if (play != null) play,
+      if (record != null) record,
+    ];
     final avatar = Container(
       width: compact ? 44 : 68,
       height: compact ? 44 : 68,
@@ -658,14 +745,19 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         ),
         border: Border.all(color: tokens.accentColor.withAlpha(110)),
       ),
-      child: compact
+      // Two buttons need room: stack them under the answer unless very wide.
+      child: compact ||
+              (actions.length > 1 && MediaQuery.sizeOf(context).width < 1400)
           ? Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(children: [avatar, const SizedBox(width: 12), label]),
                 const SizedBox(height: 10),
                 sentence,
-                if (play != null) ...[const SizedBox(height: 14), play],
+                if (actions.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  Wrap(spacing: 14, runSpacing: 12, children: actions),
+                ],
               ],
             )
           : Row(
@@ -678,7 +770,10 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
                     children: [label, const SizedBox(height: 6), sentence],
                   ),
                 ),
-                if (play != null) ...[const SizedBox(width: 24), play],
+                for (final action in actions) ...[
+                  const SizedBox(width: 18),
+                  action,
+                ],
               ],
             ),
     );

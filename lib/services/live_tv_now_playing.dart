@@ -45,6 +45,7 @@ class LiveTvNowPlayingService {
   final DateTime Function() _clock;
 
   final _short = <String, _Cached<List<LiveTvProgram>>>{};
+  final _shortRequests = <String, Future<List<LiveTvProgram>>>{};
   final _guides = <String, _Cached<LiveTvEpg>>{};
   final _guideRequests = <String, Future<LiveTvEpg?>>{};
   final _channelLists = <String, _Cached<LiveTvPlaylist>>{};
@@ -110,13 +111,18 @@ class LiveTvNowPlayingService {
     final key = '${source.id}|$streamId';
     final cached = _short[key];
     if (cached != null && _fresh(cached.at, _shortTtl)) return cached.value;
-    try {
-      final values = await _shortEpg(source, streamId);
-      _short[key] = _Cached(values, _clock());
-      return values;
-    } catch (_) {
-      return const [];
-    }
+    // Searches typed quickly overlap; share one request per channel.
+    return _shortRequests.putIfAbsent(key, () async {
+      try {
+        final values = await _shortEpg(source, streamId);
+        _short[key] = _Cached(values, _clock());
+        return values;
+      } catch (_) {
+        return const <LiveTvProgram>[];
+      } finally {
+        unawaited(Future<void>(() => _shortRequests.remove(key)));
+      }
+    });
   }
 
   /// Everything known about what's on [channel]: the quick guide first, then

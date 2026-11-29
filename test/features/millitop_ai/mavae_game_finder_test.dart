@@ -115,6 +115,163 @@ void main() {
     expect(hits, isEmpty);
   });
 
+  test('reads game times from event channel names', () {
+    final now = DateTime(2026, 11, 28, 19, 25);
+    final dated = MavaeGameFinder.whenFromTitle(
+      'US (Peacock 026) |  Raiders vs. Browns (2026-11-29 19:00:00)',
+      now,
+    );
+    expect(dated?.dated, isTrue);
+    expect(dated?.start, DateTime(2026, 11, 29, 19, 0));
+    final clockOnly = MavaeGameFinder.whenFromTitle(
+      'NFL | 4k - SNF 8:20pm Raiders at Browns',
+      now,
+    );
+    expect(clockOnly?.dated, isFalse);
+    expect(clockOnly?.start.hour, 20);
+    expect(clockOnly?.start.minute, 20);
+    expect(MavaeGameFinder.whenFromTitle('HGTV HD', now), isNull);
+  });
+
+  test('reads the matchup from titles', () {
+    expect(
+      MavaeGameFinder.matchupFrom('NFL | 4k - SNF 8:20pm Raiders at Browns'),
+      'Raiders at Browns',
+    );
+    expect(
+      MavaeGameFinder.matchupFrom('US (Peacock 026) | Raiders vs. Browns (2026-11-29)'),
+      'Raiders vs. Browns',
+    );
+    expect(
+      MavaeGameFinder.matchupFrom("NCAA Women's Basketball: Duke at North Carolina"),
+      'Duke at North Carolina',
+    );
+  });
+
+  test('shows that share a team name are not games', () async {
+    final hits = await _finder([
+      _ch("US: 24/7 TYLER PERRY'S MEET THE BROWNS", group: 'US'),
+      _ch('NFL | 15 - SNF 8:20pm Raiders at Browns', group: 'US'),
+    ]).find(1, 'Do the browns play tonight?');
+    expect(hits.map((h) => h.channel.title), [
+      'NFL | 15 - SNF 8:20pm Raiders at Browns',
+    ]);
+  });
+
+  test('keyword search needs the team word, not just the sport', () async {
+    final hits = await _finder(
+      [
+        _ch('US: FOX HD', group: 'US', streamId: '10'),
+        _ch('US: ESPN2', group: 'Sports', streamId: '11'),
+      ],
+      guide: {
+        'US: FOX HD': [
+          LiveTvProgram(
+            title: "NCAA Women's Basketball: Duke at North Carolina",
+            start: _now.subtract(const Duration(minutes: 40)),
+            end: _now.add(const Duration(minutes: 80)),
+          ),
+        ],
+        'US: ESPN2': [
+          LiveTvProgram(
+            title: 'NCAA Basketball: Kentucky at Kansas',
+            start: _now.subtract(const Duration(minutes: 10)),
+            end: _now.add(const Duration(minutes: 110)),
+          ),
+        ],
+      },
+    ).find(1, 'Duke Basketball', requireAll: true);
+    expect(hits, hasLength(1));
+    expect(hits.single.channel.title, 'US: FOX HD');
+    expect(hits.single.liveAt(_now), isTrue);
+    expect(hits.single.toMatch(_now).overview, startsWith('On now: '));
+  });
+
+  group('Mavae answers the actual question', () {
+    String stamp(DateTime d) =>
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} 19:00:00';
+
+    MavaeAgentService agent(
+      List<LiveTvChannel> channels, {
+      List<Map<String, dynamic>>? scheduled,
+    }) => MavaeAgentService(
+      profileId: 1,
+      planSend: (_) async => {'mode': 'local_chat', 'answer': 'planner'},
+      sportsSend: (_) async => throw StateError('offline'),
+      liveTvSourcesLoader: (_) async => const [_xtream],
+      liveTvPlaylistLoader: (_) async => LiveTvPlaylist(channels),
+      gameFinder: MavaeGameFinder(
+        sources: (_) async => const [_xtream],
+        channels: (_) async => channels,
+        guide: (_, _) async => const [],
+      ),
+      dvrScheduler: (profile, connection, args) async =>
+          scheduled?.add(args),
+    );
+
+    Future<AiReply> ask(MavaeAgentService service, String text) =>
+        service.reply(
+          AiRequest(
+            profileId: '1',
+            messages: [AiMessage(role: AiRole.user, text: text)],
+          ),
+        );
+
+    test('No — they play tomorrow, and offers to record', () async {
+      final tomorrow = DateTime.now().add(const Duration(days: 1));
+      final scheduled = <Map<String, dynamic>>[];
+      final service = agent(
+        [
+          _ch(
+            'US (Peacock 026) |  Raiders vs. Browns (${stamp(tomorrow)})',
+            group: 'US',
+          ),
+          _ch('NFL | 4k - SNF 8:20pm Raiders at Browns', group: 'US'),
+        ],
+        scheduled: scheduled,
+      );
+      final reply = await ask(service, 'Do the browns play tonight?');
+      expect(reply.text, startsWith('No, the Browns don’t play tonight.'));
+      expect(reply.text, contains('tomorrow'));
+      expect(reply.text, contains('8:20 PM'));
+      expect(reply.text, contains('Want me to record it?'));
+      expect(reply.text, isNot(contains('couldn’t reach')));
+      final proposal = reply.proposal!;
+      expect(proposal.tool, MavaeAgentService.recordProgramTool);
+      final result = await service.executeConfirmed(proposal);
+      expect(result, contains('I’ll record'));
+      expect(scheduled.single['channelName'], isNot(contains('4k')));
+      await expectLater(
+        service.executeConfirmed(proposal),
+        throwsStateError,
+        reason: 'an offer can only be used once',
+      );
+    });
+
+    test('Yes — when the game is tonight', () async {
+      final today = DateTime.now();
+      final service = agent([
+        _ch(
+          'ESPN+ 03 | Browns vs. Steelers (${stamp(today)})',
+          group: 'ESPN+',
+        ),
+      ]);
+      final reply = await ask(service, 'Do the Browns play tonight?');
+      final kickoff = DateTime(today.year, today.month, today.day, 19);
+      final gameOver = kickoff.add(const Duration(hours: 3, minutes: 30));
+      if (today.isBefore(kickoff)) {
+        expect(reply.text, startsWith('Yes — the Browns play tonight'));
+        expect(reply.proposal, isNotNull);
+      } else if (today.isBefore(gameOver)) {
+        // During the game the answer is "on right now".
+        expect(
+          reply.text,
+          startsWith('Yes — Browns vs. Steelers is on right now'),
+        );
+      }
+    });
+  });
+
   test('Mavae answers from your channels when the web lookup fails', () async {
     final service = MavaeAgentService(
       profileId: 1,
@@ -134,8 +291,9 @@ void main() {
         ],
       ),
     );
-    expect(reply.text, contains('couldn’t reach the online sports schedule'));
-    expect(reply.text, contains('ESPN+ 07: Browns vs Steelers'));
+    // No time in the listing: Mavae says what she found and what she can't tell.
+    expect(reply.text, contains('Browns vs. Steelers'));
+    expect(reply.text, contains('doesn’t say when it starts'));
     expect(reply.media.first.mediaType, 'channel');
   });
 }

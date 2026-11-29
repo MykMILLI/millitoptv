@@ -229,6 +229,78 @@ void main() {
     expect(opened?.title, 'US: CBS');
   });
 
+  testWidgets('keyword search finds what is on TV right now', (tester) async {
+    String? searched;
+    final sources = GlobalSearchSources(
+      media: (_) async => const AiReply(text: ''),
+      channels: (_) async => const AiReply(text: ''),
+      music: (_) async => const AiReply(text: ''),
+      onTv: (query) async {
+        searched = query;
+        return AiReply(
+          text: '',
+          media: [
+            AiMediaMatch(
+              sourceId: 'xt',
+              sourceName: 'Provider',
+              mediaId: 'name:us: fox hd',
+              title: 'US: FOX HD',
+              mediaType: 'channel',
+              cachedAt: DateTime(2026),
+              overview: "On now: NCAA Women's Basketball: Duke at North Carolina",
+            ),
+          ],
+        );
+      },
+    );
+    await _pump(tester, sources, onOpen: (_) {}, query: 'Duke Basketball');
+    expect(searched, 'Duke Basketball');
+    expect(
+      find.text(
+        "NCAA Women's Basketball: Duke at North Carolina is on US: FOX HD right now.",
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('On TV now & later'), findsOneWidget);
+    expect(find.text('Watch US: FOX HD'), findsOneWidget);
+  });
+
+  testWidgets('Yes, record it carries out Mavae\'s offer', (tester) async {
+    AiActionProposal? confirmed;
+    final proposal = AiActionProposal(
+      tool: 'record_program',
+      arguments: const {'title': 'Raiders at Browns'},
+      summary: 'Record',
+      connectionKey: '',
+      stateKey: 'dvr',
+    );
+    final sources = GlobalSearchSources(
+      media: (_) async => const AiReply(text: ''),
+      channels: (_) async => const AiReply(text: ''),
+      music: (_) async => const AiReply(text: ''),
+      ask: (_) async => AiReply(
+        text: 'No, the Browns don’t play tonight. Want me to record it?',
+        media: [_match('US (Peacock 026)', 'channel')],
+        proposal: proposal,
+      ),
+      confirm: (offer) async {
+        confirmed = offer;
+        return 'Done — I’ll record “Raiders at Browns”.';
+      },
+    );
+    await _pump(
+      tester,
+      sources,
+      onOpen: (_) {},
+      query: 'Do the browns play tonight?',
+    );
+    await tester.tap(find.byKey(const ValueKey('global-search-confirm')));
+    await tester.pumpAndSettle();
+    expect(confirmed, same(proposal));
+    expect(find.text('Done — I’ll record “Raiders at Browns”.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('global-search-confirm')), findsNothing);
+  });
+
   test('which searches count as questions for Mavae', () {
     expect(GlobalSearchSources.looksLikeQuestion('Is the browns game on tonight?'), isTrue);
     expect(GlobalSearchSources.looksLikeQuestion('play something funny'), isTrue);
