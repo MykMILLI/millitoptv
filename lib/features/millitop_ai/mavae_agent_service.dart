@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
 import '../../services/live_tv_now_playing.dart';
 import '../../services/live_tv_control.dart';
@@ -301,6 +302,17 @@ class MavaeAgentService implements AiService {
     final help = _helpReply(userText);
     if (help != null) {
       return help;
+    }
+    final resume = await _continueReply(lowered);
+    if (resume != null) {
+      return resume;
+    }
+    final mood = await _moodReply(lowered);
+    if (mood != null) {
+      return mood;
+    }
+    if (_wantsRecommendation(lowered)) {
+      return _recommendReply();
     }
     if (_isBillingIntent(lowered)) {
       return _billingStatusReply();
@@ -725,6 +737,188 @@ class MavaeAgentService implements AiService {
               connectionKey: key,
               stateKey: 'dvr',
             ),
+    );
+  }
+
+  // ---- Watching help: moods, continue, recommendations -------------------
+
+  /// Mood words people say, and the genre/category words that match them.
+  static const _moods = <String, List<String>>{
+    'funny': ['comedy', 'comedies', 'sitcom', 'stand-up', 'standup', 'funny'],
+    'comedy': ['comedy', 'comedies', 'sitcom', 'stand-up', 'standup'],
+    'laugh': ['comedy', 'comedies', 'sitcom'],
+    'scary': ['horror', 'thriller', 'scary'],
+    'horror': ['horror', 'scary'],
+    'action': ['action', 'adventure'],
+    'exciting': ['action', 'adventure', 'thriller'],
+    'romantic': ['romance', 'romantic', 'romcom'],
+    'romance': ['romance', 'romantic', 'romcom'],
+    'date night': ['romance', 'romantic', 'romcom', 'comedy'],
+    'kids': ['family', 'kids', 'animation', 'animated', 'children'],
+    'family': ['family', 'kids', 'animation', 'animated'],
+    'cartoon': ['animation', 'animated', 'cartoon', 'kids'],
+    'animated': ['animation', 'animated'],
+    'documentary': ['documentary', 'documentaries', 'docuseries'],
+    'true story': ['documentary', 'biography', 'true story'],
+    'drama': ['drama'],
+    'sad': ['drama'],
+    'sci-fi': ['science fiction', 'sci-fi', 'scifi', 'sci fi'],
+    'science fiction': ['science fiction', 'sci-fi', 'scifi'],
+    'mystery': ['mystery', 'crime', 'detective'],
+    'crime': ['crime', 'mystery', 'detective', 'thriller'],
+    'thriller': ['thriller', 'suspense'],
+    'christmas': ['christmas', 'holiday', 'xmas'],
+    'holiday': ['holiday', 'christmas'],
+    'western': ['western'],
+    'war': ['war'],
+    'musical': ['musical', 'music'],
+    'anime': ['anime'],
+  };
+
+  static final _wantsToWatch = RegExp(
+    r"\b(play|put on|watch|show me|find|recommend|suggest|i want|in the mood|give me|something|anything)\b",
+  );
+
+  /// Requests that belong to Live TV, Music or Podcasts, not Movies & Series.
+  static final _notVod = RegExp(
+    r'\b(channel|channels|live|song|songs|music|playlist|album|artist|podcast|radio|sleep|sound|sounds)\b',
+  );
+
+  Future<AiReply?> _moodReply(String lowered) async {
+    if (!_wantsToWatch.hasMatch(lowered) || _notVod.hasMatch(lowered)) {
+      return null;
+    }
+    final words = <String>{};
+    final named = <String>[];
+    for (final entry in _moods.entries) {
+      if (RegExp('\\b${RegExp.escape(entry.key)}\\b').hasMatch(lowered)) {
+        words.addAll(entry.value);
+        named.add(entry.key);
+      }
+    }
+    if (words.isEmpty) return null;
+    final mediaType = RegExp(r'\b(show|shows|series|episode)\b').hasMatch(lowered)
+        ? 'series'
+        : RegExp(r'\b(movie|movies|film|films)\b').hasMatch(lowered)
+        ? 'movie'
+        : 'all';
+    final picks = await catalog.pickForMood(
+      words.toList(),
+      mediaType: mediaType,
+      exclude: (await _recentTitles()).toSet(),
+    );
+    if (picks.isEmpty) {
+      return AiReply(
+        text: 'I couldn’t find anything ${named.first} in your Movies & Series '
+            'right now. If the library hasn’t loaded yet, open Movies & Series '
+            'once and ask me again.',
+      );
+    }
+    final first = picks.first;
+    final kind = first.mediaType == 'series' ? 'show' : 'movie';
+    return AiReply(
+      text: 'How about ${first.title}'
+          '${first.year == null ? '' : ' (${first.year})'}? It’s a '
+          '${named.first == 'funny' ? 'comedy' : named.first} $kind. '
+          'Press Play to start it, or pick another below.',
+      media: picks,
+    );
+  }
+
+  static final _continuePattern = RegExp(
+    r"^\s*(?:can you\s+|please\s+)?(?:continue|resume|keep watching|finish|pick up|go back to)\b(?:\s+watching)?\s*(.*)$",
+  );
+
+  /// "Continue The Bear" / "Resume my movie" / "Keep watching".
+  Future<AiReply?> _continueReply(String lowered) async {
+    final match = _continuePattern.firstMatch(lowered);
+    if (match == null || _notVod.hasMatch(lowered)) return null;
+    final wanted = (match.group(1) ?? '')
+        .replaceAll(RegExp(r'\b(the show|the movie|the series|my show|my movie|where i left off|please)\b'), '')
+        .replaceAll(RegExp(r'[?.!]'), '')
+        .trim();
+    final recents = await HomePreferences().liveTvRecentMedia(profileId);
+    if (recents.isEmpty) {
+      return const AiReply(
+        text: 'You haven’t started anything in Movies & Series yet, so there’s '
+            'nothing to pick up. Ask me for something to watch!',
+      );
+    }
+    final pick = wanted.isEmpty
+        ? recents.first
+        : recents
+              .where((item) => mavaeMatchesTitle(item.title, wanted))
+              .firstOrNull;
+    if (pick == null) {
+      return AiReply(
+        text: 'I don’t see “$wanted” in what you’ve been watching. '
+            'Here’s what you can pick up:',
+        media: [for (final item in recents.take(6)) _recentToMatch(item)],
+      );
+    }
+    final detail = (pick.subtitle ?? '').trim();
+    return AiReply(
+      text: 'Picking up ${pick.title}${detail.isEmpty ? '' : ' ($detail)'} '
+          'where you left off. Press Play.',
+      media: [_recentToMatch(pick)],
+    );
+  }
+
+  AiMediaMatch _recentToMatch(LiveTvRecentMedia item) => AiMediaMatch(
+    sourceId: item.sourceId,
+    sourceName: item.sourceName ?? '',
+    mediaId: item.mediaId,
+    title: item.title,
+    mediaType: item.mediaType,
+    cachedAt: item.watchedAtUtc,
+    posterUrl: item.posterUrl,
+    overview: item.subtitle,
+  );
+
+  Future<List<String>> _recentTitles() async {
+    try {
+      final recents = await HomePreferences().liveTvRecentMedia(profileId);
+      return [for (final item in recents) item.title.toLowerCase()];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static final _recommendPattern = RegExp(
+    r"\b(recommend|suggest|what should i watch|what to watch|something (good|new) to watch|anything good|surprise me|pick something|picked for me|for you)\b",
+  );
+
+  bool _wantsRecommendation(String lowered) =>
+      _recommendPattern.hasMatch(lowered);
+
+  /// Recommendations from what this profile watched and searched for.
+  Future<AiReply> _recommendReply() async {
+    final picks = await recommendations();
+    if (picks.isEmpty) {
+      return const AiReply(
+        text: 'Your Movies & Series library hasn’t loaded yet. Open Movies & '
+            'Series once and ask me again, and I’ll pick something for you.',
+      );
+    }
+    final names = picks.take(3).map((p) => p.title).join(', ');
+    return AiReply(
+      text: 'Based on what you’ve been watching and searching for, try $names. '
+          'Press Play to start one, or browse the rest below.',
+      media: picks,
+    );
+  }
+
+  /// "Picked for you": also used by Search and Home.
+  Future<List<AiMediaMatch>> recommendations({int limit = 10}) async {
+    List<String> searches = const [];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      searches = prefs.getStringList('search.recent.v1.$profileId') ?? const [];
+    } catch (_) {}
+    return catalog.recommend(
+      watchedTitles: await _recentTitles(),
+      searches: searches,
+      limit: limit,
     );
   }
 

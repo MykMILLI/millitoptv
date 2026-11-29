@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import '../../services/adult_content.dart';
 import '../../services/device_connection.dart';
 import '../../services/home_preferences.dart';
@@ -145,6 +147,21 @@ CatalogIntent mavaeCatalogIntent(String input) {
     query: query,
     mediaType: mediaType,
   );
+}
+
+/// A catalog title plus the details used for moods and recommendations.
+class CatalogPick {
+  const CatalogPick({
+    required this.match,
+    required this.category,
+    this.addedAt,
+  });
+
+  final AiMediaMatch match;
+
+  /// The provider's category, e.g. "EN | Comedy Movies".
+  final String category;
+  final DateTime? addedAt;
 }
 
 class _CatalogCandidate {
@@ -371,6 +388,145 @@ class MavaeCatalogService implements AiService {
       ].join('\n\n'),
       media: top,
     );
+  }
+
+  /// Every cached movie and series this profile can see, with the extra
+  /// details used for moods and recommendations.
+  Future<List<CatalogPick>> allTitles() async {
+    final picks = <CatalogPick>[];
+    for (final source in await _sources()) {
+      final entry = await cache.source(profileId, source);
+      if (entry == null) continue;
+      for (final series in [false, true]) {
+        final raw = series ? entry.series : entry.movies;
+        final items = source.isM3u && series
+            ? groupM3uSeries(source.id, raw).items
+            : raw;
+        for (final item in items) {
+          if (AdultContent.isAdult(item)) continue;
+          picks.add(
+            CatalogPick(
+              match: AiMediaMatch(
+                sourceId: source.id,
+                sourceName: source.name,
+                mediaId: item.id,
+                title: item.title,
+                mediaType: series || item.series ? 'series' : 'movie',
+                cachedAt: entry.savedAt,
+                year: item.year,
+                posterUrl: item.posterUrl,
+                overview: item.description,
+                genres: item.genres,
+              ),
+              category: item.group ?? '',
+              addedAt: item.addedAt,
+            ),
+          );
+        }
+      }
+    }
+    return picks;
+  }
+
+  /// Titles that fit a mood ("comedy", "horror", ...), newest additions and
+  /// titles with artwork first, lightly shuffled so asking again gives
+  /// something different.
+  Future<List<AiMediaMatch>> pickForMood(
+    List<String> moodWords, {
+    String mediaType = 'all',
+    Set<String> exclude = const {},
+    int limit = 8,
+    Random? random,
+  }) async {
+    final rng = random ?? Random();
+    final now = DateTime.now();
+    final scored = <(CatalogPick, double)>[];
+    for (final pick in await allTitles()) {
+      final match = pick.match;
+      if (mediaType != 'all' && match.mediaType != mediaType) continue;
+      if (exclude.contains(match.title.toLowerCase())) continue;
+      final tags = '${match.genres.join(' ')} ${pick.category}'.toLowerCase();
+      final about = (match.overview ?? '').toLowerCase();
+      var score = 0.0;
+      for (final word in moodWords) {
+        if (_hasWord(tags, word)) score += 3;
+        if (_hasWord(about, word)) score += 1;
+      }
+      if (score == 0) continue;
+      score += _freshness(pick.addedAt, now);
+      if ((match.posterUrl ?? '').isNotEmpty) score += 0.5;
+      scored.add((pick, score + rng.nextDouble() * 1.5));
+    }
+    scored.sort((a, b) => b.$2.compareTo(a.$2));
+    return [for (final item in scored.take(limit)) item.$1.match];
+  }
+
+  /// "Picked for you": titles sharing genres/categories with what this
+  /// profile watched and searched for, favouring new arrivals (the VOD
+  /// catalog changes constantly) and skipping what was already watched.
+  Future<List<AiMediaMatch>> recommend({
+    required List<String> watchedTitles,
+    List<String> searches = const [],
+    int limit = 10,
+    Random? random,
+  }) async {
+    final rng = random ?? Random();
+    final now = DateTime.now();
+    final all = await allTitles();
+    final watched = watchedTitles.map((t) => t.toLowerCase()).toSet();
+    final taste = <String, double>{};
+    void learn(CatalogPick pick, double weight) {
+      for (final genre in pick.match.genres) {
+        final key = genre.trim().toLowerCase();
+        if (key.isNotEmpty) taste[key] = (taste[key] ?? 0) + weight;
+      }
+      final category = pick.category.trim().toLowerCase();
+      if (category.isNotEmpty) {
+        taste[category] = (taste[category] ?? 0) + weight * 0.6;
+      }
+    }
+
+    for (final pick in all) {
+      final title = pick.match.title.toLowerCase();
+      if (watched.contains(title)) learn(pick, 2);
+      for (final search in searches) {
+        if (mavaeMatchesTitle(pick.match.title, search)) learn(pick, 1);
+      }
+    }
+    final scored = <(CatalogPick, double)>[];
+    for (final pick in all) {
+      if (watched.contains(pick.match.title.toLowerCase())) continue;
+      var score = 0.0;
+      for (final genre in pick.match.genres) {
+        score += taste[genre.trim().toLowerCase()] ?? 0;
+      }
+      score += (taste[pick.category.trim().toLowerCase()] ?? 0) * 0.5;
+      if (taste.isEmpty) score = 1; // no history yet: newest titles
+      if (score <= 0) continue;
+      score += _freshness(pick.addedAt, now) * 2;
+      if ((pick.match.posterUrl ?? '').isNotEmpty) score += 0.5;
+      scored.add((pick, score + rng.nextDouble()));
+    }
+    scored.sort((a, b) => b.$2.compareTo(a.$2));
+    final seen = <String>{};
+    final picks = <AiMediaMatch>[];
+    for (final item in scored) {
+      if (seen.add(item.$1.match.title.toLowerCase())) picks.add(item.$1.match);
+      if (picks.length >= limit) break;
+    }
+    return picks;
+  }
+
+  static bool _hasWord(String text, String word) => RegExp(
+    '(^|[^a-z])${RegExp.escape(word)}',
+  ).hasMatch(text);
+
+  static double _freshness(DateTime? addedAt, DateTime now) {
+    if (addedAt == null) return 0;
+    final days = now.difference(addedAt).inDays;
+    if (days <= 7) return 2;
+    if (days <= 30) return 1;
+    return 0;
   }
 
   Iterable<AiMediaMatch> _matchesFromItems({

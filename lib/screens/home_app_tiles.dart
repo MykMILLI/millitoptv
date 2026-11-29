@@ -65,7 +65,11 @@ class HomeAppTiles extends StatefulWidget {
     required this.profileId,
     this.catalog,
     this.podcastPlayback,
+    this.afterContinue,
   });
+
+  /// Shown right after Continue watching (Home uses it for "Picked for you").
+  final Widget? afterContinue;
   @override
   State<HomeAppTiles> createState() => _HomeAppTilesState();
 }
@@ -1102,6 +1106,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           ),
           SizedBox(height: compact ? 18 : 28),
         ],
+        if (widget.afterContinue != null) widget.afterContinue!,
         Row(
           children: [
             Expanded(

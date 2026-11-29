@@ -10,6 +10,7 @@ import 'screens/home_app_tiles.dart';
 import 'screens/global_search_screen.dart';
 import 'screens/home/home_search_hero.dart';
 import 'screens/home/home_welcome_bar.dart';
+import 'screens/home/home_picks_row.dart';
 import 'screens/live_tv_media_screen.dart';
 import 'widgets/launcher_sidebar.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -2110,6 +2111,7 @@ class _LauncherState extends State<Launcher>
         ),
       );
     }
+    final mavae = MavaeScope.maybeOf(context);
     // Same order for every theme, matching the approved Home design:
     // welcome, search, Continue watching, Your apps.
     return Column(
@@ -2126,7 +2128,17 @@ class _LauncherState extends State<Launcher>
         ),
         SizedBox(height: compact ? 20 : 30),
         searchHero,
-        HomeAppTiles(profileId: widget.profileId),
+        HomeAppTiles(
+          profileId: widget.profileId,
+          afterContinue: mavae == null
+              ? null
+              : HomePicksRow(
+                  key: ValueKey('home-picks-${widget.profileId}'),
+                  compact: compact,
+                  load: mavae.agent.recommendations,
+                  onOpen: mavae.openMatch,
+                ),
+        ),
         // On wide screens these live in the sidebar (Messages, Get help,
         // App Store); phones keep them at the bottom of Home.
         if (compact) ...[

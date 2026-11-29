@@ -69,8 +69,9 @@ const mavaeManual = <MavaeManualTopic>[
     title: 'What Mavae can do',
     keywords: ['mavae', 'what can you do', 'who are you', 'assistant', 'ask you', 'help me find', 'voice'],
     answer:
-        'I can find movies, shows, channels and music you have, tell you when and where a game is on, '
-        'set the sleep timer and sleep sounds, check your account and support requests, and explain how MILLITOP works. '
+        'I can find movies, shows, channels and music, pick something by mood (“Play something funny”), '
+        'pick up where you left off (“Continue The Bear”), recommend titles from what you watch, '
+        'tell you when and where a game is on and record it, set the sleep timer and sounds, and explain how MILLITOP works. '
         'Open me with Ask Mavae on Home, the sparkle button, or the F2 key. When I suggest a change, nothing happens until you confirm it.',
   ),
   MavaeManualTopic(
@@ -172,11 +173,21 @@ const mavaeManual = <MavaeManualTopic>[
     screenLabel: 'Open Playlists',
   ),
   MavaeManualTopic(
+    id: 'picks',
+    title: 'Something to watch',
+    keywords: ['recommend', 'recommendation', 'suggest', 'what should i watch', 'picked for you', 'something funny', 'mood', 'bored'],
+    answer:
+        'Home’s Picked for you row suggests movies and shows based on what you watch and search for, with new arrivals first. '
+        'You can also ask me, like “What should I watch?”, “Play something funny” or “Find a scary movie”.',
+  ),
+  MavaeManualTopic(
     id: 'recordings',
     title: 'Recordings',
     keywords: ['record', 'recording', 'recordings', 'dvr'],
     answer:
-        'Choose Recordings under More in the menu to see and play what you’ve recorded.',
+        'Choose Recordings under More in the menu to see and play what you’ve recorded. '
+        'To record a game, ask me about it, like “Do the Browns play Sunday?”, and choose Yes, record it. '
+        'In Live TV you can also schedule a recording from the guide.',
   ),
   MavaeManualTopic(
     id: 'sleep',
