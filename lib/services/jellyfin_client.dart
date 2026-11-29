@@ -876,6 +876,36 @@ class JellyfinApi {
     return result is Map ? entry(result) : null;
   }
 
+  /// The episode after [itemId] in its show, in Jellyfin's own order
+  /// (seasons, then episodes), with the current one. Null for movies and
+  /// for a show's last episode.
+  Future<({JellyfinEntry current, JellyfinEntry next})?> nextEpisode(
+    String userId,
+    String itemId,
+  ) async {
+    final current = await item(userId, itemId);
+    final seriesId = current?.seriesId;
+    if (current == null || seriesId == null || current.type != 'Episode') {
+      return null;
+    }
+    final result = await _request(
+      'GET',
+      '/Shows/$seriesId/Episodes',
+      query: {
+        'userId': userId,
+        'StartItemId': itemId,
+        'Limit': '2',
+        'Fields': '$_itemFields,ParentIndexNumber,IndexNumber,SeriesName,SeriesId,RunTimeTicks',
+        'EnableImageTypes': 'Primary,Backdrop,Thumb',
+      },
+    );
+    final items = _items(result);
+    if (items.length < 2) return null;
+    final next = entry(items[1]);
+    if (next.itemId == itemId || next.itemId.isEmpty) return null;
+    return (current: current, next: next);
+  }
+
   Future<void> setPlayed(String userId, String itemId, bool played) =>
       _requestWithLegacy(
         played ? 'POST' : 'DELETE',
@@ -1194,6 +1224,13 @@ class JellyfinPlaybackReporter {
 
   Future<List<JellyfinSubtitle>> externalSubtitles() =>
       api.externalSubtitles(itemId, userId: userId);
+
+  /// The next episode of this show, if this is an episode.
+  Future<({JellyfinEntry current, JellyfinEntry next})?> nextEpisode() {
+    final user = userId;
+    if (user == null || user.isEmpty) return Future.value(null);
+    return api.nextEpisode(user, itemId);
+  }
 
   void progress(int positionMs, {required bool paused}) {
     if (!enabled || _stopped) {

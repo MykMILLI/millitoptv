@@ -7592,6 +7592,12 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   late final List<_SeriesEpisodeEntry> _seriesEpisodes =
       List<_SeriesEpisodeEntry>.from(widget.seriesEpisodes);
   late int _seriesEpisodeIndex = widget.seriesEpisodeIndex;
+
+  /// Set when a Jellyfin episode was opened on its own (Continue watching,
+  /// Home, Mavae...): the player looked up the next episode itself.
+  bool _autoSeries = false;
+  bool _lookingUpNextEpisode = false;
+  bool get _seriesMode => widget.seriesEpisodePlayback || _autoSeries;
   int? _episodeBrowseSeason;
   Future<void> _episodeTransitionChain = Future<void>.value();
   bool _episodeTransitionInProgress = false;
@@ -7618,7 +7624,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       _hasSeriesEpisodes && _seriesEpisodeIndex > 0;
   bool get _hasNextSeriesEpisode =>
       _hasSeriesEpisodes && _seriesEpisodeIndex < _seriesEpisodes.length - 1;
-  bool get _seriesSkipControlsEnabled => widget.seriesEpisodePlayback;
+  bool get _seriesSkipControlsEnabled => _seriesMode;
   String? get _nextMovieTitle =>
       _hasNextMovieQueueItem ? _movieQueue[_movieQueueIndex + 1].title : null;
   String? get _nextSeriesEpisodeLabel => _hasNextSeriesEpisode
@@ -7628,7 +7634,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       : null;
   bool get _showPlayNextOverlay =>
       (((widget.nextEpisodeStreamUrl?.trim().isNotEmpty == true) ||
-              (widget.seriesEpisodePlayback && _hasNextSeriesEpisode)) &&
+              (_seriesMode && _hasNextSeriesEpisode)) &&
           creditsVisible) ||
       (_hasNextMovieQueueItem && playNextPromptVisible);
 
@@ -7668,7 +7674,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   }
 
   _ActivePlaybackMedia _initialActiveMedia() {
-    if (widget.seriesEpisodePlayback && _seriesEpisodes.isNotEmpty) {
+    if (_seriesMode && _seriesEpisodes.isNotEmpty) {
       final entry = _seriesEpisodes[_seriesEpisodeIndex];
       return _ActivePlaybackMedia(
         id: entry.id,
@@ -7946,7 +7952,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       WatchPartyService.instance.registerLocalPlayback(
         created,
         WatchPartyMedia(
-          kind: widget.seriesEpisodePlayback ? 'episode' : 'movie',
+          kind: _seriesMode ? 'episode' : 'movie',
           title: targetMedia.title,
           subtitle: targetMedia.subtitle,
           posterUrl: targetMedia.posterUrl,
@@ -8210,6 +8216,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         playImmediately: !needsResumeChoice,
       );
       compatibilityProfileApplied = forceCompatiblePlayback;
+      unawaited(_loadJellyfinNextEpisode());
       if (forceCompatiblePlayback) {
         qualityRoute = 'compatibility-constrained';
         transcodeReason = 'Proven device limitation for this stream host.';
@@ -8487,7 +8494,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   }
 
   String _currentTopMetaLine() {
-    if (widget.seriesEpisodePlayback && _hasSeriesEpisodes) {
+    if (_seriesMode && _hasSeriesEpisodes) {
       final entry = _seriesEpisodes[_seriesEpisodeIndex];
       return 'S${entry.season}E${entry.episode} · ${entry.title}';
     }
@@ -8500,7 +8507,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   }
 
   String? _currentTopDescription() {
-    if (widget.seriesEpisodePlayback && _hasSeriesEpisodes) {
+    if (_seriesMode && _hasSeriesEpisodes) {
       return _seriesEpisodes[_seriesEpisodeIndex].description;
     }
     if (_movieQueue.isNotEmpty) {
@@ -8510,7 +8517,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   }
 
   String? _currentTopPosterUrl() {
-    if (widget.seriesEpisodePlayback && _hasSeriesEpisodes) {
+    if (_seriesMode && _hasSeriesEpisodes) {
       return _seriesEpisodes[_seriesEpisodeIndex].posterUrl;
     }
     if (_movieQueue.isNotEmpty) {
@@ -9209,7 +9216,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     if (!autoplayNext && !force) {
       return;
     }
-    if (widget.seriesEpisodePlayback && _hasNextSeriesEpisode) {
+    if (_seriesMode && _hasNextSeriesEpisode) {
       await _openSeriesEpisodeAt(
         _seriesEpisodeIndex + 1,
         status: _nextSeriesEpisodeLabel == null
@@ -9554,6 +9561,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
             reporter: incomingReporter,
           );
           if (incomingResumeMs != null && incomingResumeMs > 0) {
+            await _waitUntilLoaded(player!);
             await player!.seek(Duration(milliseconds: incomingResumeMs));
           }
           if (!mounted) {
@@ -9588,10 +9596,61 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
           _episodeTransitionInProgress = false;
         });
     await _episodeTransitionChain;
+    // Keep Play next going through the show.
+    unawaited(_loadJellyfinNextEpisode());
+  }
+
+  /// When this Jellyfin episode was opened without its season list, ask
+  /// Jellyfin for the next episode so Play next, the Next episode button and
+  /// autoplay all work.
+  Future<void> _loadJellyfinNextEpisode() async {
+    final reporter = jellyfin;
+    if (reporter == null ||
+        widget.jellyfinFor == null ||
+        _lookingUpNextEpisode ||
+        _hasMixedSession ||
+        _hasNextMovieQueueItem ||
+        _hasNextSeriesEpisode ||
+        (widget.nextEpisodeStreamUrl?.trim().isNotEmpty ?? false)) {
+      return;
+    }
+    _lookingUpNextEpisode = true;
+    try {
+      final found = await reporter.nextEpisode();
+      if (found == null || !mounted || !identical(jellyfin, reporter)) return;
+      _SeriesEpisodeEntry entryFor(JellyfinEntry e) => _SeriesEpisodeEntry(
+        id: e.media.id,
+        title: e.media.title,
+        streamUrl: e.media.streamUrl,
+        season: e.season ?? 1,
+        episode: e.episode ?? 1,
+        posterUrl: e.media.posterUrl,
+        description: e.media.description,
+      );
+      setState(() {
+        if (_seriesEpisodes.isEmpty) {
+          _seriesEpisodes
+            ..add(entryFor(found.current))
+            ..add(entryFor(found.next));
+          _seriesEpisodeIndex = 0;
+        } else if (_seriesEpisodeIndex == _seriesEpisodes.length - 1) {
+          _seriesEpisodes.add(entryFor(found.next));
+        }
+        _autoSeries = true;
+      });
+    } catch (error) {
+      AppLog.warn(
+        LogCategory.playback,
+        'Could not look up the next Jellyfin episode',
+        error: error,
+      );
+    } finally {
+      _lookingUpNextEpisode = false;
+    }
   }
 
   void _toggleContextPanel() {
-    if (widget.seriesEpisodePlayback && _hasSeriesEpisodes) {
+    if (_seriesMode && _hasSeriesEpisodes) {
       setState(() {
         showSeriesEpisodesPanel = !showSeriesEpisodesPanel;
         if (showSeriesEpisodesPanel) {
@@ -11793,7 +11852,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     final activeVideo = video;
     final playerPanel =
         showSeriesEpisodesPanel &&
-            widget.seriesEpisodePlayback &&
+            _seriesMode &&
             _hasSeriesEpisodes
         ? PlayerSidePanel.episodes
         : (showMovieQueuePanel ? PlayerSidePanel.queue : PlayerSidePanel.none);
@@ -11976,14 +12035,14 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                             child: _buildMovieQueueSidePanel(),
                           ),
                           episodesPanel:
-                              widget.seriesEpisodePlayback && _hasSeriesEpisodes
+                              _seriesMode && _hasSeriesEpisodes
                               ? FocusScope(
                                   node: _panelFocusNode,
                                   child: _buildSeriesEpisodesSidePanel(),
                                 )
                               : null,
                           onPreviousEpisode:
-                              widget.seriesEpisodePlayback &&
+                              _seriesMode &&
                                   _hasPreviousSeriesEpisode
                               ? () => unawaited(
                                   _openSeriesEpisodeAt(
@@ -11993,7 +12052,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                                 )
                               : null,
                           onNextEpisode:
-                              widget.seriesEpisodePlayback &&
+                              _seriesMode &&
                                   _hasNextSeriesEpisode
                               ? () => unawaited(
                                   _openSeriesEpisodeAt(
