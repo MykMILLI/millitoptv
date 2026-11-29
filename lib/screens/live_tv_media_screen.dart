@@ -8274,7 +8274,10 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       }
       for (final subtitle in subtitles) {
         try {
-          await platform.command([
+          // `command` exists only in the desktop/mobile player; the web
+          // build's stand-in lacks it, so call it dynamically (this code
+          // never runs on the web, where the platform is not NativePlayer).
+          await (platform as dynamic).command(<String>[
             'sub-add',
             subtitle.url,
             'auto',
