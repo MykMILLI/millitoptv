@@ -311,6 +311,10 @@ export function registerStreamProxyRoutes(app, {
       else res.setHeader(name, value);
     }
     res.setHeader('Cache-Control', 'private, no-cache');
+    // Never let Cloudflare keep a copy: a cached live playlist stops
+    // playback after a few seconds because no new segments appear.
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('Cloudflare-CDN-Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');

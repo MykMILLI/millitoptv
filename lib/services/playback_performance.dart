@@ -80,7 +80,9 @@ PlayerConfiguration playerConfigurationFor(
       : settings.desktopBufferMb;
   return PlayerConfiguration(
     bufferSize: bufferMb * 1024 * 1024,
-    logLevel: MPVLogLevel.error,
+    // Warnings carry the network details (connection reset, HTTP errors)
+    // that playback diagnostics records.
+    logLevel: MPVLogLevel.warn,
   );
 }
 
@@ -111,6 +113,43 @@ Future<void> applyNativePlaybackPerformance(
     );
     await platform.setProperty('video-sync', 'audio');
   }
+}
+
+/// Makes network playback hold up on cellular (5G/LTE) connections.
+///
+/// Wi-Fi rarely drops a connection, so mpv's defaults are fine there. On
+/// cellular the link stalls or resets every so often (tower hand-offs, NAT
+/// timeouts); without these settings a live stream simply ends and the app
+/// has to start over, which a 1-connection Xtream account often refuses.
+/// * reconnect: ffmpeg reopens the same stream itself, in the background;
+/// * buffer ahead: keep more video in memory to ride out slow patches;
+/// * start/resume only once a couple of seconds are buffered, so short dips
+///   don't turn into stutter.
+Future<void> applyNetworkResilience(Player player, {required bool live}) async {
+  final platform = player.platform;
+  if (platform is! NativePlayer) {
+    return;
+  }
+  Future<void> set(String name, String value) async {
+    try {
+      await platform.setProperty(name, value);
+    } catch (_) {
+      // Older libmpv builds may not know an option; the rest still apply.
+    }
+  }
+
+  await set(
+    'stream-lavf-o',
+    'reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,'
+        'reconnect_delay_max=4,rw_timeout=15000000',
+  );
+  await set('network-timeout', '20');
+  await set('cache', 'yes');
+  await set('cache-secs', live ? '30' : '120');
+  await set('demuxer-readahead-secs', live ? '10' : '30');
+  await set('cache-pause', 'yes');
+  await set('cache-pause-initial', 'yes');
+  await set('cache-pause-wait', live ? '2' : '3');
 }
 
 Future<String> playbackEngineStatusLabel(

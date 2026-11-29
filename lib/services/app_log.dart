@@ -675,6 +675,20 @@ class AppLog {
     });
   }
 
+  /// Uploads within a few seconds (used when playback runs into trouble, so
+  /// the dashboard shows it almost live).
+  void uploadSoon() {
+    if (_uploadTimer?.isActive ?? false) {
+      final next = _nextUploadAttemptUtc;
+      if (next != null &&
+          next.difference(clock().toUtc()) <= const Duration(seconds: 5)) {
+        return;
+      }
+      _uploadTimer?.cancel();
+    }
+    _scheduleUpload(const Duration(seconds: 3));
+  }
+
   /// Sends queued entries now. Failures keep them queued.
   Future<void> uploadPending() async {
     final send = uploader;

@@ -19,6 +19,7 @@ import '../services/live_tv_provider_reconcile.dart';
 import '../services/live_tv_sync.dart';
 import '../services/live_tv_control.dart';
 import '../services/startup_guards.dart';
+import '../services/playback_diagnostics.dart';
 import '../services/playback_performance.dart';
 import '../services/android_tv_platform.dart';
 import '../widgets/live_tv_viewport_layout.dart';
@@ -132,6 +133,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   Duration lastDuration = Duration.zero;
   bool isPlaying = false;
   int reconnectAttempts = 0;
+  PlaybackDiagnostics? diagnostics;
+  bool userPaused = false;
+  Timer? healthyReset;
+  DateTime? lastOpenAt;
   int bufferingEpisodes = 0;
   int bufferingSessionMs = 0;
   Set<String> favorites = {};
@@ -768,6 +773,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final created = Player(
       configuration: playerConfigurationFor(playbackPerformance),
     );
+    try {
+      await applyNetworkResilience(created, live: true);
+    } catch (_) {}
     try {
       await applyNativePlaybackPerformance(created, playbackPerformance);
     } catch (error) {
@@ -1729,6 +1737,26 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         unawaited(_reconnect('The stream reported an error.'));
       }),
     );
+    // A live stream never ends on its own: "completed" means the connection
+    // dropped (common on cellular). Reconnect right away instead of waiting
+    // for the watchdog.
+    subscriptions.add(
+      created.stream.completed.listen((done) {
+        final openedAt = lastOpenAt;
+        if (!done ||
+            opening ||
+            reconnecting ||
+            (openedAt != null &&
+                DateTime.now().difference(openedAt) < const Duration(seconds: 2))) {
+          return;
+        }
+        _setState(() {
+          status = 'Connection dropped. Reconnecting...';
+          error = '';
+        });
+        unawaited(_reconnect('The stream connection ended.'));
+      }),
+    );
     player = created;
     video = controller;
     if (!mediaActive) {
@@ -1738,7 +1766,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     ViewingSessions.instance.register(timerSessionKey, () async {
       await _disposePlayer();
     });
-    watchdog ??= Timer.periodic(const Duration(seconds: 10), (_) {
+    watchdog ??= Timer.periodic(const Duration(seconds: 3), (_) {
       unawaited(_verifyPlaybackHealth());
     });
   }
@@ -1805,6 +1833,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
 
   Future<void> _disposePlayer() async {
     _finishBufferingTelemetry(aborted: true);
+    diagnostics?.close('closed');
+    diagnostics = null;
+    healthyReset?.cancel();
+    healthyReset = null;
     watchdog?.cancel();
     watchdog = null;
     reconnectMessageClear?.cancel();
@@ -2016,8 +2048,21 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       if (current == null) {
         throw StateError('Live TV pane player is unavailable.');
       }
+      final mediaUrl = WebProxy.instance.media(channel.streamUrl);
+      if (pane == 0) {
+        userPaused = false;
+        diagnostics?.close('switched channel');
+        diagnostics = PlaybackDiagnostics.attach(
+          current,
+          kind: 'live',
+          title: channel.title,
+          url: mediaUrl,
+          sourceId: channel.sourceId ?? '',
+        );
+        lastOpenAt = DateTime.now();
+      }
       await current
-          .open(Media(WebProxy.instance.media(channel.streamUrl)), play: true)
+          .open(Media(mediaUrl), play: true)
           .timeout(const Duration(seconds: 20));
       if (!_isLatestOpenRequest(pane, requestId)) {
         return;
@@ -2242,10 +2287,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         !mounted) {
       return;
     }
-    if (reconnectAttempts >= 3) {
+    if (reconnectAttempts >= 6) {
+      diagnostics?.note('reconnect gave up', {'attempts': reconnectAttempts});
       _setState(() {
         error =
-            'Automatic reconnect paused to avoid restart loops. Open the channel again to retry.';
+            'The connection keeps dropping. Check your signal, then open the channel again.';
         status = 'Reconnect paused';
       });
       return;
@@ -2253,6 +2299,19 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     reconnecting = true;
     reconnectAttempts++;
     lastReconnectAt = DateTime.now();
+    healthyReset?.cancel();
+    diagnostics?.noteReconnect(reason, reconnectAttempts);
+    // Quick first retry, then back off a little: a 1-stream provider needs
+    // a moment to notice the old connection is gone.
+    const backoff = [0, 1, 2, 4, 8, 8];
+    final wait = backoff[(reconnectAttempts - 1).clamp(0, backoff.length - 1)];
+    if (wait > 0) {
+      await Future<void>.delayed(Duration(seconds: wait));
+      if (!mounted || selected != channel) {
+        reconnecting = false;
+        return;
+      }
+    }
     _setState(() {
       status = 'Reconnecting ${channel.title} ($reconnectAttempts)... $reason';
       error = '';
@@ -2262,6 +2321,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       if (current == null) {
         return;
       }
+      lastOpenAt = DateTime.now();
       await current
           .open(Media(WebProxy.instance.media(channel.streamUrl)), play: true)
           .timeout(const Duration(seconds: 20));
@@ -2276,6 +2336,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       isPlaying = true;
       _setState(() {
         status = 'Live stream recovered';
+      });
+      // After a minute of smooth playback, forget earlier drops.
+      healthyReset = Timer(const Duration(seconds: 60), () {
+        if (mounted && isPlaying && !reconnecting) {
+          reconnectAttempts = 0;
+        }
       });
       reconnectMessageClear?.cancel();
       reconnectMessageClear = Timer(const Duration(seconds: 2), () {
@@ -2317,8 +2383,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     }
     try {
       if (isPlaying) {
+        if (identical(current, player)) userPaused = true;
         await current.pause().timeout(const Duration(seconds: 4));
       } else {
+        if (identical(current, player)) userPaused = false;
         await current.play().timeout(const Duration(seconds: 4));
       }
       _showOsd();
@@ -2578,7 +2646,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     }
     final now = DateTime.now();
     if (lastReconnectAt != null &&
-        now.difference(lastReconnectAt!) < const Duration(seconds: 45)) {
+        now.difference(lastReconnectAt!) < const Duration(seconds: 15)) {
       return;
     }
     final progressAge = lastProgressAt == null
@@ -2588,9 +2656,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     final stalled =
         !isLikelyLiveStream && progressAge > const Duration(seconds: 50);
     final notPlaying =
+        !userPaused &&
         !isPlaying &&
         becameNotPlayingAt != null &&
-        now.difference(becameNotPlayingAt!) > const Duration(seconds: 12);
+        now.difference(becameNotPlayingAt!) > const Duration(seconds: 6);
     if (stalled || notPlaying) {
       final channelId = _channelKey(channel);
       AppLog.event(

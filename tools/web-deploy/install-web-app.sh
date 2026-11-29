@@ -60,7 +60,7 @@ ok "backup: $BACKUP"
 rollback(){
   echo "Rolling back..." >&2
   rm -rf server/account-web
-  rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx
+  rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx web/PlaybackDiagnosticsPanel.jsx server/playback-diagnostics-routes.mjs
   tar xzf "$BACKUP" -C "$DASH"
   "${COMPOSE[@]}" build "$SERVICE" >/dev/null 2>&1 && "${COMPOSE[@]}" up -d "$SERVICE" >/dev/null 2>&1 \
     && echo "Previous version restored." >&2 || echo "Restore rebuild failed; run: ${COMPOSE[*]} up -d --build $SERVICE" >&2

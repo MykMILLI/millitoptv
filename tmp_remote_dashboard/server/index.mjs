@@ -16,6 +16,7 @@ import { registerAiRoutes } from './ai-routes.mjs';
 import { ProxySessionSigner, registerStreamProxyRoutes } from './stream-proxy.mjs';
 import { registerTelemetryRoutes } from './telemetry-routes.mjs';
 import { registerAccountRoutes, serviceRoleKey } from './account-routes.mjs';
+import { registerPlaybackDiagnosticsRoutes } from './playback-diagnostics-routes.mjs';
 import { AccountMailer, AccountSettings, SettingsSealer, loadMasterSecret as loadAccountSecret, smtpFromFile } from './account-mailer.mjs';
 import { PgTelemetryStore } from './telemetry-store.mjs';
 import express from 'express';
@@ -339,6 +340,7 @@ registerAccountRoutes(app, pool, {
   limiter: rateLimit,
   publicOrigin: process.env.PUBLIC_ORIGIN ?? 'https://tvadmin.millitop.net'
 });
+registerPlaybackDiagnosticsRoutes(app, pool);
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
 registerLiveTvRoutes(
   app,

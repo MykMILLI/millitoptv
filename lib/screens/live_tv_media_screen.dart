@@ -29,6 +29,7 @@ import '../services/jellyfin_client.dart';
 import '../services/live_tv_control.dart';
 import '../services/live_tv_playlist.dart';
 import '../services/m3u_series_grouping.dart';
+import '../services/playback_diagnostics.dart';
 import '../services/playback_performance.dart';
 import '../services/pip_playback.dart';
 import '../services/playlist_playback.dart';
@@ -7517,6 +7518,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   Track selectedTrack = const Track();
   Tracks tracks = const Tracks();
   final subscriptions = <StreamSubscription<dynamic>>[];
+  PlaybackDiagnostics? _diagnostics;
   final Stopwatch _sessionWatch = Stopwatch()..start();
   Duration duration = Duration.zero;
   Duration position = Duration.zero;
@@ -7737,6 +7739,8 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   @override
   void dispose() {
     _finishBufferingTelemetry(aborted: true);
+    _diagnostics?.close('closed');
+    _diagnostics = null;
     AppLog.event(
       'media.play',
       props: {
@@ -7887,7 +7891,15 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     for (final candidate in candidates) {
       attempt++;
       try {
-        await created.open(Media(WebProxy.instance.media(candidate)), play: playImmediately);
+        final mediaUrl = WebProxy.instance.media(candidate);
+        _diagnostics?.close('reopened');
+        _diagnostics = PlaybackDiagnostics.attach(
+          created,
+          kind: targetReporter != null ? 'jellyfin' : 'vod',
+          title: targetMedia.title,
+          url: mediaUrl,
+        );
+        await created.open(Media(mediaUrl), play: playImmediately);
         lastError = null;
         openedUrl = candidate;
         unawaited(_addJellyfinSubtitles(created, targetReporter));
@@ -8018,6 +8030,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       final created = Player(
         configuration: playerConfigurationFor(widget.playbackPerformance),
       );
+      try {
+        await applyNetworkResilience(created, live: false);
+      } catch (_) {}
       try {
         await applyNativePlaybackPerformance(
           created,
