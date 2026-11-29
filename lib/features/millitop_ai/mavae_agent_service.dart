@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../../services/live_tv_now_playing.dart';
 import 'mavae_game_finder.dart';
+import 'mavae_manual.dart';
 import '../../services/device_connection.dart';
 import '../../services/home_preferences.dart';
 import '../../services/household_billing.dart';
@@ -715,8 +716,38 @@ class MavaeAgentService implements AiService {
         lowered.contains('play that channel');
   }
 
+  static final _explicitHowTo = RegExp(
+    r"\b(how (do|can|to|does|should)|where (do|can|is the|are the|are my|is my)|show me how|explain|teach me)\b",
+  );
+
   AiReply? _helpReply(String text) {
     final lowered = text.toLowerCase();
+    // Questions about the user's own data (bill, requests, games) go to the
+    // tools that look it up, unless they are clearly asking how to do it.
+    final asksForData =
+        _isBillingIntent(lowered) ||
+        _isSupportRequestIntent(lowered) ||
+        _isSportsLookupIntent(lowered);
+    if (mavaeLooksLikeHowTo(lowered) &&
+        (!asksForData || _explicitHowTo.hasMatch(lowered))) {
+      final topic = mavaeManualLookup(lowered);
+      if (topic != null) {
+        return AiReply(
+          text: topic.answer,
+          media: [
+            if (topic.screen != null)
+              AiMediaMatch(
+                sourceId: 'app',
+                sourceName: 'MILLITOP TV',
+                mediaId: topic.screen!,
+                title: topic.screenLabel ?? topic.title,
+                mediaType: 'screen',
+                cachedAt: DateTime.now(),
+              ),
+          ],
+        );
+      }
+    }
     if (!(lowered.contains('how') ||
         lowered.contains('where') ||
         lowered.contains('help') ||

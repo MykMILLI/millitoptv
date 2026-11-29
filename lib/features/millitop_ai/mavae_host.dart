@@ -16,6 +16,13 @@ import '../../services/music_service.dart';
 import 'mavae_catalog_service.dart';
 import 'mavae_voice.dart';
 import '../../screens/live_tv_media_screen.dart';
+import '../../screens/app_store_screen.dart';
+import '../../screens/global_search_screen.dart';
+import '../../screens/message_inbox.dart';
+import '../../screens/playlists_screen.dart';
+import '../../screens/podcasts_screen.dart';
+import '../../screens/youtube_screen.dart';
+import 'mavae_manual.dart';
 import '../../services/device_connection.dart';
 
 class MavaeHost extends StatefulWidget {
@@ -123,6 +130,10 @@ class _MavaeHostState extends State<MavaeHost> {
   /// Opens a search or Mavae result in the screen that owns it.
   Future<void> openMatch(AiMediaMatch selected) async {
     if (!mounted) return;
+    if (selected.mediaType == 'screen') {
+      await _openScreen(selected.mediaId);
+      return;
+    }
     final connection = DeviceConnection.instance.connectionKey;
     if (selected.mediaType == 'account') {
       await Navigator.of(context).push<void>(
@@ -207,6 +218,40 @@ class _MavaeHostState extends State<MavaeHost> {
         ),
       ),
     );
+  }
+
+  /// Opens a screen named in Mavae's manual (see [MavaeScreens]).
+  Future<void> _openScreen(String screen) async {
+    final profileId = widget.profileId;
+    final Widget? page = switch (screen) {
+      MavaeScreens.liveTv => LiveTvScreen(profileId: profileId),
+      MavaeScreens.movies => LiveTvMediaScreen(profileId: profileId),
+      MavaeScreens.music => MusicScreen(profileId: profileId),
+      MavaeScreens.podcasts => PodcastsScreen(profileId: profileId),
+      MavaeScreens.youtube => YouTubeScreen(profileId: profileId),
+      MavaeScreens.playlists => PlaylistsScreen(
+        profileId: profileId,
+        view: PlaylistHubView.playlists,
+      ),
+      MavaeScreens.appStore => AppStoreScreen(profileId: profileId),
+      MavaeScreens.settings => AppSettingsScreen(profileId: profileId),
+      MavaeScreens.account => CustomerAccountPanel(profileId: profileId),
+      MavaeScreens.messages => Scaffold(
+        appBar: AppBar(title: const Text('Messages')),
+        body: MessageInbox(profileId: profileId),
+      ),
+      MavaeScreens.search => GlobalSearchScreen(
+        profileId: profileId,
+        sources: GlobalSearchSources.fromAgent(_agent),
+        onOpen: openMatch,
+        onAskMavae: _show,
+      ),
+      _ => null,
+    };
+    if (page == null || !mounted) return;
+    await Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute<void>(builder: (_) => page));
   }
 
   @override
