@@ -1,3 +1,4 @@
+import 'android_tv_platform.dart';
 import 'billing_transport.dart';
 import 'dart:async';
 import 'app_log.dart';
@@ -162,7 +163,7 @@ class DeviceConnection {
       if (error.statusCode == 401 && connectionKey == expectedConnection) {
         _suspended = true;
         _timer?.cancel();
-        status.value = 'Connection revoked or invalid. Pair again.';
+        status.value = 'This device was signed out. Sign in again.';
       }
       rethrow;
     }
@@ -254,7 +255,7 @@ class DeviceConnection {
       if (response.statusCode == 401) {
         _suspended = true;
         _timer?.cancel();
-        status.value = 'Connection revoked or invalid. Pair again.';
+        status.value = 'This device was signed out. Sign in again.';
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final message = data['error'];
@@ -679,6 +680,230 @@ class DeviceConnection {
     }
   }
 
+  // ---- Email + password sign-in (alternative to pairing codes) -----------
+
+  /// Signed-in household member for this device, or null when it was set up
+  /// with a pairing code.
+  String? get memberEmail => _record?['memberEmail'] as String?;
+  String? get memberRole => _record?['memberRole'] as String?;
+  String? get householdName => _record?['householdName'] as String?;
+
+  /// A friendly default name the dashboard shows for this device.
+  static String defaultDeviceName() {
+    if (kIsWeb) return 'Web browser';
+    if (AndroidTvPlatform.instance.isTv) return 'Android TV';
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.windows => 'Windows PC',
+      TargetPlatform.android => 'Android phone',
+      TargetPlatform.iOS => 'iPhone or iPad',
+      TargetPlatform.macOS => 'Mac',
+      TargetPlatform.linux => 'Linux PC',
+      _ => 'MILLITOP device',
+    };
+  }
+
+  /// Signs in with email and password. Returns the households to choose from
+  /// when the person belongs to more than one (call again with
+  /// [householdId]); otherwise returns null once this device is connected.
+  Future<List<SignInHousehold>?> signIn(
+    String address,
+    String email,
+    String password, {
+    String? householdId,
+  }) async {
+    final trimmedEmail = email.trim();
+    if (!trimmedEmail.contains('@')) {
+      throw const FormatException('Enter the email you sign in with.');
+    }
+    if (password.isEmpty) {
+      throw const FormatException('Enter your password.');
+    }
+    await start();
+    if (_enrolling) return null;
+    if (_record != null && !_suspended) {
+      throw StateError('Sign out of the current connection first.');
+    }
+    _enrolling = true;
+    status.value = 'Signing in';
+    try {
+      Map<String, dynamic>? data;
+      Uri? server;
+      Object? lastNetworkFailure;
+      for (final candidate in _enrollmentServerCandidates(address)) {
+        try {
+          data = await _post(candidate, '/api/device/sign-in', {
+            'email': trimmedEmail,
+            'password': password,
+            'deviceName': defaultDeviceName(),
+            if (householdId != null) 'householdId': householdId,
+          });
+          server = candidate;
+          break;
+        } on DeviceRequestFailure {
+          rethrow;
+        } on SocketException catch (error) {
+          lastNetworkFailure = error;
+        } on HandshakeException catch (error) {
+          lastNetworkFailure = error;
+        }
+      }
+      if (data == null || server == null) {
+        throw StateError(
+          lastNetworkFailure == null
+              ? 'Could not reach MILLITOP. Check your internet connection.'
+              : 'Could not reach MILLITOP. Check your internet connection and try again.',
+        );
+      }
+      final choices = data['chooseHousehold'];
+      if (choices is List) {
+        status.value = 'Choose a household';
+        return [
+          for (final item in choices)
+            if (item is Map && item['id'] is String)
+              SignInHousehold(
+                id: item['id'] as String,
+                name: '${item['name'] ?? 'Household'}',
+                role: '${item['role'] ?? 'member'}',
+              ),
+        ];
+      }
+      final member = data['member'];
+      await _saveEnrollment(
+        server,
+        data,
+        extra: {
+          if (member is Map) 'memberEmail': member['email'],
+          if (member is Map) 'memberRole': member['role'],
+          if (data['householdName'] is String)
+            'householdName': data['householdName'],
+        },
+      );
+      return null;
+    } on DeviceRequestFailure catch (error) {
+      status.value = 'Not signed in';
+      if (error.statusCode == 429) {
+        throw StateError('Too many sign-in attempts. Wait a few minutes and try again.');
+      }
+      if (error.statusCode == 404 || error.statusCode == 503) {
+        throw StateError(
+          error.message.isNotEmpty
+              ? error.message
+              : 'Email sign-in is not available yet. Use a pairing code for now.',
+        );
+      }
+      throw StateError(
+        error.message.isNotEmpty ? error.message : 'Sign-in failed (HTTP ${error.statusCode}).',
+      );
+    } catch (error) {
+      if (status.value == 'Signing in') status.value = 'Not signed in';
+      rethrow;
+    } finally {
+      _enrolling = false;
+    }
+  }
+
+  /// Sends a "forgot password" email. Always answers the same way so it does
+  /// not reveal which emails have accounts.
+  Future<String> requestPasswordReset(String address, String email) async {
+    if (!email.trim().contains('@')) {
+      throw const FormatException('Enter the email you sign in with.');
+    }
+    final candidates = _enrollmentServerCandidates(address);
+    try {
+      final data = await _post(candidates.first, '/api/account/password-reset', {
+        'email': email.trim(),
+      });
+      return '${data['message'] ?? 'If that email has an account, a reset link is on its way.'}';
+    } on DeviceRequestFailure catch (error) {
+      throw StateError(error.message.isNotEmpty ? error.message : 'Could not send the email right now.');
+    }
+  }
+
+  /// Household account details for this device (members when it's the owner).
+  Future<Map<String, dynamic>> account() => _accountPost('/api/device/account', const {});
+
+  Future<Map<String, dynamic>> inviteMember(String email, {String? name}) =>
+      _accountPost('/api/device/account/members', {
+        'email': email.trim(),
+        if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      });
+
+  Future<Map<String, dynamic>> resendInvite(String memberId) =>
+      _accountPost('/api/device/account/members/$memberId/resend', const {});
+
+  Future<Map<String, dynamic>> removeMember(String memberId) =>
+      _accountPost('/api/device/account/members/$memberId/remove', const {});
+
+  /// Signs this device out on the server and forgets it here.
+  Future<void> signOut() async {
+    try {
+      await _accountPost('/api/device/account/sign-out', const {});
+    } catch (_) {
+      // Forget locally even if the server can't be reached.
+    }
+    await disconnect();
+  }
+
+  Future<Map<String, dynamic>> _accountPost(
+    String route,
+    Map<String, dynamic> body,
+  ) async {
+    await start();
+    final saved = _record;
+    if (saved == null || _suspended) {
+      throw StateError('This device is not connected.');
+    }
+    if (!RegExp(r'^/api/device/account(/members(/[0-9a-f-]{36}/(resend|remove))?|/sign-out)?$')
+        .hasMatch(route)) {
+      throw ArgumentError('Unsupported account route.');
+    }
+    try {
+      return await _post(
+        validateServer(saved['serverUrl'] as String),
+        route,
+        body,
+        token: saved['deviceToken'] as String,
+      );
+    } on DeviceRequestFailure catch (error) {
+      throw StateError(
+        error.message.isNotEmpty ? error.message : 'Request failed (HTTP ${error.statusCode}).',
+      );
+    }
+  }
+
+  /// Stores a device credential from enrollment or sign-in and connects.
+  Future<void> _saveEnrollment(
+    Uri server,
+    Map<String, dynamic> data, {
+    Map<String, dynamic> extra = const {},
+  }) async {
+    if (data['deviceId'] is! String ||
+        data['deviceName'] is! String ||
+        data['deviceToken'] is! String ||
+        !RegExp(r'^mtv_[A-Za-z0-9_-]{43}$').hasMatch(data['deviceToken'] as String)) {
+      throw StateError('The server returned an invalid sign-in response. Try again.');
+    }
+    final record = <String, dynamic>{
+      'serverUrl': server.toString(),
+      'deviceId': data['deviceId'],
+      'deviceName': data['deviceName'],
+      'deviceToken': data['deviceToken'],
+      ...extra,
+    };
+    try {
+      await _storage.write(key: _storageKey, value: jsonEncode(record));
+    } catch (_) {
+      throw StateError('Signed in, but this device could not save its sign-in. Try again.');
+    }
+    _generation++;
+    _record = record;
+    _suspended = false;
+    _failures = 0;
+    _sessionId = const Uuid().v4();
+    status.value = 'Signed in; connecting';
+    await _heartbeat();
+  }
+
   Future<void> _heartbeat() async {
     if (_sending || _record == null || _suspended) return;
 
@@ -719,7 +944,7 @@ class DeviceConnection {
 
       if (error.statusCode == 401) {
         _suspended = true;
-        status.value = 'Connection revoked or invalid. Pair again.';
+        status.value = 'This device was signed out. Sign in again.';
       } else {
         _failures++;
         status.value = 'Server unavailable; retrying';
@@ -757,6 +982,13 @@ class DeviceConnection {
     _failures = 0;
     status.value = 'Not connected';
   }
+}
+
+class SignInHousehold {
+  const SignInHousehold({required this.id, required this.name, required this.role});
+  final String id;
+  final String name;
+  final String role;
 }
 
 class DeviceRequestFailure implements Exception {

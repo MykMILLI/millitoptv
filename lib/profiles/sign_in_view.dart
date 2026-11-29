@@ -1,0 +1,295 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../services/device_connection.dart';
+import '../theme/millitop_visual_theme.dart';
+
+/// First screen on a new device: sign in with email and password, then the
+/// normal profile picker. "Use a pairing code" shows the original pairing
+/// form, which keeps working.
+class SignInView extends StatefulWidget {
+  const SignInView({
+    super.key,
+    required this.address,
+    required this.onSignedIn,
+    required this.pairingView,
+  });
+
+  /// Dashboard server address (shared with the pairing form).
+  final TextEditingController address;
+  final Future<void> Function() onSignedIn;
+  final Widget Function(VoidCallback backToSignIn) pairingView;
+
+  @override
+  State<SignInView> createState() => _SignInViewState();
+}
+
+enum _Mode { signIn, forgot, choose, pairing }
+
+class _SignInViewState extends State<SignInView> {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _passwordFocus = FocusNode();
+  _Mode _mode = _Mode.signIn;
+  bool _busy = false;
+  bool _showPassword = false;
+  String? _error;
+  String? _notice;
+  List<SignInHousehold> _households = const [];
+
+  DeviceConnection get _connection => DeviceConnection.instance;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    _passwordFocus.dispose();
+    super.dispose();
+  }
+
+  String _message(Object error) {
+    if (error is FormatException) return error.message;
+    if (error is StateError) return error.message;
+    return error.toString();
+  }
+
+  Future<void> _run(Future<void> Function() work) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _notice = null;
+    });
+    try {
+      await work();
+    } catch (error) {
+      if (mounted) setState(() => _error = _message(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _signIn({String? householdId}) => _run(() async {
+    final choices = await _connection.signIn(
+      widget.address.text,
+      _email.text,
+      _password.text,
+      householdId: householdId,
+    );
+    if (choices != null && choices.isNotEmpty) {
+      setState(() {
+        _households = choices;
+        _mode = _Mode.choose;
+      });
+      return;
+    }
+    _password.clear();
+    await widget.onSignedIn();
+  });
+
+  Future<void> _sendReset() => _run(() async {
+    final message = await _connection.requestPasswordReset(
+      widget.address.text,
+      _email.text,
+    );
+    setState(() {
+      _notice = message;
+      _mode = _Mode.signIn;
+    });
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (_mode == _Mode.pairing) {
+      return widget.pairingView(() => setState(() => _mode = _Mode.signIn));
+    }
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 700;
+    final tokens = context.millitopTheme;
+    final theme = Theme.of(context);
+
+    final heading = switch (_mode) {
+      _Mode.forgot => 'Reset your password',
+      _Mode.choose => 'Which household?',
+      _ => 'Welcome to MILLITOP TV',
+    };
+    final intro = switch (_mode) {
+      _Mode.forgot => "Enter the email you sign in with. We'll email you a link to choose a new password.",
+      _Mode.choose => 'Your email is part of more than one household. Pick the one to use on this device.',
+      _ => 'Sign in with your email and password. Then pick your profile and start watching.',
+    };
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.all(compact ? 16 : 36),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: compact ? 520 : 600),
+          child: FocusTraversalGroup(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'MILLITOP TV',
+                  style: TextStyle(
+                    fontSize: 16,
+                    letterSpacing: 4,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.accentColor,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  heading,
+                  style: TextStyle(
+                    fontSize: compact ? 30 : 40,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  intro,
+                  style: TextStyle(fontSize: compact ? 16 : 19, height: 1.5),
+                ),
+                const SizedBox(height: 28),
+                if (_mode == _Mode.choose)
+                  for (final household in _households) ...[
+                    FilledButton.tonal(
+                      key: ValueKey('sign-in-household-${household.id}'),
+                      onPressed: _busy ? null : () => _signIn(householdId: household.id),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 20),
+                        alignment: Alignment.centerLeft,
+                      ),
+                      child: Text(
+                        household.role == 'owner' ? '${household.name}  ·  Owner' : household.name,
+                        style: const TextStyle(fontSize: 18),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ]
+                else ...[
+                  TextField(
+                    key: const ValueKey('sign-in-email'),
+                    controller: _email,
+                    enabled: !_busy,
+                    autofocus: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    keyboardType: TextInputType.emailAddress,
+                    textInputAction: _mode == _Mode.forgot ? TextInputAction.send : TextInputAction.next,
+                    autofillHints: const [AutofillHints.email, AutofillHints.username],
+                    style: const TextStyle(fontSize: 18),
+                    decoration: const InputDecoration(
+                      labelText: 'Email',
+                      prefixIcon: Icon(Icons.mail_outline),
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) => _mode == _Mode.forgot
+                        ? _sendReset()
+                        : _passwordFocus.requestFocus(),
+                  ),
+                  if (_mode == _Mode.signIn) ...[
+                    const SizedBox(height: 16),
+                    TextField(
+                      key: const ValueKey('sign-in-password'),
+                      controller: _password,
+                      focusNode: _passwordFocus,
+                      enabled: !_busy,
+                      obscureText: !_showPassword,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      textInputAction: TextInputAction.go,
+                      autofillHints: const [AutofillHints.password],
+                      style: const TextStyle(fontSize: 18),
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        prefixIcon: const Icon(Icons.lock_outline),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          tooltip: _showPassword ? 'Hide password' : 'Show password',
+                          icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+                          onPressed: () => setState(() => _showPassword = !_showPassword),
+                        ),
+                      ),
+                      onSubmitted: (_) => _signIn(),
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  FilledButton.icon(
+                    key: const ValueKey('sign-in-submit'),
+                    onPressed: _busy
+                        ? null
+                        : (_mode == _Mode.forgot ? _sendReset : () => _signIn()),
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 18),
+                      textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                    ),
+                    icon: Icon(_mode == _Mode.forgot ? Icons.send : Icons.login),
+                    label: Text(
+                      _busy
+                          ? (_mode == _Mode.forgot ? 'Sending…' : 'Signing in…')
+                          : (_mode == _Mode.forgot ? 'Send reset link' : 'Sign in'),
+                    ),
+                  ),
+                ],
+                if (_error != null) ...[
+                  const SizedBox(height: 18),
+                  Text(
+                    _error!,
+                    key: const ValueKey('sign-in-error'),
+                    style: TextStyle(color: theme.colorScheme.error, fontSize: 16, height: 1.4),
+                  ),
+                ],
+                if (_notice != null) ...[
+                  const SizedBox(height: 18),
+                  Text(_notice!, style: const TextStyle(fontSize: 16, height: 1.4)),
+                ],
+                const SizedBox(height: 20),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    if (_mode == _Mode.signIn)
+                      TextButton(
+                        key: const ValueKey('sign-in-forgot'),
+                        onPressed: _busy ? null : () => setState(() {
+                          _mode = _Mode.forgot;
+                          _error = null;
+                          _notice = null;
+                        }),
+                        child: const Text('Forgot password?'),
+                      ),
+                    if (_mode != _Mode.signIn)
+                      TextButton(
+                        onPressed: _busy ? null : () => setState(() {
+                          _mode = _Mode.signIn;
+                          _error = null;
+                        }),
+                        child: const Text('Back to sign in'),
+                      ),
+                    TextButton(
+                      key: const ValueKey('sign-in-use-code'),
+                      onPressed: _busy ? null : () => setState(() {
+                        _mode = _Mode.pairing;
+                        _error = null;
+                      }),
+                      child: const Text('Use a pairing code instead'),
+                    ),
+                  ],
+                ),
+                if (_connection.isEnrolled && _connection.isSuspended) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'This device was signed out or removed. Sign in again to continue.',
+                    style: TextStyle(color: tokens.accentColor, fontSize: 15),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

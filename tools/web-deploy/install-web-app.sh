@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Runs ON the host. Installs the MILLITOP web app + stream proxy into the
-# running dashboard compose project, rebuilds it and health-checks it.
+# Runs ON the host. Installs the MILLITOP web app, stream proxy and household
+# sign-in into the running dashboard compose project, applies the sign-in
+# database tables (additive), rebuilds and health-checks it. Rolls back on
+# any failure.
 # Usage: bash install-web-app.sh <staging-dir>
 set -euo pipefail
 STAGE="${1:?staging dir}"
 die(){ echo "ERROR: $*" >&2; exit 1; }
 ok(){ echo "OK: $*"; }
-for f in server/stream-proxy.mjs server/stream-proxy.test.mjs server/index.mjs.orig server/index.mjs.new server/dvr-routes.mjs.orig server/dvr-routes.mjs.new Dockerfile.orig Dockerfile.new web-app/index.html; do
-  [[ -e "$STAGE/$f" ]] || die "staging is missing $f"
-done
+warn(){ echo "WARN: $*" >&2; }
+[[ -d "$STAGE/managed" && -d "$STAGE/added" && -f "$STAGE/web-app/index.html" ]] || die "staging is incomplete"
 command -v docker >/dev/null || die "docker not found"
 docker compose version >/dev/null 2>&1 || die "docker compose plugin not found"
 
@@ -28,43 +29,77 @@ IFS=',' read -ra cfgs <<<"$CONFIGS"
 for cfg in "${cfgs[@]}"; do [[ -f "$cfg" ]] && COMPOSE+=(-f "$cfg"); done
 cd "$DASH"
 
-# The host copies must match either the base version (first deploy) or the
-# version this script installed earlier (re-deploy).
+# Host copies of files we patch must be a version we shipped before.
 norm(){ tr -d '\r' <"$1" | sed -e '$a\'; }
-check_base(){ # host-file orig new
-  if diff -q <(norm "$1") <(norm "$2") >/dev/null || diff -q <(norm "$1") <(norm "$3") >/dev/null; then return 0; fi
-  diff <(norm "$1") <(norm "$2") | head -40 || true
-  die "host $1 matches neither the expected base nor the previously installed version. Nothing changed. Send me the diff above."
-}
-check_base server/index.mjs "$STAGE/server/index.mjs.orig" "$STAGE/server/index.mjs.new"
-check_base server/dvr-routes.mjs "$STAGE/server/dvr-routes.mjs.orig" "$STAGE/server/dvr-routes.mjs.new"
-check_base Dockerfile "$STAGE/Dockerfile.orig" "$STAGE/Dockerfile.new"
+same(){ diff -q <(norm "$1") <(norm "$2") >/dev/null; }
+while IFS= read -r -d '' new; do
+  rel="${new#"$STAGE/managed/"}"
+  [[ -f "$rel" ]] || die "host is missing $rel. Nothing changed."
+  same "$rel" "$new" && continue
+  matched=0
+  for known in "$STAGE/known/$rel".*; do
+    [[ -f "$known" ]] && same "$rel" "$known" && { matched=1; break; }
+  done
+  if [[ $matched == 0 ]]; then
+    diff <(norm "$rel") <(norm "$new") | head -40 || true
+    die "host $rel was changed by hand (it matches no version from the repo). Nothing changed. Send me the diff above."
+  fi
+done < <(find "$STAGE/managed" -type f -print0)
+ok "host files match known versions"
 
 # .env: the browser Origin must be allowed.
 PUBLIC="https://tvadmin.millitop.net"
 if [[ -f .env ]] && ! grep -E '^ALLOWED_ORIGINS=' .env | grep -q "$PUBLIC"; then
-  echo "WARN: ALLOWED_ORIGINS in .env does not include $PUBLIC - the web app's API calls would be rejected. Add it and re-run: ${COMPOSE[*]} up -d $SERVICE"
+  warn "ALLOWED_ORIGINS in .env does not include $PUBLIC - the web app's API calls would be rejected. Add it and re-run: ${COMPOSE[*]} up -d $SERVICE"
 fi
 
 BACKUP="$DASH/../millitop-dashboard-backup-web-$(date +%Y%m%d-%H%M%S).tgz"
-tar czf "$BACKUP" server Dockerfile $( [[ -d web-app ]] && echo web-app )
+tar czf "$BACKUP" server web Dockerfile $( [[ -d web-app ]] && echo web-app )
 ok "backup: $BACKUP"
 
 rollback(){
   echo "Rolling back..." >&2
+  rm -rf server/account-web
+  rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx
   tar xzf "$BACKUP" -C "$DASH"
   "${COMPOSE[@]}" build "$SERVICE" >/dev/null 2>&1 && "${COMPOSE[@]}" up -d "$SERVICE" >/dev/null 2>&1 \
     && echo "Previous version restored." >&2 || echo "Restore rebuild failed; run: ${COMPOSE[*]} up -d --build $SERVICE" >&2
 }
 
-cp "$STAGE/server/stream-proxy.mjs" "$STAGE/server/stream-proxy.test.mjs" server/
-cp "$STAGE/server/index.mjs.new" server/index.mjs
-cp "$STAGE/server/dvr-routes.mjs.new" server/dvr-routes.mjs
-cp "$STAGE/Dockerfile.new" Dockerfile
+cp -r "$STAGE/added/." .
+cp -r "$STAGE/managed/." .
 rm -rf web-app && mkdir web-app && cp -r "$STAGE/web-app/." web-app/
 ok "files installed"
 
-if ! { "${COMPOSE[@]}" build "$SERVICE" && "${COMPOSE[@]}" up -d "$SERVICE"; }; then rollback; die "build failed (proxy tests run during the build)"; fi
+# Household sign-in tables (new tables only; safe to re-run).
+envval(){ [[ -f .env ]] && grep -E "^$1=" .env | tail -1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" || true; }
+DB_HOST="$(envval DB_HOST)"; DB_NAME="$(envval DB_NAME)"; DB_NAME="${DB_NAME:-postgres}"
+SCHEMA_OK=0
+DB_CANDIDATES=()
+[[ -n "$DB_HOST" ]] && docker ps --format '{{.Names}}' | grep -qx "$DB_HOST" && DB_CANDIDATES+=("$DB_HOST")
+while read -r n; do [[ -n "$n" ]] && DB_CANDIDATES+=("$n"); done < <(docker ps --format '{{.Names}} {{.Image}}' | awk '/postgres|supabase\/postgres/ {print $1}')
+for db in "${DB_CANDIDATES[@]}"; do
+  for user in postgres supabase_admin; do
+    has="$(docker exec -u postgres "$db" psql -U "$user" -d "$DB_NAME" -tAc "select to_regclass('millitop_tv.households') is not null" 2>/dev/null || true)"
+    [[ "$has" == "t" ]] || continue
+    owner="$(docker exec -u postgres "$db" psql -U "$user" -d "$DB_NAME" -tAc "select tableowner from pg_tables where schemaname='millitop_tv' and tablename='households'")"
+    if { [[ -n "$owner" && "$owner" != "$user" ]] && echo "SET ROLE \"$owner\";"; cat server/account-schema.sql; } \
+      | docker exec -i -u postgres "$db" psql -q -U "$user" -d "$DB_NAME" -v ON_ERROR_STOP=1 >/dev/null 2>/tmp/mtv-account-psql.err; then
+      ok "sign-in tables ready in $db (db $DB_NAME, as $user${owner:+, owner $owner})"
+      SCHEMA_OK=1
+    else
+      cat /tmp/mtv-account-psql.err >&2
+      rollback; die "sign-in tables could not be created in $db"
+    fi
+    break 2
+  done
+done
+if [[ $SCHEMA_OK == 0 ]]; then
+  warn "No local Postgres container with millitop_tv was found. Run server/account-schema.sql as the database owner."
+  warn "Until then the app keeps using pairing codes and shows no email sign-in errors."
+fi
+
+if ! { "${COMPOSE[@]}" build "$SERVICE" && "${COMPOSE[@]}" up -d "$SERVICE"; }; then rollback; die "build failed (tests run during the build)"; fi
 NEW="$("${COMPOSE[@]}" ps -q "$SERVICE" | head -1)"
 for i in $(seq 1 30); do
   if docker exec "$NEW" node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then ok "dashboard healthy"; break; fi
@@ -72,4 +107,12 @@ for i in $(seq 1 30); do
   sleep 2
 done
 docker exec "$NEW" node -e "fetch('http://127.0.0.1:3000/app/').then(r=>{console.log('/app/ status',r.status);process.exit(r.ok?0:1)})" || { rollback; die "/app/ not served"; }
-ok "web app live at $PUBLIC/app/"
+docker exec "$NEW" node -e "fetch('http://127.0.0.1:3000/join/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" || { rollback; die "/join/ not served"; }
+ok "web app live at $PUBLIC/app/ ; invite page at $PUBLIC/join"
+
+if docker exec "$NEW" sh -c 'test -s /run/secrets/supabase_service_role_key || test -n "$SUPABASE_SERVICE_ROLE_KEY"'; then
+  ok "Supabase service role key found"
+else
+  warn "Supabase service role key not found. Sign-in works, but invitees must confirm their email and password resets are off."
+  warn "Add it as the compose secret supabase_service_role_key (see the deploy notes), then: ${COMPOSE[*]} up -d $SERVICE"
+fi

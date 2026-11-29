@@ -12,6 +12,7 @@ import 'screens/home/home_search_hero.dart';
 import 'screens/home/home_welcome_bar.dart';
 import 'screens/home/home_picks_row.dart';
 import 'services/preview_playback.dart';
+import 'screens/household_logins_card.dart';
 import 'screens/live_tv_media_screen.dart';
 import 'widgets/launcher_sidebar.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -2533,10 +2534,16 @@ class _LauncherState extends State<Launcher>
 
   Widget updates() => MessageInbox(profileId: widget.profileId);
 
-  Widget account() => CustomerAccountPanel(
-    profileId: widget.profileId,
-    controller: _billingController,
-    enableBillNoticeModal: false,
+  Widget account() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      CustomerAccountPanel(
+        profileId: widget.profileId,
+        controller: _billingController,
+        enableBillNoticeModal: false,
+      ),
+      const HouseholdLoginsCard(),
+    ],
   );
 
   void _openSettings() {

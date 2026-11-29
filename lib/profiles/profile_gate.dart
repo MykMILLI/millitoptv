@@ -12,6 +12,7 @@ import '../services/live_tv_control.dart';
 import '../services/live_tv_source.dart';
 import '../theme/millitop_visual_theme.dart';
 import 'household_store.dart';
+import 'sign_in_view.dart';
 
 class ProfileGate extends StatefulWidget {
   final Widget Function(HouseholdProfile profile) builder;
@@ -522,7 +523,7 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
     );
   }
 
-  Widget _pairingView() {
+  Widget _pairingView({VoidCallback? onBack}) {
     final width = MediaQuery.sizeOf(context).width;
     final compact = width < 700;
     final tokens = context.millitopTheme;
@@ -603,6 +604,12 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
                           onPressed: pairing ? null : disconnect,
                           child: const Text('Disconnect and pair again'),
                         ),
+                      if (onBack != null)
+                        TextButton(
+                          key: const ValueKey('pairing-back-to-sign-in'),
+                          onPressed: pairing ? null : onBack,
+                          child: const Text('Sign in with email instead'),
+                        ),
                     ],
                   ),
                   if (pairingError != null) ...[
@@ -661,7 +668,16 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
           }
 
           if (!connection.isEnrolled || connection.isSuspended) {
-            return _pairingView();
+            return SignInView(
+              address: address,
+              onSignedIn: () async {
+                if (connection.isSuspended) return;
+                initialization = load();
+                await initialization;
+                if (mounted) setState(() {});
+              },
+              pairingView: (back) => _pairingView(onBack: back),
+            );
           }
 
           return Center(

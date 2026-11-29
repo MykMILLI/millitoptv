@@ -1,5 +1,6 @@
 # Run from the repo root on Windows AFTER `flutter build web` + copy to tmp_remote_dashboard\web-app.
-# Stages the web app + stream proxy and installs them on the host via SSH.
+# Stages the web app, the dashboard server files it depends on (stream proxy,
+# household sign-in) and installs them on the host via SSH.
 param([string]$ServerAlias = 'millitop-host', [string]$BaseRef = 'master')
 $ErrorActionPreference = 'Stop'
 if ($ServerAlias -notmatch '^[a-zA-Z0-9._-]+$') { throw 'Unexpected SSH alias.' }
@@ -7,20 +8,54 @@ $root = (Get-Location).Path
 $dash = Join-Path $root 'tmp_remote_dashboard'
 if (-not (Test-Path (Join-Path $dash 'web-app\index.html'))) { throw 'web-app\index.html missing - build and copy build\web first.' }
 $stage = Join-Path $env:TEMP ('mtv-web-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path "$stage\server" | Out-Null
-function Write-Lf($path, $text) { [IO.File]::WriteAllText($path, ($text -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding($false))) }
+New-Item -ItemType Directory -Path $stage | Out-Null
+function Write-Lf($path, $text) {
+  New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+  [IO.File]::WriteAllText($path, ($text -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding($false)))
+}
 function Read-Utf8($path) { [IO.File]::ReadAllText($path, (New-Object Text.UTF8Encoding($false))) }
-function Git-Raw($ref, $dest) { cmd /c "git show ${ref} > `"$dest`""; if ($LASTEXITCODE -ne 0) { throw "git show $ref failed" } }
+function Git-Text($ref, $path) {
+  $tmp = [IO.Path]::GetTempFileName()
+  cmd /c "git show ${ref}:$path > `"$tmp`" 2>nul"
+  $ok = $LASTEXITCODE -eq 0
+  $text = if ($ok) { Read-Utf8 $tmp } else { $null }
+  Remove-Item $tmp -ErrorAction SilentlyContinue
+  return $text
+}
+
+# Files that already exist on the host: installed only when the host copy is
+# one we shipped before (any version in this repo's history), never over
+# someone's hand edits.
+$managed = @('server/index.mjs', 'server/dvr-routes.mjs', 'Dockerfile', 'web/main.jsx')
+# Files owned by this deploy: copied as they are.
+$added = @(
+  'server/stream-proxy.mjs', 'server/stream-proxy.test.mjs',
+  'server/account-routes.mjs', 'server/account-mailer.mjs', 'server/account-routes.test.mjs', 'server/account-schema.sql',
+  'server/account-web/index.html', 'server/account-web/join.js', 'server/account-web/join.css',
+  'web/HouseholdLoginsPanel.jsx'
+)
+
+foreach ($f in $managed) {
+  Write-Lf "$stage\managed\$f" (Read-Utf8 (Join-Path $dash $f))
+  $repoPath = "tmp_remote_dashboard/$f"
+  $refs = @($BaseRef) + @(git log -n 60 --format=%H -- $repoPath)
+  $seen = @{}
+  $i = 0
+  foreach ($ref in $refs) {
+    $text = Git-Text $ref $repoPath
+    if ($null -eq $text) { continue }
+    $key = ($text -replace "`r`n", "`n")
+    if ($seen.ContainsKey($key)) { continue }
+    $seen[$key] = $true
+    Write-Lf "$stage\known\$f.$i" $text
+    $i++
+  }
+}
+foreach ($f in $added) { Write-Lf "$stage\added\$f" (Read-Utf8 (Join-Path $dash $f)) }
 Write-Lf "$stage\install-web-app.sh" (Read-Utf8 (Join-Path $root 'tools\web-deploy\install-web-app.sh'))
-foreach ($f in 'stream-proxy.mjs', 'stream-proxy.test.mjs') { Write-Lf "$stage\server\$f" (Read-Utf8 (Join-Path $dash "server\$f")) }
-Write-Lf "$stage\server\index.mjs.new" (Read-Utf8 (Join-Path $dash 'server\index.mjs'))
-Write-Lf "$stage\Dockerfile.new" (Read-Utf8 (Join-Path $dash 'Dockerfile'))
-Git-Raw "${BaseRef}:tmp_remote_dashboard/server/index.mjs" "$stage\server\index.mjs.orig"
-Git-Raw "${BaseRef}:tmp_remote_dashboard/Dockerfile" "$stage\Dockerfile.orig"
-Write-Lf "$stage\server\dvr-routes.mjs.new" (Read-Utf8 (Join-Path $dash 'server\dvr-routes.mjs'))
-Git-Raw "${BaseRef}:tmp_remote_dashboard/server/dvr-routes.mjs" "$stage\server\dvr-routes.mjs.orig"
 Copy-Item -Recurse (Join-Path $dash 'web-app') "$stage\web-app"
 Remove-Item "$stage\web-app\README.md" -ErrorAction SilentlyContinue
+
 $tar = Join-Path $env:TEMP 'mtv-web-app.tgz'
 tar -czf $tar -C $stage .
 if ($LASTEXITCODE -ne 0) { throw 'tar failed' }

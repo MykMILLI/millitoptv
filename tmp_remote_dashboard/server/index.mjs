@@ -15,6 +15,8 @@ import { PgDvrStore } from './dvr-store.mjs';
 import { registerAiRoutes } from './ai-routes.mjs';
 import { ProxySessionSigner, registerStreamProxyRoutes } from './stream-proxy.mjs';
 import { registerTelemetryRoutes } from './telemetry-routes.mjs';
+import { registerAccountRoutes, serviceRoleKey } from './account-routes.mjs';
+import { AccountMailer, AccountSettings, SettingsSealer, loadMasterSecret as loadAccountSecret } from './account-mailer.mjs';
 import { PgTelemetryStore } from './telemetry-store.mjs';
 import express from 'express';
 import helmet from 'helmet';
@@ -315,6 +317,28 @@ app.post('/api/admin/households', async (req, res, next) => {
 });
 
 registerDeviceRoutes(app, pool);
+
+// Email + password sign-in for households (pairing codes keep working).
+let accountAdmin;
+const accountSettings = new AccountSettings(pool, new SettingsSealer(loadAccountSecret()));
+registerAccountRoutes(app, pool, {
+  authClient,
+  adminClient: () => {
+    if (accountAdmin === undefined) {
+      const key = serviceRoleKey();
+      accountAdmin = key
+        ? createClient(supabaseUrl, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })
+        : null;
+      if (!key) console.warn('Supabase service role key not configured: invites use sign-up and password resets are off.');
+    }
+    return accountAdmin;
+  },
+  mailer: new AccountMailer({ loadSmtp: () => accountSettings.smtp() }),
+  settings: accountSettings,
+  limiter: rateLimit,
+  publicOrigin: process.env.PUBLIC_ORIGIN ?? 'https://tvadmin.millitop.net'
+});
+app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0 }));
 registerLiveTvRoutes(
   app,
   pool,
