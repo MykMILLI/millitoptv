@@ -249,12 +249,21 @@ const mavaeManual = <MavaeManualTopic>[
   MavaeManualTopic(
     id: 'connection',
     title: 'Signing in & connection',
-    keywords: ['connected', 'disconnected', 'pair', 'pairing', 'pairing code', 'offline', 'internet', 'connection', 'sign in', 'log in', 'login', 'sign out', 'log out', 'password', 'forgot password', 'invite', 'new device', 'account owner'],
+    keywords: ['connected', 'disconnected', 'pair', 'pairing', 'pairing code', 'offline', 'internet', 'connection', 'sign in', 'log in', 'login', 'sign out', 'log out', 'password', 'forgot password', 'new device'],
     answer:
         'On a new device, sign in with your email and password, then pick your profile. That adds the device to your household automatically; there are no pairing codes. '
         'Forgot your password? Choose Forgot password? on the sign-in screen and we will email you a link. '
         "Don't have a login yet? Ask your household's account owner to invite you from Account > Household logins. "
         'The Connected/Disconnected button at the bottom shows whether this device is online and who is signed in; select it to sign out.',
+  ),
+  MavaeManualTopic(
+    id: 'logins',
+    title: 'Adding people to your account',
+    keywords: ['add user', 'add users', 'add a user', 'add someone', 'add people', 'add a person', 'new user', 'invite', 'invite someone', 'household logins', 'account owner', 'members', 'share my account', 'share account', 'remove user', 'remove someone', 'family members', 'who can sign in'],
+    answer:
+        'Your household works like a Netflix account. The account owner opens Account, scrolls to Household logins and uses Invite someone, or just tells me “invite” and their email. '
+        'They get an email, choose a password and can sign in on any TV, PC or phone with the same profiles; only the owner sees billing. '
+        'Send again resends an expired invite, and Remove signs that person out of their devices.',
   ),
   MavaeManualTopic(
     id: 'apps',

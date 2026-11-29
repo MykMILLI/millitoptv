@@ -32,6 +32,12 @@ typedef LiveTvPlaylistLoader = Future<LiveTvPlaylist> Function(LiveTvSource);
 typedef SportsLookupSender =
     Future<Map<String, dynamic>> Function(Map<String, dynamic> payload);
 
+/// Household logins for this device: account details (members when the
+/// device is signed in as the owner) and sending an invite.
+typedef HouseholdAccountLoader = Future<Map<String, dynamic>> Function();
+typedef HouseholdInviter =
+    Future<Map<String, dynamic>> Function(String email, {String? name});
+
 /// Schedules a DVR recording (arguments of a confirmed record_program
 /// proposal plus the connection it was proposed on).
 typedef DvrScheduler =
@@ -62,7 +68,13 @@ class MavaeAgentService implements AiService {
     SportsLookupSender? sportsSend,
     MavaeGameFinder? gameFinder,
     DvrScheduler? dvrScheduler,
+    HouseholdAccountLoader? householdAccount,
+    HouseholdInviter? householdInviter,
   }) : _planSend = planSend,
+       _householdAccount =
+           householdAccount ?? DeviceConnection.instance.account,
+       _householdInviter =
+           householdInviter ?? DeviceConnection.instance.inviteMember,
        _dvrScheduler = dvrScheduler ?? _defaultDvrScheduler,
        _gameFinderOverride = gameFinder,
        _chat = chat ?? BackendAiService.pairedDevice(),
@@ -97,6 +109,117 @@ class MavaeAgentService implements AiService {
   final SportsLookupSender? _sportsSend;
   final MavaeGameFinder? _gameFinderOverride;
   final DvrScheduler _dvrScheduler;
+  final HouseholdAccountLoader _householdAccount;
+  final HouseholdInviter _householdInviter;
+
+  static const inviteMemberTool = 'invite_household_member';
+  static final _emailPattern = RegExp(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}');
+
+  /// "Invite jane@x.com", "add bob@x.com to my account", "who's on my
+  /// account?". How-to questions go to the manual instead.
+  Future<AiReply?> _householdReply(String userText, String key) async {
+    final lowered = userText.toLowerCase();
+    final email = _emailPattern.firstMatch(userText)?.group(0);
+    final wantsInvite = email != null &&
+        RegExp(r'\b(add|invite|share|give|send|let)\b').hasMatch(lowered);
+    final aboutAccount = RegExp(r'\b(account|household|logins?|sign in|log in|access)\b').hasMatch(lowered);
+    final wantsList = aboutAccount && RegExp(
+      r"\b(who('s| is| has)? (on|in|can (sign|log) in|has access)|list (the )?(users|members|people)|(users|members|people) (on|in) (my|our|the) account)",
+    ).hasMatch(lowered);
+    if (!wantsInvite && !wantsList) return null;
+
+    Map<String, dynamic> account;
+    try {
+      account = await _householdAccount();
+    } catch (_) {
+      return const AiReply(
+        text: "I can't reach your household account right now. Check that this "
+            'device is online and signed in, then ask me again.',
+      );
+    }
+    final member = account['member'] is Map
+        ? Map<String, dynamic>.from(account['member'] as Map)
+        : null;
+    final household = account['household'] is Map
+        ? '${(account['household'] as Map)['name'] ?? 'your household'}'
+        : 'your household';
+    if (member == null) {
+      return const AiReply(
+        text: "This device was connected before email sign-in, so I can't tell "
+            'who you are. Open More → This device (or the Connected button), sign '
+            'out, and sign in with the account owner’s email. Then ask me again.',
+      );
+    }
+    final owner = member['role'] == 'owner';
+
+    if (wantsList) {
+      if (!owner) {
+        return AiReply(
+          text: 'You’re signed in as ${member['email']}, a member of $household. '
+              'Only the account owner can see and manage everyone who signs in.',
+        );
+      }
+      final people = account['members'] is List
+          ? [for (final m in account['members'] as List) if (m is Map) m]
+          : const <Map>[];
+      if (people.isEmpty) {
+        return AiReply(text: 'Nobody else can sign in to $household yet. Say “invite” and their email to add someone.');
+      }
+      final lines = [
+        'People who can sign in to $household:',
+        for (final m in people)
+          '• ${m['name'] != null ? '${m['name']} · ' : ''}${m['email']} — '
+              '${m['role'] == 'owner' ? 'account owner' : switch (m['status']) {
+                  'active' => 'signed up',
+                  'invited' => 'invite sent',
+                  _ => 'invite expired',
+                }}',
+        'To add someone, say “invite” and their email. To remove someone, use Account → Household logins.',
+      ];
+      return AiReply(text: lines.join('\n'));
+    }
+
+    if (!owner) {
+      return const AiReply(
+        text: 'Only the account owner can invite people. Ask them to invite this '
+            'email from Account → Household logins, or to ask me.',
+      );
+    }
+    final address = email!.toLowerCase();
+    return AiReply(
+      text: 'I can invite $address to $household. They’ll get an email to choose a '
+          'password, then they can sign in on any TV, PC or phone and see '
+          'everything except billing. Shall I send it?',
+      proposal: AiActionProposal(
+        tool: inviteMemberTool,
+        arguments: {'email': address},
+        summary: 'Invite $address to $household. They can sign in on any device '
+            'and see everything except billing.',
+        connectionKey: key,
+        stateKey: 'household',
+      ),
+    );
+  }
+
+  Future<String> _executeInvite(AiActionProposal proposal) async {
+    if (_consumed.contains(proposal) ||
+        DateTime.now().difference(proposal.createdAt) >
+            const Duration(minutes: 30) ||
+        DeviceConnection.instance.connectionKey != proposal.connectionKey) {
+      throw StateError('That offer expired or was already used. Ask again.');
+    }
+    _consumed.add(proposal);
+    final email = proposal.arguments['email'] as String;
+    final result = await _householdInviter(email);
+    if (result['emailSent'] == true) {
+      return 'Done — I sent an invite to $email. Once they choose a password '
+          'they can sign in on any device. You’ll see them under Account → '
+          'Household logins.';
+    }
+    final link = result['inviteUrl'];
+    return 'I added $email, but the email didn’t go out. Send them this link '
+        'instead (it works once, for 7 days): $link';
+  }
 
   static Future<void> _defaultDvrScheduler(
     int profileId,
@@ -298,6 +421,10 @@ class MavaeAgentService implements AiService {
         text:
             'Done. I cleared your saved channel preferences for this profile. I will ask again when there are multiple channel matches.',
       );
+    }
+    final householdAnswer = await _householdReply(userText, key);
+    if (householdAnswer != null) {
+      return householdAnswer;
     }
     final help = _helpReply(userText);
     if (help != null) {
@@ -1694,6 +1821,9 @@ class MavaeAgentService implements AiService {
   Future<String> executeConfirmed(AiActionProposal proposal) async {
     if (proposal.tool == recordProgramTool) {
       return _executeRecording(proposal);
+    }
+    if (proposal.tool == inviteMemberTool) {
+      return _executeInvite(proposal);
     }
     if (_executing ||
         _consumed.contains(proposal) ||
