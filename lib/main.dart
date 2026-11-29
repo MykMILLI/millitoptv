@@ -3310,7 +3310,7 @@ class _LauncherState extends State<Launcher>
                           16,
                         ),
                   child: touchShell
-                      ? _mobileShell(mobileLayout!, pageBody)
+                      ? _mobileShell(mobileLayout, pageBody)
                       : _withSidebar(
                     compact,
                     Column(
