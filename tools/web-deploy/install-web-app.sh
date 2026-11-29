@@ -60,7 +60,7 @@ ok "backup: $BACKUP"
 rollback(){
   echo "Rolling back..." >&2
   rm -rf server/account-web
-  rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx web/PlaybackDiagnosticsPanel.jsx server/playback-diagnostics-routes.mjs
+  rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx web/PlaybackDiagnosticsPanel.jsx server/playback-diagnostics-routes.mjs server/hub-mavae-routes.mjs server/hub-mavae-routes.test.mjs
   tar xzf "$BACKUP" -C "$DASH"
   "${COMPOSE[@]}" build "$SERVICE" >/dev/null 2>&1 && "${COMPOSE[@]}" up -d "$SERVICE" >/dev/null 2>&1 \
     && echo "Previous version restored." >&2 || echo "Restore rebuild failed; run: ${COMPOSE[*]} up -d --build $SERVICE" >&2
@@ -126,6 +126,11 @@ if command -v curl >/dev/null && command -v sha256sum >/dev/null; then
   fi
 fi
 
+if docker exec "$NEW" sh -c 'test -s /run/secrets/homehub_bridge_key || test -n "$HOMEHUB_BRIDGE_KEY"'; then
+  ok "Home Hub bridge key found (Mavae in Home Hub)"
+else
+  warn "Home Hub bridge key not found: Mavae in Home Hub will say she is not set up. Save the same key as secrets/homehub_bridge_key here and in Home Hub's .env (MILLITOP_BRIDGE_KEY)."
+fi
 if docker exec "$NEW" sh -c 'test -s /run/secrets/supabase_service_role_key || test -n "$SUPABASE_SERVICE_ROLE_KEY"'; then
   ok "Supabase service role key found"
 else

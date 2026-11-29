@@ -113,12 +113,13 @@ function fakePool(state) {
   return { query: run, connect: async () => ({ query: run, release() {} }) };
 }
 
-async function withServer(state, auth, fn) {
+async function withServer(state, auth, fn, extra = {}) {
   const app = express();
   app.use(express.json());
   registerAccountRoutes(app, fakePool(state), {
-    authClient: () => ({ auth: { signInWithPassword: auth } }),
-    adminClient: () => null,
+    authClient: () => ({ auth: { signInWithPassword: auth, verifyOtp: extra.verifyOtp } }),
+    adminClient: () => extra.admin ?? null,
+    homeHubUrl: 'https://hub.example',
     mailer: { send: async () => ({ delivered: false, error: 'off' }), configured: async () => false, describe: async () => null },
     settings: { read: async () => ({ value: null }) },
     limiter: () => (req, res, next) => next(),
@@ -199,4 +200,36 @@ test('only the owner can manage members', async () => {
     assert.equal(response.status, 403);
     assert.match((await response.json()).error, /Only the household owner/);
   });
+});
+
+test('Go to Home Hub hands over a one-time Supabase link for the signed-in person', async () => {
+  const state = newState();
+  const admin = { auth: { admin: { generateLink: async ({ type, email }) => {
+    assert.equal(type, 'magiclink');
+    assert.equal(email, 'ana@x.co');
+    return { data: { properties: { hashed_token: 'abcdefghijklmnopqrstuvwx' } }, error: null };
+  } } } };
+  await withServer(state, async () => ({ data: { user: { id: 'user-1' } }, error: null }), async base => {
+    const { deviceToken } = await (await post(`${base}/api/device/sign-in`, { email: 'ana@x.co', password: 'secret123' })).json();
+    const reply = await (await post(`${base}/api/device/homehub/handoff`, { page: '/calendar' }, { authorization: `Bearer ${deviceToken}` })).json();
+    assert.equal(reply.signedIn, true);
+    assert.equal(reply.url, 'https://hub.example/auth/handoff#token_hash=abcdefghijklmnopqrstuvwx&next=%2Fcalendar');
+    assert.ok(state.audit.includes('homehub.handoff'));
+  }, { admin });
+});
+
+test('a one-time link from Home Hub signs this device in', async () => {
+  const state = newState();
+  await withServer(state, async () => ({ data: {}, error: { code: 'x' } }), async base => {
+    const bad = await post(`${base}/api/account/sso`, { tokenHash: 'short' });
+    assert.equal(bad.status, 400);
+    const ok = await post(`${base}/api/account/sso`, { tokenHash: 'abcdefghijklmnopqrstuvwx', deviceName: 'Web browser' });
+    assert.equal(ok.status, 201);
+    const body = await ok.json();
+    assert.equal(body.member.role, 'owner');
+    assert.equal(body.deviceName, "Ana's Web browser");
+  }, { verifyOtp: async ({ type, token_hash }) => {
+    assert.equal(type, 'magiclink');
+    return { data: { user: { id: 'user-1', email: 'Ana@x.co' } }, error: null };
+  } });
 });

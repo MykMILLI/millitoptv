@@ -32,7 +32,8 @@ $added = @(
   'server/stream-proxy.mjs', 'server/stream-proxy.test.mjs',
   'server/account-routes.mjs', 'server/account-mailer.mjs', 'server/account-routes.test.mjs', 'server/account-schema.sql',
   'server/account-web/index.html', 'server/account-web/join.js', 'server/account-web/join.css',
-  'web/HouseholdLoginsPanel.jsx', 'web/PlaybackDiagnosticsPanel.jsx', 'server/playback-diagnostics-routes.mjs'
+  'web/HouseholdLoginsPanel.jsx', 'web/PlaybackDiagnosticsPanel.jsx', 'server/playback-diagnostics-routes.mjs',
+  'server/hub-mavae-routes.mjs', 'server/hub-mavae-routes.test.mjs'
 )
 
 foreach ($f in $managed) {

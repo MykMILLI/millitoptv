@@ -75,8 +75,10 @@ export function registerAccountRoutes(app, pool, {
   settings,
   limiter,
   publicOrigin = 'https://tvadmin.millitop.net',
+  homeHubUrl = 'https://hub.millitop.net',
   log = console
 }) {
+  const hub = String(homeHubUrl).replace(/\/+$/, '');
   const origin = String(publicOrigin).replace(/\/+$/, '');
   const appUrl = `${origin}/app/`;
   let schemaReady = false;
@@ -342,21 +344,10 @@ export function registerAccountRoutes(app, pool, {
     return member;
   }
 
-  // ------------------------------------------------------------ sign-in
-  app.post('/api/device/sign-in', limits.signIn, wrap(async (req, res) => {
-    const email = normalizeEmail(req.body?.email);
-    const password = req.body?.password;
-    if (typeof password !== 'string' || !password || password.length > 4096) {
-      throw new AccountError(400, 'Enter your email and password.');
-    }
-    const { data, error } = await authClient().auth.signInWithPassword({ email, password });
-    if (error || !data?.user) {
-      if (String(error?.code ?? '') === 'email_not_confirmed') {
-        throw new AccountError(401, 'Confirm your email first, then sign in.');
-      }
-      throw new AccountError(401, 'That email and password did not match. Check them and try again.');
-    }
-
+  /// Issues a device credential for a Supabase user who belongs to a
+  /// household (sign-in with password, or a one-time link from Home Hub).
+  async function issueDeviceForUser(req, res, user, email) {
+    const data = { user };
     const memberships = await pool.query(
       `SELECT m.id, m.household_id, m.role, m.display_name, h.name AS household_name
        FROM millitop_tv.household_members m
@@ -402,6 +393,72 @@ export function registerAccountRoutes(app, pool, {
       heartbeatIntervalSeconds: 30,
       member: { email, name: chosen.display_name, role: chosen.role }
     });
+  }
+
+  // ------------------------------------------------------------ sign-in
+  app.post('/api/device/sign-in', limits.signIn, wrap(async (req, res) => {
+    const email = normalizeEmail(req.body?.email);
+    const password = req.body?.password;
+    if (typeof password !== 'string' || !password || password.length > 4096) {
+      throw new AccountError(400, 'Enter your email and password.');
+    }
+    const { data, error } = await authClient().auth.signInWithPassword({ email, password });
+    if (error || !data?.user) {
+      if (String(error?.code ?? '') === 'email_not_confirmed') {
+        throw new AccountError(401, 'Confirm your email first, then sign in.');
+      }
+      throw new AccountError(401, 'That email and password did not match. Check them and try again.');
+    }
+
+    return issueDeviceForUser(req, res, data.user, email);
+  }));
+
+  // ------------------------------------------------------------ Home Hub
+  // Both apps sign people in with the same Supabase accounts. A one-time
+  // Supabase sign-in link (token hash only, never a password or session)
+  // carries the person across:
+  //   MILLITOP -> Home Hub: /api/device/homehub/handoff, Home Hub redeems it.
+  //   Home Hub -> MILLITOP: Home Hub makes one; /api/account/sso redeems it.
+  async function oneTimeLink(email) {
+    const admin = adminClient();
+    if (!admin) return null;
+    const { data, error } = await admin.auth.admin.generateLink({ type: 'magiclink', email });
+    const hash = data?.properties?.hashed_token;
+    if (error || typeof hash !== 'string' || !hash) {
+      log.warn?.(`Home Hub link could not be made: ${error?.message ?? 'no token'}`);
+      return null;
+    }
+    return hash;
+  }
+
+  app.post('/api/device/homehub/handoff', limits.device, wrap(async (req, res) => {
+    const device = await authenticateDevice(req);
+    const page = typeof req.body?.page === 'string' && /^\/[A-Za-z0-9/_-]{0,80}$/.test(req.body.page)
+      ? req.body.page
+      : '/';
+    const plain = `${hub}${page}`;
+    if (!device.member_id || !device.email) {
+      return res.json({ url: plain, signedIn: false, reason: 'This device is not signed in with an email.' });
+    }
+    const hash = await oneTimeLink(device.email);
+    if (!hash) return res.json({ url: plain, signedIn: false, reason: 'One-time sign-in is not available right now.' });
+    await audit(pool, { deviceId: device.device_id, action: 'homehub.handoff', type: 'device', id: device.device_id });
+    res.json({
+      url: `${hub}/auth/handoff#token_hash=${encodeURIComponent(hash)}&next=${encodeURIComponent(page)}`,
+      signedIn: true
+    });
+  }));
+
+  app.post('/api/account/sso', limits.signIn, wrap(async (req, res) => {
+    const tokenHash = req.body?.tokenHash;
+    if (typeof tokenHash !== 'string' || !/^[A-Za-z0-9_-]{16,200}$/.test(tokenHash)) {
+      throw new AccountError(400, 'That sign-in link is not valid. Sign in with your email and password.');
+    }
+    const { data, error } = await authClient().auth.verifyOtp({ type: 'magiclink', token_hash: tokenHash });
+    if (error || !data?.user?.email) {
+      throw new AccountError(401, 'That sign-in link has expired or was already used. Sign in with your email and password.');
+    }
+    return issueDeviceForUser(req, res, data.user, String(data.user.email).toLowerCase());
   }));
 
   app.post('/api/account/password-reset', limits.reset, wrap(async (req, res) => {

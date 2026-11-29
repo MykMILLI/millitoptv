@@ -17,6 +17,7 @@ import { ProxySessionSigner, registerStreamProxyRoutes } from './stream-proxy.mj
 import { registerTelemetryRoutes } from './telemetry-routes.mjs';
 import { registerAccountRoutes, serviceRoleKey } from './account-routes.mjs';
 import { registerPlaybackDiagnosticsRoutes } from './playback-diagnostics-routes.mjs';
+import { registerHubMavaeRoutes } from './hub-mavae-routes.mjs';
 import { AccountMailer, AccountSettings, SettingsSealer, loadMasterSecret as loadAccountSecret, smtpFromFile } from './account-mailer.mjs';
 import { PgTelemetryStore } from './telemetry-store.mjs';
 import express from 'express';
@@ -338,9 +339,12 @@ registerAccountRoutes(app, pool, {
   mailer: new AccountMailer({ loadSmtp: async () => smtpFromFile() ?? accountSettings.smtp().catch(() => null) }),
   settings: accountSettings,
   limiter: rateLimit,
-  publicOrigin: process.env.PUBLIC_ORIGIN ?? 'https://tvadmin.millitop.net'
+  publicOrigin: process.env.PUBLIC_ORIGIN ?? 'https://tvadmin.millitop.net',
+  homeHubUrl: process.env.HOMEHUB_PUBLIC_URL ?? 'https://hub.millitop.net'
 });
 registerPlaybackDiagnosticsRoutes(app, pool);
+// Mavae for MILLITOP Home Hub (Home Hub's server calls this with a shared key).
+registerHubMavaeRoutes(app, { limiter: rateLimit });
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
 registerLiveTvRoutes(
   app,
