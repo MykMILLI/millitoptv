@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../services/device_connection.dart';
 import '../services/live_tv_epg.dart';
 import '../services/live_tv_now_playing.dart';
+import 'home/home_continue_card.dart';
 import '../services/live_tv_control.dart';
 import '../services/live_tv_playlist.dart';
 import '../services/live_tv_source.dart';
@@ -462,92 +463,6 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     } catch (_) {}
   }
 
-  Widget _continueWatchingPanel() {
-    final recent = recentLiveTv.first;
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final cardWidth = screenWidth < 700 ? double.infinity : 554.0;
-    return SizedBox(
-      width: cardWidth,
-      child: _HoverCardLift(
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    FadeTransition(
-                      opacity: livePulse,
-                      child: const Icon(
-                        Icons.fiber_manual_record,
-                        color: Colors.redAccent,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'Live · Continue Watching',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      tooltip: 'Remove from continue watching',
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: () => unawaited(_removeRecentLiveTv(recent)),
-                    ),
-                    Text(
-                      recent.sourceName,
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  recent.channelName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                if (recentNowProgram != null)
-                  Text(
-                    'Now · ${_clockText(recentNowProgram!.start)} - ${_clockText(recentNowProgram!.end)} · ${recentNowProgram!.title}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white70),
-                  )
-                else
-                  const Text(
-                    'No guide info for this channel right now.',
-                    style: TextStyle(color: Colors.white70),
-                  ),
-                if (recentNextProgram != null)
-                  Text(
-                    'Next · ${_clockText(recentNextProgram!.start)} - ${_clockText(recentNextProgram!.end)} · ${recentNextProgram!.title}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white60),
-                  ),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: _openRecentLiveTv,
-                  icon: const Icon(Icons.play_arrow),
-                  label: const Text('Resume channel'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Future<void> _openRecentMusic() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
@@ -556,252 +471,6 @@ class _HomeAppTilesState extends State<HomeAppTiles>
       ),
     );
     await _load();
-  }
-
-  String _podcastTime(Duration value) =>
-      '${value.inMinutes}:${(value.inSeconds % 60).toString().padLeft(2, '0')}';
-
-  Widget _continueListeningPodcastsPanel() => SizedBox(
-    width: MediaQuery.sizeOf(context).width < 700 ? double.infinity : 554,
-    child: _HoverCardLift(
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: AnimatedBuilder(
-            animation: podcastPlayback,
-            builder: (context, _) => Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Podcasts · Continue Listening',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                ),
-                for (final entry in recentPodcasts)
-                  Builder(
-                    builder: (context) {
-                      final active =
-                          podcastPlayback.profileId == widget.profileId &&
-                          podcastPlayback.active?.key == entry.episode.key;
-                      final position = active
-                          ? podcastPlayback.position
-                          : entry.position;
-                      final duration =
-                          active && podcastPlayback.duration > Duration.zero
-                          ? podcastPlayback.duration
-                          : entry.duration;
-                      final progress = duration > Duration.zero
-                          ? (position.inMilliseconds / duration.inMilliseconds)
-                                .clamp(0.0, 1.0)
-                          : null;
-                      return Padding(
-                        padding: const EdgeInsets.only(top: 14),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SizedBox(
-                              width: 44,
-                              height: 44,
-                              child: entry.episode.artwork.isEmpty
-                                  ? Icon(
-                                      entry.episode.video
-                                          ? Icons.videocam
-                                          : Icons.headphones,
-                                    )
-                                  : ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Image.network(
-                                        entry.episode.artwork,
-                                        fit: BoxFit.cover,
-                                        errorBuilder: (_, __, ___) =>
-                                            const Icon(Icons.podcasts),
-                                      ),
-                                    ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    entry.episode.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    entry.episode.show.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: context.millitopTheme.mutedColor,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  if (progress != null) ...[
-                                    LinearProgressIndicator(value: progress),
-                                    const SizedBox(height: 6),
-                                  ],
-                                  Text(
-                                    duration > Duration.zero
-                                        ? '${_podcastTime(position)} / ${_podcastTime(duration)}'
-                                        : '${_podcastTime(position)} listened',
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Resume ${entry.episode.title}',
-                              icon: const Icon(Icons.play_arrow_rounded),
-                              onPressed: () =>
-                                  unawaited(_openPodcasts(entry.episode)),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-
-  Widget _continueListeningMusicPanel() {
-    final accent = context.millitopTheme.accentColor;
-    final track = recentMusicTrack;
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final cardWidth = screenWidth < 700 ? double.infinity : 554.0;
-    if (!recentMusicAvailable || track == null) {
-      return const SizedBox.shrink();
-    }
-    final minutes = recentMusicPosition.inMinutes;
-    final seconds = (recentMusicPosition.inSeconds % 60).toString().padLeft(
-      2,
-      '0',
-    );
-    final positionLabel = '$minutes:$seconds';
-    return SizedBox(
-      width: cardWidth,
-      child: _HoverCardLift(
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Music · Continue Listening',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            track.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 28,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            track.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white70),
-                          ),
-                          Text(
-                            track.album,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white60),
-                          ),
-                          if (recentMusicQueueContext.trim().isNotEmpty)
-                            Text(
-                              'Queue: $recentMusicQueueContext',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white60),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    RotationTransition(
-                      turns: tileFxController,
-                      child: Container(
-                        width: 96,
-                        height: 96,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: const RadialGradient(
-                            colors: [Color(0xFF2C2D34), Color(0xFF050506)],
-                          ),
-                          border: Border.all(
-                            color: const Color(0xFF3A3B43),
-                            width: 2,
-                          ),
-                        ),
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            for (double ring = 42; ring >= 18; ring -= 4)
-                              Container(
-                                width: ring * 2,
-                                height: ring * 2,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Colors.white.withAlpha(22),
-                                    width: .8,
-                                  ),
-                                ),
-                              ),
-                            Container(
-                              width: 30,
-                              height: 30,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: accent.withAlpha(190),
-                                border: Border.all(
-                                  color: Colors.white.withAlpha(28),
-                                ),
-                              ),
-                              child: const Icon(
-                                Icons.music_note_rounded,
-                                size: 16,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: _openRecentMusic,
-                  icon: const Icon(Icons.play_arrow),
-                  label: Text('Resume at $positionLabel'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   Future<void> _openRecentMedia() async {
@@ -832,117 +501,6 @@ class _HomeAppTilesState extends State<HomeAppTiles>
       );
       await _load();
     } catch (_) {}
-  }
-
-  Widget _continueWatchingMediaPanel() {
-    final recent = recentMedia.first;
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final cardWidth = screenWidth < 700 ? double.infinity : 554.0;
-    return SizedBox(
-      width: cardWidth,
-      child: _HoverCardLift(
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child:
-                      recent.posterUrl == null ||
-                          recent.posterUrl!.trim().isEmpty
-                      ? Container(
-                          width: 84,
-                          height: 120,
-                          color: context.millitopTheme.panelColor,
-                          alignment: Alignment.center,
-                          child: Icon(
-                            recent.mediaType == 'movie'
-                                ? Icons.movie
-                                : Icons.tv,
-                            size: 30,
-                          ),
-                        )
-                      : Image.network(
-                          recent.posterUrl!,
-                          width: 84,
-                          height: 120,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
-                            width: 84,
-                            height: 120,
-                            color: context.millitopTheme.panelColor,
-                            alignment: Alignment.center,
-                            child: Icon(
-                              recent.mediaType == 'movie'
-                                  ? Icons.movie
-                                  : Icons.tv,
-                              size: 30,
-                            ),
-                          ),
-                        ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              recent.mediaType == 'movie'
-                                  ? 'Continue Movie'
-                                  : 'Continue Series',
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Remove from continue watching',
-                            icon: const Icon(Icons.close, size: 18),
-                            onPressed: () =>
-                                unawaited(_removeRecentMedia(recent)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        recent.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (recent.subtitle != null)
-                        Text(
-                          recent.subtitle!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white70),
-                        ),
-                      Text(
-                        recent.sourceName ?? recent.sourceId,
-                        style: const TextStyle(color: Colors.white60),
-                      ),
-                    ],
-                  ),
-                ),
-                FilledButton.icon(
-                  onPressed: _openRecentMedia,
-                  icon: const Icon(Icons.play_arrow),
-                  label: const Text('Resume'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   Future<void> _open(WebAppDefinition app) async {
@@ -1304,9 +862,6 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     _tvDestinations.clear();
     final screenWidth = MediaQuery.sizeOf(context).width;
     final compact = screenWidth < 700;
-    final tileWidth = compact
-        ? ((screenWidth - 48) / 2).clamp(150.0, 230.0)
-        : 270.0;
     final tiles = <String, Widget>{
       'native:iptvnator': _tile(
         'native:iptvnator',
@@ -1393,6 +948,78 @@ class _HomeAppTilesState extends State<HomeAppTiles>
         ],
       );
     }
+    final cardImageHeight = compact ? 120.0 : 168.0;
+    final cardWidth = compact ? 220.0 : 300.0;
+    final continueCards = <Widget>[
+      if (recentLiveTv.isNotEmpty)
+        HomeContinueCard(
+          key: const ValueKey('home-continue-live'),
+          width: cardWidth,
+          imageHeight: cardImageHeight,
+          badge: 'LIVE',
+          badgeColor: const Color(0xFFDC2626),
+          icon: Icons.live_tv_rounded,
+          title: recentLiveTv.first.channelName,
+          onRemove: () => unawaited(_removeRecentLiveTv(recentLiveTv.first)),
+          subtitle: recentNowProgram != null
+              ? 'On now: ${recentNowProgram!.title}'
+              : recentNextProgram != null
+              ? 'Next at ${_clockText(recentNextProgram!.start)}: ${recentNextProgram!.title}'
+              : recentLiveTv.first.sourceName,
+          onPressed: () => unawaited(_openRecentLiveTv()),
+        ),
+      if (recentMedia.isNotEmpty)
+        HomeContinueCard(
+          key: const ValueKey('home-continue-media'),
+          width: cardWidth,
+          imageHeight: cardImageHeight,
+          badge: recentMedia.first.mediaType == 'series' ? 'Show' : 'Movie',
+          badgeColor: recentMedia.first.mediaType == 'series'
+              ? const Color(0xFF7C3AED)
+              : const Color(0xFF2563EB),
+          icon: Icons.movie_outlined,
+          imageUrl: recentMedia.first.posterUrl,
+          title: recentMedia.first.title,
+          onRemove: () => unawaited(_removeRecentMedia(recentMedia.first)),
+          subtitle: (recentMedia.first.subtitle ?? '').trim().isNotEmpty
+              ? recentMedia.first.subtitle!.trim()
+              : 'Pick up where you left off',
+          onPressed: () => unawaited(_openRecentMedia()),
+        ),
+      if (recentMusicAvailable && recentMusicTrack != null)
+        HomeContinueCard(
+          key: const ValueKey('home-continue-music'),
+          width: cardWidth,
+          imageHeight: cardImageHeight,
+          badge: 'Music',
+          badgeColor: const Color(0xFFDB2777),
+          icon: Icons.graphic_eq_rounded,
+          title: recentMusicTrack!.title,
+          subtitle: recentMusicTrack!.artist,
+          progress: recentMusicTrack!.durationSeconds > 0
+              ? recentMusicPosition.inSeconds / recentMusicTrack!.durationSeconds
+              : null,
+          onPressed: () => unawaited(_openRecentMusic()),
+        ),
+      for (final entry in recentPodcasts.take(2))
+        HomeContinueCard(
+          key: ValueKey('home-continue-podcast-${entry.episode.key}'),
+          width: cardWidth,
+          imageHeight: cardImageHeight,
+          badge: 'Podcast',
+          badgeColor: const Color(0xFF4B5563),
+          icon: Icons.podcasts_rounded,
+          imageUrl: entry.episode.artwork.isNotEmpty
+              ? entry.episode.artwork
+              : entry.episode.show.artwork,
+          title: entry.episode.title,
+          subtitle: entry.episode.show.title,
+          progress: entry.duration > Duration.zero
+              ? entry.position.inMilliseconds / entry.duration.inMilliseconds
+              : null,
+          onPressed: () => unawaited(_openPodcasts(entry.episode)),
+        ),
+    ];
     Widget arrange(String id, int index) => DragTarget<String>(
       onWillAcceptWithDetails: (details) => !savingOrder && details.data != id,
       onAcceptWithDetails: (details) =>
@@ -1452,61 +1079,70 @@ class _HomeAppTilesState extends State<HomeAppTiles>
             icon: const Icon(Icons.apps),
             label: const Text('Back to TV apps'),
           ),
-        if (recentLiveTv.isNotEmpty ||
-            recentMedia.isNotEmpty ||
-            recentMusicAvailable ||
-            recentPodcasts.isNotEmpty) ...[
+        if (continueCards.isNotEmpty) ...[
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (recentLiveTv.isNotEmpty) _continueWatchingPanel(),
-              if (recentMedia.isNotEmpty) _continueWatchingMediaPanel(),
-              if (recentMusicAvailable) _continueListeningMusicPanel(),
-              if (recentPodcasts.isNotEmpty) _continueListeningPodcastsPanel(),
-            ],
+          Text(
+            'Continue watching',
+            style: TextStyle(
+              fontSize: compact ? 20 : 28,
+              fontWeight: FontWeight.w700,
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: HomeContinueCard.heightFor(cardImageHeight) + 20,
+            child: ListView.separated(
+              key: const ValueKey('home-continue-row'),
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+              itemCount: continueCards.length,
+              separatorBuilder: (_, _) => SizedBox(width: compact ? 12 : 22),
+              itemBuilder: (_, index) => continueCards[index],
+            ),
+          ),
+          SizedBox(height: compact ? 18 : 28),
         ],
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Your apps',
+                style: TextStyle(
+                  fontSize: compact ? 20 : 28,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: savingOrder
+                  ? null
+                  : () => setState(() => arranging = !arranging),
+              icon: Icon(arranging ? Icons.check : Icons.swap_horiz),
+              label: Text(arranging ? 'Done arranging' : 'Arrange apps'),
+            ),
+            if (!arranging)
+              TextButton.icon(
+                onPressed: () => editWebApp(
+                  context,
+                  widget.profileId,
+                  null,
+                  catalog: catalog,
+                ),
+                icon: const Icon(Icons.add),
+                label: const Text('Add URL app'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
         Wrap(
           spacing: 14,
           runSpacing: 14,
           children: [
-            SizedBox(
-              width: tileWidth,
-              child: OutlinedButton.icon(
-                onPressed: savingOrder
-                    ? null
-                    : () => setState(() => arranging = !arranging),
-                icon: Icon(arranging ? Icons.check : Icons.swap_horiz),
-                label: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Text(arranging ? 'Done arranging' : 'Arrange apps'),
-                ),
-              ),
-            ),
             for (var i = 0; i < order.length; i++)
               KeyedSubtree(
                 key: ValueKey(order[i]),
                 child: arranging ? arrange(order[i], i) : tiles[order[i]]!,
-              ),
-            if (!arranging)
-              SizedBox(
-                width: tileWidth,
-                child: OutlinedButton.icon(
-                  onPressed: () => editWebApp(
-                    context,
-                    widget.profileId,
-                    null,
-                    catalog: catalog,
-                  ),
-                  icon: const Icon(Icons.add),
-                  label: const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('Add URL app'),
-                  ),
-                ),
               ),
           ],
         ),

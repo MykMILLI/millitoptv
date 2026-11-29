@@ -19,6 +19,7 @@ class MillitopFocusable extends StatefulWidget {
     this.borderRadius = 20,
     this.focusNode,
     this.focusScale = 1.04,
+    this.onSecondaryAction,
   });
 
   final VoidCallback onPressed;
@@ -28,6 +29,10 @@ class MillitopFocusable extends StatefulWidget {
   final double borderRadius;
   final FocusNode? focusNode;
   final double focusScale;
+
+  /// Optional extra action (for example "remove from Continue watching"):
+  /// long-press, right-click, or the Menu/Delete key on a remote or keyboard.
+  final VoidCallback? onSecondaryAction;
 
   @override
   State<MillitopFocusable> createState() => _MillitopFocusableState();
@@ -60,6 +65,13 @@ class _MillitopFocusableState extends State<MillitopFocusable> {
     final direction = _directions[event.logicalKey];
     if (direction != null) {
       node.focusInDirection(direction);
+      return KeyEventResult.handled;
+    }
+    final secondary = widget.onSecondaryAction;
+    if (secondary != null &&
+        (event.logicalKey == LogicalKeyboardKey.contextMenu ||
+            event.logicalKey == LogicalKeyboardKey.delete)) {
+      if (event is KeyDownEvent) secondary();
       return KeyEventResult.handled;
     }
     if (_activateKeys.contains(event.logicalKey)) {
@@ -106,6 +118,8 @@ class _MillitopFocusableState extends State<MillitopFocusable> {
                 Focus.of(focusContext).requestFocus();
                 widget.onPressed();
               },
+              onLongPress: widget.onSecondaryAction,
+              onSecondaryTap: widget.onSecondaryAction,
               child: AnimatedScale(
                 scale: _focused ? widget.focusScale : (_hovered ? 1.015 : 1),
                 duration: const Duration(milliseconds: 150),

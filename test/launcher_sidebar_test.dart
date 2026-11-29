@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:millitop_tv/main.dart';
+import 'package:millitop_tv/screens/home/home_search_hero.dart';
+import 'package:millitop_tv/screens/home/home_welcome_bar.dart';
 import 'package:millitop_tv/widgets/launcher_sidebar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -34,6 +36,8 @@ void main() {
       'sidebar-page-2',
       'sidebar-page-4',
       'sidebar-page-3',
+      'sidebar-app-store',
+      'sidebar-help',
       'launcher-themes',
       'launcher-settings',
     ]) {
@@ -42,6 +46,21 @@ void main() {
     expect(find.text('Recordings'), findsOneWidget);
     expect(find.text('Messages'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('wide Home follows the approved order without clutter', (
+    tester,
+  ) async {
+    await _pumpLauncher(tester, const Size(1920, 1080));
+    final welcome = tester.getTopLeft(find.byType(HomeWelcomeBar)).dy;
+    final search = tester.getTopLeft(find.byType(HomeSearchHero)).dy;
+    final apps = tester.getTopLeft(find.text('Your apps')).dy;
+    expect(welcome, lessThan(search));
+    expect(search, lessThan(apps));
+    // Support card and buttons moved to the sidebar on wide screens.
+    expect(find.text('From your support team'), findsNothing);
+    expect(find.text('Support Assist'), findsNothing);
+    expect(find.byKey(const ValueKey('sidebar-help')), findsOneWidget);
   });
 
   testWidgets('sidebar switches pages', (tester) async {

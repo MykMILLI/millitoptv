@@ -9,6 +9,7 @@ import 'screens/sleep_mode_panel.dart';
 import 'screens/home_app_tiles.dart';
 import 'screens/global_search_screen.dart';
 import 'screens/home/home_search_hero.dart';
+import 'screens/home/home_welcome_bar.dart';
 import 'screens/live_tv_media_screen.dart';
 import 'widgets/launcher_sidebar.dart';
 import 'screens/app_settings_screen.dart';
@@ -1736,8 +1737,22 @@ class _LauncherState extends State<Launcher>
               badge: notices.where((m) => !m.opened).length,
             ),
             pageEntry(3, Icons.person_outline_rounded),
+            SidebarEntry(
+              key: const ValueKey('sidebar-app-store'),
+              label: 'App Store',
+              icon: Icons.apps,
+              onPressed: () => _pushFromSidebar(
+                () => AppStoreScreen(profileId: widget.profileId),
+              ),
+            ),
           ],
           bottom: [
+            SidebarEntry(
+              key: const ValueKey('sidebar-help'),
+              label: 'Get help',
+              icon: Icons.support_agent,
+              onPressed: () => unawaited(support()),
+            ),
             if (PipPlaybackController.instance.hasVisibleMiniPlayer)
               SidebarEntry(
                 key: const ValueKey('tv-header-stop-pip'),
@@ -2082,46 +2097,32 @@ class _LauncherState extends State<Launcher>
         ),
       );
     }
-    final contentOrder = <Widget>[
-      searchHero,
-      hero,
-      SizedBox(height: compact ? 20 : 32),
-      HomeAppTiles(profileId: widget.profileId),
-      SizedBox(height: compact ? 16 : 26),
-      ...infoBlocks,
-      const SizedBox(height: 24),
-      ...actionButtons,
-    ];
-    if (!compact && preset == MillitopLayoutPreset.commandDeck) {
-      contentOrder
-        ..clear()
-        ..addAll([
-          searchHero,
-          HomeAppTiles(profileId: widget.profileId),
-          const SizedBox(height: 30),
-          hero,
-          const SizedBox(height: 24),
-          ...infoBlocks,
-          const SizedBox(height: 24),
-          ...actionButtons,
-        ]);
-    } else if (!compact && preset == MillitopLayoutPreset.emberStack) {
-      contentOrder
-        ..clear()
-        ..addAll([
-          searchHero,
-          hero,
-          const SizedBox(height: 20),
-          ...infoBlocks,
-          const SizedBox(height: 22),
-          HomeAppTiles(profileId: widget.profileId),
-          const SizedBox(height: 24),
-          ...actionButtons,
-        ]);
-    }
+    // Same order for every theme, matching the approved Home design:
+    // welcome, search, Continue watching, Your apps.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: contentOrder,
+      children: [
+        HomeWelcomeBar(
+          profileId: widget.profileId,
+          profileName: profileName,
+          greeting: greetingWithName,
+          time: time,
+          date: date,
+          compact: compact,
+          welcomeSayingIndex: welcomeSayingIndex,
+        ),
+        SizedBox(height: compact ? 20 : 30),
+        searchHero,
+        HomeAppTiles(profileId: widget.profileId),
+        // On wide screens these live in the sidebar (Messages, Get help,
+        // App Store); phones keep them at the bottom of Home.
+        if (compact) ...[
+          const SizedBox(height: 26),
+          ...infoBlocks,
+          const SizedBox(height: 24),
+          ...actionButtons,
+        ],
+      ],
     );
   }
 

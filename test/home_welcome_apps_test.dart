@@ -252,7 +252,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('Continue Listening'), findsOneWidget);
+      // Podcasts now appear as a uniform card in Home's Continue watching row.
+      expect(find.text('Continue watching'), findsOneWidget);
+      expect(find.text('Podcast'), findsOneWidget);
       expect(find.text('Resume Episode'), findsOneWidget);
       expect(find.text('Home Show'), findsOneWidget);
       expect(tester.takeException(), isNull);
