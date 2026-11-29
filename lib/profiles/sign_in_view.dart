@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../services/device_connection.dart';
+import '../services/web_reload.dart';
 import '../theme/millitop_visual_theme.dart';
 
 /// First screen on a new device: sign in with email and password, then the
@@ -40,6 +42,43 @@ class _SignInViewState extends State<SignInView> {
   late final Future<PackageInfo> _packageInfo = PackageInfo.fromPlatform();
 
   DeviceConnection get _connection => DeviceConnection.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    // Arriving from Home Hub's "Open MILLITOP TV": sign in with the one-time
+    // token and remove it from the address bar.
+    if (kIsWeb) {
+      final token = Uri.base.queryParameters['sso'];
+      if (token != null && token.isNotEmpty) {
+        removeQueryParameter('sso');
+        _ssoToken = token;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _signInWithSso());
+      }
+    }
+  }
+
+  String? _ssoToken;
+
+  Future<void> _signInWithSso({String? householdId}) => _run(() async {
+    final token = _ssoToken;
+    if (token == null) return;
+    setState(() => _notice = 'Signing you in from Home Hub…');
+    final choices = await _connection.signInWithSso(token, householdId: householdId);
+    if (choices != null && choices.isNotEmpty) {
+      setState(() {
+        _households = choices;
+        _mode = _Mode.choose;
+        _notice = null;
+      });
+      return;
+    }
+    _ssoToken = null;
+    _notice = null;
+    if (_connection.isEnrolled && !_connection.isSuspended) {
+      await widget.onSignedIn();
+    }
+  });
 
   @override
   void dispose() {
@@ -154,7 +193,11 @@ class _SignInViewState extends State<SignInView> {
                   for (final household in _households) ...[
                     FilledButton.tonal(
                       key: ValueKey('sign-in-household-${household.id}'),
-                      onPressed: _busy ? null : () => _signIn(householdId: household.id),
+                      onPressed: _busy
+                          ? null
+                          : () => _ssoToken != null
+                                ? _signInWithSso(householdId: household.id)
+                                : _signIn(householdId: household.id),
                       style: FilledButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 20),
                         alignment: Alignment.centerLeft,

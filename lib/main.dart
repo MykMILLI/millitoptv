@@ -16,7 +16,6 @@ import 'screens/household_logins_card.dart';
 import 'screens/live_tv_media_screen.dart';
 import 'widgets/launcher_sidebar.dart';
 import 'widgets/mobile_shell.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'screens/app_settings_screen.dart';
 import 'screens/customer_account_panel.dart';
 import 'services/household_billing.dart';
@@ -1752,15 +1751,11 @@ class _LauncherState extends State<Launcher>
       bottom: [
             SidebarEntry(
               key: const ValueKey('sidebar-home-hub'),
-              label: 'Home Hub',
+              label: 'Go to Home Hub',
               icon: Icons.home_work_outlined,
-              // The family Home Hub; the browser version opens it in place.
-              onPressed: () => unawaited(
-                launchUrl(
-                  Uri.parse(homeHubHomeScreenUrl),
-                  webOnlyWindowName: '_self',
-                ),
-              ),
+              // Signed in automatically when this device is signed in with
+              // an email; the browser version opens it in place.
+              onPressed: () => unawaited(openHomeHub()),
             ),
             SidebarEntry(
               key: const ValueKey('sidebar-help'),

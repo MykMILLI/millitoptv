@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../services/device_connection.dart';
+
 /// Family Home Hub "home screen" address. Override at build time with
 /// `--dart-define=HOMEHUB_HOME_SCREEN_URL=https://...`.
 const String homeHubHomeScreenUrl = String.fromEnvironment(
@@ -9,8 +11,25 @@ const String homeHubHomeScreenUrl = String.fromEnvironment(
   defaultValue: 'https://hub.millitop.net/home-screen',
 );
 
-/// "Home Screen" button shown only in the browser version of MILLITOP TV
-/// (tvadmin.millitop.net/app). Opens the family Home Hub in the same tab.
+/// Opens MILLITOP Home Hub. When this device is signed in with an email,
+/// the person arrives already signed in (one-time Supabase link); otherwise
+/// Home Hub shows its own sign-in. Browser: same tab. Apps: the browser.
+Future<void> openHomeHub({String? page}) async {
+  final configured = Uri.parse(homeHubHomeScreenUrl);
+  final target = page ?? (configured.path.isEmpty ? '/' : configured.path);
+  final url = await DeviceConnection.instance.homeHubLink(
+    page: target,
+    fallback: page == null ? configured : configured.replace(path: target),
+  );
+  await launchUrl(
+    url,
+    mode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.externalApplication,
+    webOnlyWindowName: '_self',
+  );
+}
+
+/// "Go to Home Hub" button at the top of the browser version's wide layout
+/// (phones and tablets have it in More; the sidebar has it too).
 class HomeHubButton extends StatelessWidget {
   const HomeHubButton({super.key});
 
@@ -23,12 +42,9 @@ class HomeHubButton extends StatelessWidget {
         padding: const EdgeInsets.only(bottom: 8),
         child: OutlinedButton.icon(
           key: const ValueKey('homehub-home-screen'),
-          onPressed: () => launchUrl(
-            Uri.parse(homeHubHomeScreenUrl),
-            webOnlyWindowName: '_self',
-          ),
-          icon: const Icon(Icons.home_outlined),
-          label: const Text('Home Screen'),
+          onPressed: () => openHomeHub(),
+          icon: const Icon(Icons.home_work_outlined),
+          label: const Text('Go to Home Hub'),
         ),
       ),
     );

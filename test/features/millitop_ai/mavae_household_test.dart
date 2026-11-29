@@ -102,4 +102,26 @@ void main() {
     expect(reply.proposal, isNull);
     expect(reply.text, contains('sign in'));
   });
+
+  group('Home Hub', () {
+    test('"take me to the home hub" offers Go to Home Hub', () async {
+      final reply = await _ask(_agent(_account('owner')), 'Take me to the Home Hub');
+      expect(reply.media.single.mediaId, 'homehub');
+      expect(reply.media.single.title, 'Go to Home Hub');
+    });
+
+    test('Home Hub pages open directly', () async {
+      final reply = await _ask(_agent(_account('owner')), 'open my calendar');
+      expect(reply.media.single.mediaId, 'homehub:/calendar');
+      final shopping = await _ask(_agent(_account('owner')), 'show the shopping list');
+      expect(shopping.media.single.mediaId, 'homehub:/shopping');
+    });
+
+    test('how-to questions about Home Hub use the manual', () async {
+      expect(mavaeManualLookup('How do I get to the Home Hub?')?.id, 'homehub');
+      final reply = await _ask(_agent(_account('owner')), 'How do I get to the Home Hub?');
+      expect(reply.text, contains('signed in with the same email'));
+      expect(reply.media.single.mediaId, 'homehub');
+    });
+  });
 }

@@ -807,6 +807,80 @@ class DeviceConnection {
     }
   }
 
+  /// Signs in with a one-time token from Home Hub ("Open MILLITOP TV").
+  /// Same result as [signIn]: households to choose from, or null when done.
+  Future<List<SignInHousehold>?> signInWithSso(
+    String tokenHash, {
+    String? householdId,
+  }) async {
+    await start();
+    if (_enrolling) return null;
+    if (_record != null && !_suspended) return null;
+    _enrolling = true;
+    status.value = 'Signing in';
+    try {
+      final server = validateServer(_secureDefaultOrigin);
+      final data = await _post(server, '/api/account/sso', {
+        'tokenHash': tokenHash,
+        'deviceName': defaultDeviceName(),
+        if (householdId != null) 'householdId': householdId,
+      });
+      final choices = data['chooseHousehold'];
+      if (choices is List) {
+        status.value = 'Choose a household';
+        return [
+          for (final item in choices)
+            if (item is Map && item['id'] is String)
+              SignInHousehold(
+                id: item['id'] as String,
+                name: '${item['name'] ?? 'Household'}',
+                role: '${item['role'] ?? 'member'}',
+              ),
+        ];
+      }
+      final member = data['member'];
+      await _saveEnrollment(
+        server,
+        data,
+        extra: {
+          if (member is Map) 'memberEmail': member['email'],
+          if (member is Map) 'memberRole': member['role'],
+          if (data['householdName'] is String)
+            'householdName': data['householdName'],
+        },
+      );
+      return null;
+    } on DeviceRequestFailure catch (error) {
+      status.value = 'Not signed in';
+      throw StateError(
+        error.message.isNotEmpty
+            ? error.message
+            : 'That sign-in link did not work. Sign in with your email and password.',
+      );
+    } finally {
+      _enrolling = false;
+    }
+  }
+
+  /// Home Hub address that signs this person in automatically (one-time
+  /// link), or the plain Home Hub address when that isn't possible.
+  Future<Uri> homeHubLink({String page = '/', required Uri fallback}) async {
+    final saved = _record;
+    if (saved == null || _suspended || memberEmail == null) return fallback;
+    try {
+      final data = await _post(
+        validateServer(saved['serverUrl'] as String),
+        '/api/device/homehub/handoff',
+        {'page': page},
+        token: saved['deviceToken'] as String,
+      );
+      final url = Uri.tryParse('${data['url'] ?? ''}');
+      return url != null && url.scheme == 'https' ? url : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
   /// Sends a "forgot password" email. Always answers the same way so it does
   /// not reveal which emails have accounts.
   Future<String> requestPasswordReset(String address, String email) async {

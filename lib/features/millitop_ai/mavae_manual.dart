@@ -19,6 +19,9 @@ abstract final class MavaeScreens {
   static const account = 'account';
   static const messages = 'messages';
   static const search = 'search';
+
+  /// MILLITOP Home Hub; `homehub:/calendar` opens a Home Hub page.
+  static const homeHub = 'homehub';
 }
 
 class MavaeManualTopic {
@@ -264,6 +267,17 @@ const mavaeManual = <MavaeManualTopic>[
         'Your household works like a Netflix account. The account owner opens Account, scrolls to Household logins and uses Invite someone, or just tells me “invite” and their email. '
         'They get an email, choose a password and can sign in on any TV, PC or phone with the same profiles; only the owner sees billing. '
         'Send again resends an expired invite, and Remove signs that person out of their devices.',
+  ),
+  MavaeManualTopic(
+    id: 'homehub',
+    title: 'MILLITOP Home Hub',
+    keywords: ['home hub', 'homehub', 'the hub', 'family hub', 'go to the hub', 'family calendar', 'chores', 'shopping list', 'grocery list', 'meal planner', 'recipes', 'gold stars', 'daily agenda'],
+    answer:
+        'Home Hub is your family hub: calendar, chores, shopping list, meal planner, recipes, messages and the Gold Star Club. '
+        'Choose Go to Home Hub (in the menu, or ask me) and you are signed in with the same email automatically. '
+        'In Home Hub, Open MILLITOP TV brings you back here, and I am there too: tap Ask Mavae.',
+    screen: MavaeScreens.homeHub,
+    screenLabel: 'Go to Home Hub',
   ),
   MavaeManualTopic(
     id: 'apps',

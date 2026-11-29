@@ -113,6 +113,53 @@ class MavaeAgentService implements AiService {
   final HouseholdInviter _householdInviter;
 
   static const inviteMemberTool = 'invite_household_member';
+
+  /// Home Hub pages people ask for by name.
+  static const _hubPages = <String, (String, String)>{
+    'calendar': ('/calendar', 'Calendar'),
+    'chores': ('/chores', 'Chores'),
+    'shopping': ('/shopping', 'Shopping'),
+    'grocery': ('/shopping', 'Shopping'),
+    'meal plan': ('/meal-planner', 'Meal planner'),
+    'recipes': ('/recipes', 'Recipes'),
+    'gold star': ('/gold-stars', 'Gold Star Club'),
+    'agenda': ('/daily-agenda', 'Daily agenda'),
+  };
+
+  /// "Take me to the Home Hub", "open my calendar": a Go to Home Hub button
+  /// (signed in automatically). How-to questions go to the manual.
+  AiReply? _homeHubReply(String lowered) {
+    if (!RegExp(r'\b(open|go to|goto|take me to|launch|switch to|bring up|show)\b').hasMatch(lowered) ||
+        mavaeLooksLikeHowTo(lowered)) {
+      return null;
+    }
+    final aboutHub = RegExp(r'\b(home ?hub|the hub|family hub)\b').hasMatch(lowered);
+    String? page;
+    String? label;
+    for (final entry in _hubPages.entries) {
+      if (lowered.contains(entry.key)) {
+        (page, label) = entry.value;
+        break;
+      }
+    }
+    if (!aboutHub && page == null) return null;
+    final button = page == null ? 'Go to Home Hub' : 'Open $label in Home Hub';
+    return AiReply(
+      text: page == null
+          ? 'Here you go — Home Hub opens signed in as you.'
+          : 'That lives in Home Hub. It opens signed in as you.',
+      media: [
+        AiMediaMatch(
+          sourceId: 'app',
+          sourceName: 'MILLITOP Home Hub',
+          mediaId: page == null ? MavaeScreens.homeHub : '${MavaeScreens.homeHub}:$page',
+          title: button,
+          mediaType: 'screen',
+          cachedAt: DateTime.now(),
+        ),
+      ],
+    );
+  }
   static final _emailPattern = RegExp(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}');
 
   /// "Invite jane@x.com", "add bob@x.com to my account", "who's on my
@@ -421,6 +468,10 @@ class MavaeAgentService implements AiService {
         text:
             'Done. I cleared your saved channel preferences for this profile. I will ask again when there are multiple channel matches.',
       );
+    }
+    final hub = _homeHubReply(lowered);
+    if (hub != null) {
+      return hub;
     }
     final householdAnswer = await _householdReply(userText, key);
     if (householdAnswer != null) {
