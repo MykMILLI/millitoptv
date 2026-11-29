@@ -170,6 +170,9 @@ class HouseholdStore {
   }
 
   Future<void> setAvatar(int id, String sourcePath) async {
+    if (kIsWeb) {
+      throw StateError('Choose the picture again; the browser needs its bytes.');
+    }
     final avatars = Directory(p.join(dataDirectory.path, 'avatars'));
     await avatars.create(recursive: true);
 
@@ -207,6 +210,24 @@ class HouseholdStore {
     List<int> bytes, {
     String extension = '.png',
   }) async {
+    if (kIsWeb) {
+      // Browsers have no files: keep the picture in the database itself.
+      final ext = extension.trim().toLowerCase().replaceFirst('.', '');
+      final mime = switch (ext) {
+        'jpg' || 'jpeg' => 'image/jpeg',
+        'webp' => 'image/webp',
+        'gif' => 'image/gif',
+        _ => 'image/png',
+      };
+      final updated = await database.update(
+        'profiles',
+        {'avatar_path': 'data:$mime;base64,${base64Encode(bytes)}'},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      if (updated == 0) throw StateError('Profile was not found.');
+      return;
+    }
     final avatars = Directory(p.join(dataDirectory.path, 'avatars'));
     await avatars.create(recursive: true);
     final normalizedExtension = extension.trim().isEmpty
@@ -270,7 +291,8 @@ class HouseholdStore {
     if (removed != 1) {
       throw StateError('Profile could not be deleted.');
     }
-    if (avatarPath != null && avatarPath.trim().isNotEmpty) {
+    if (!kIsWeb && avatarPath != null && avatarPath.trim().isNotEmpty &&
+        !avatarPath.startsWith('data:')) {
       final avatars = Directory(p.join(dataDirectory.path, 'avatars'));
       if (p.isWithin(avatars.path, avatarPath)) {
         final file = File(avatarPath);

@@ -1,5 +1,6 @@
 import '../services/home_preferences.dart';
 import 'sleep_mode_panel.dart';
+import 'app_store_screen.dart';
 import 'diagnostics_screen.dart';
 import 'dart:async';
 import 'package:millitop_tv/services/io_compat.dart';
@@ -1913,6 +1914,22 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             MaterialPageRoute<void>(
               settings: const RouteSettings(name: 'diagnostics'),
               builder: (_) => const DiagnosticsScreen(),
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 14),
+      _settingsCard(
+        child: ListTile(
+          key: const ValueKey('settings-app-store'),
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.apps),
+          title: const Text('App Store'),
+          subtitle: const Text('Add more apps to Home.'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => AppStoreScreen(profileId: widget.profileId),
             ),
           ),
         ),

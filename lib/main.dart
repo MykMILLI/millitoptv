@@ -32,7 +32,6 @@ import 'store/store_job.dart';
 import 'services/app_updates.dart';
 import 'screens/app_update_overlay.dart';
 import 'screens/live_weather_card.dart';
-import 'screens/app_store_screen.dart';
 import 'services/remote_inbox.dart';
 import 'screens/message_inbox.dart';
 import 'services/device_connection.dart';
@@ -489,11 +488,16 @@ class _TvButtonState extends State<TvButton> {
                                 ),
                                 const SizedBox(width: 10),
                               ],
+                              // Shrink long labels to fit instead of cutting
+                              // them off ("Recordings", "Playlist"...).
                               Flexible(
-                                child: Text(
-                                  widget.label,
-                                  style: const TextStyle(fontSize: 19),
-                                  overflow: TextOverflow.ellipsis,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    widget.label,
+                                    maxLines: 1,
+                                    style: const TextStyle(fontSize: 19),
+                                  ),
                                 ),
                               ),
                             ],
@@ -1743,14 +1747,7 @@ class _LauncherState extends State<Launcher>
               badge: notices.where((m) => !m.opened).length,
             ),
             pageEntry(3, Icons.person_outline_rounded),
-            SidebarEntry(
-              key: const ValueKey('sidebar-app-store'),
-              label: 'App Store',
-              icon: Icons.apps,
-              onPressed: () => _pushFromSidebar(
-                () => AppStoreScreen(profileId: widget.profileId),
-              ),
-            ),
+            // App Store now lives in Settings.
           ],
       bottom: [
             SidebarEntry(
@@ -1856,7 +1853,8 @@ class _LauncherState extends State<Launcher>
             profileName: profileName,
             connected: DeviceConnection.instance.isConnected,
             onAskMavae: _askMavae,
-            moreBadge: notices.where((m) => !m.opened).length,
+            onMessages: () => _selectPage(4),
+            unreadMessages: notices.where((m) => !m.opened).length,
             destinations: pick([
               'sidebar-page-0',
               'sidebar-live-tv',
@@ -1875,7 +1873,7 @@ class _LauncherState extends State<Launcher>
               ),
               MobileMenuSection(
                 'Your account',
-                pick(['sidebar-page-4', 'sidebar-page-3', 'sidebar-app-store']),
+                pick(['sidebar-page-3']),
               ),
               MobileMenuSection('This device', [
                 action(
@@ -2157,50 +2155,16 @@ class _LauncherState extends State<Launcher>
             ),
           ];
 
-    final actionButtons = compact
-        ? <Widget>[
-            TvButton(
-              label: 'Support Assist',
-              icon: Icons.support_agent,
-              onPressed: support,
-            ),
-            const SizedBox(height: 12),
-            TvButton(
-              label: 'App Store',
-              icon: Icons.apps,
-              onPressed: () => Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => AppStoreScreen(profileId: widget.profileId),
-                ),
-              ),
-            ),
-          ]
-        : <Widget>[
-            Row(
-              children: [
-                Expanded(
-                  child: TvButton(
-                    label: 'Support Assist',
-                    icon: Icons.support_agent,
-                    onPressed: support,
-                  ),
-                ),
-                const SizedBox(width: 18),
-                Expanded(
-                  child: TvButton(
-                    label: 'App Store',
-                    icon: Icons.apps,
-                    onPressed: () => Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) =>
-                            AppStoreScreen(profileId: widget.profileId),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ];
+    // Only the TV Home's "More from MILLITOP" panel shows this now; phones,
+    // tablets and PCs have Get help in their menus and the App Store is in
+    // Settings.
+    final actionButtons = <Widget>[
+      TvButton(
+        label: 'Support Assist',
+        icon: Icons.support_agent,
+        onPressed: support,
+      ),
+    ];
 
     final searchHero = Padding(
       padding: EdgeInsets.only(bottom: compact ? 22 : 34),

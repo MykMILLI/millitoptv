@@ -36,7 +36,6 @@ void main() {
       'sidebar-page-2',
       'sidebar-page-4',
       'sidebar-page-3',
-      'sidebar-app-store',
       'sidebar-help',
       'sidebar-home-hub',
       'launcher-themes',

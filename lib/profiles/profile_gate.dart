@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
@@ -11,6 +10,7 @@ import '../services/home_preferences.dart';
 import '../services/live_tv_control.dart';
 import '../services/live_tv_source.dart';
 import '../theme/millitop_visual_theme.dart';
+import 'avatar_image.dart';
 import 'household_store.dart';
 import 'sign_in_view.dart';
 
@@ -392,7 +392,14 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
 
       if (file == null) return;
 
-      await HouseholdStore.instance.setAvatar(profile.id, file.path);
+      // Read the bytes so this works in the browser too (no file paths there).
+      final bytes = await file.readAsBytes();
+      final dot = file.name.lastIndexOf('.');
+      await HouseholdStore.instance.setAvatarBytes(
+        profile.id,
+        bytes,
+        extension: dot >= 0 ? file.name.substring(dot) : '.png',
+      );
       await _syncRemoteProfile(profile.id);
       await load();
     } catch (exception) {
@@ -462,20 +469,20 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
   }
 
   Widget avatar(HouseholdProfile profile) {
-    final path = profile.avatarPath;
+    final image = householdAvatarImage(profile.avatarPath);
     final tokens = context.millitopTheme;
 
     return ClipOval(
       child: SizedBox(
         width: 110,
         height: 110,
-        child: path == null
+        child: image == null
             ? ColoredBox(
                 color: tokens.panelColor,
                 child: Icon(Icons.person, size: 70),
               )
-            : Image.file(
-                File(path),
+            : Image(
+                image: image,
                 fit: BoxFit.cover,
                 errorBuilder: (_, error, stack) => ColoredBox(
                   color: tokens.panelColor,

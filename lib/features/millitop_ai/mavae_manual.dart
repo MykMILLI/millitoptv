@@ -261,7 +261,7 @@ const mavaeManual = <MavaeManualTopic>[
     title: 'Apps & App Store',
     keywords: ['app', 'apps', 'app store', 'add app', 'add an app', 'install', 'arrange apps', 'move apps', 'web app', 'url app'],
     answer:
-        'Your apps are on Home under Your apps. Use Arrange apps to change their order, Add URL app to add a website, or App Store in the menu for more apps.',
+        'Your apps are on Home under Your apps. Use Arrange apps to change their order, Add URL app to add a website, or Settings > App Store for more apps.',
     screen: MavaeScreens.appStore,
     screenLabel: 'Open App Store',
   ),

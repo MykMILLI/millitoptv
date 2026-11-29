@@ -1,4 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import '../profiles/avatar_image.dart';
 import '../profiles/household_store.dart';
 import 'live_tv_source.dart';
 import 'music_service.dart';
@@ -1422,7 +1424,14 @@ class HomePreferences {
         String? avatarBase64;
         String? avatarExtension;
         final avatarPath = profileRecord.avatarPath?.trim();
-        if (avatarPath != null && avatarPath.isNotEmpty) {
+        final inline = avatarDataUriBytes(avatarPath);
+        if (inline != null) {
+          // Web app: the picture is stored inline.
+          if (inline.bytes.length <= _maxSyncedAvatarBytes) {
+            avatarBase64 = base64Encode(inline.bytes);
+            avatarExtension = inline.extension;
+          }
+        } else if (!kIsWeb && avatarPath != null && avatarPath.isNotEmpty) {
           final avatarFile = File(avatarPath);
           if (await avatarFile.exists()) {
             final bytes = await avatarFile.readAsBytes();

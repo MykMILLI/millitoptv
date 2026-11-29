@@ -42,6 +42,8 @@ class MobileShell extends StatelessWidget {
     this.connected = true,
     this.onAskMavae,
     this.moreBadge = 0,
+    this.onMessages,
+    this.unreadMessages = 0,
   });
 
   final LauncherLayout layout;
@@ -54,6 +56,10 @@ class MobileShell extends StatelessWidget {
   final bool connected;
   final VoidCallback? onAskMavae;
   final int moreBadge;
+
+  /// Top-bar bell: admin messages (they also pop up when they arrive).
+  final VoidCallback? onMessages;
+  final int unreadMessages;
 
   bool get _moreSelected =>
       !destinations.any((d) => d.selected) &&
@@ -151,6 +157,8 @@ class MobileShell extends StatelessWidget {
       connected: connected,
       showLogo: layout == LauncherLayout.phone,
       onAskMavae: onAskMavae,
+      onMessages: onMessages,
+      unreadMessages: unreadMessages,
       onProfile: () => showMobileMenu(context),
     );
     final bodyPadding = EdgeInsets.symmetric(
@@ -266,8 +274,12 @@ class _TopBar extends StatelessWidget {
     required this.showLogo,
     required this.onProfile,
     this.onAskMavae,
+    this.onMessages,
+    this.unreadMessages = 0,
   });
 
+  final VoidCallback? onMessages;
+  final int unreadMessages;
   final String profileName;
   final bool connected;
   final bool showLogo;
@@ -309,6 +321,20 @@ class _TopBar extends StatelessWidget {
                 visualDensity: VisualDensity.compact,
                 icon: Icon(Icons.auto_awesome_rounded, color: tokens.accentColor),
                 onPressed: onAskMavae,
+              ),
+            if (onMessages != null)
+              IconButton(
+                key: const ValueKey('mobile-messages'),
+                tooltip: unreadMessages > 0
+                    ? 'Messages ($unreadMessages new)'
+                    : 'Messages',
+                visualDensity: VisualDensity.compact,
+                onPressed: onMessages,
+                icon: Badge(
+                  isLabelVisible: unreadMessages > 0,
+                  label: Text('$unreadMessages'),
+                  child: const Icon(Icons.notifications_none_rounded),
+                ),
               ),
             Tooltip(
               message: connected ? 'Connected' : 'Offline',

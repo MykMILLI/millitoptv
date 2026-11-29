@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
@@ -57,6 +58,8 @@ class _AppQuitButtonState extends State<AppQuitButton> {
 
   @override
   Widget build(BuildContext context) {
+    // A browser tab can't be "quit"; close the tab instead.
+    if (kIsWeb) return const SizedBox.shrink();
     final blocked = widget.blocked || !(widget.canQuit?.call() ?? true);
     return Tooltip(
       message: blocked
