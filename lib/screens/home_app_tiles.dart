@@ -17,7 +17,6 @@ import '../services/music_service.dart';
 import '../services/podcast_service.dart';
 import '../services/podcast_playback.dart';
 import '../widgets/animated_media_app_icon.dart';
-import '../theme/millitop_visual_theme.dart';
 import 'live_tv_screen.dart';
 import 'live_tv_media_screen.dart';
 import 'music_screen.dart';
@@ -1114,14 +1113,35 @@ class _HomeAppTilesState extends State<HomeAppTiles>
                 ),
               ),
             ),
-            TextButton.icon(
-              onPressed: savingOrder
-                  ? null
-                  : () => setState(() => arranging = !arranging),
-              icon: Icon(arranging ? Icons.check : Icons.swap_horiz),
-              label: Text(arranging ? 'Done arranging' : 'Arrange apps'),
-            ),
-            if (!arranging)
+            // Phones get icon buttons so the heading row never overflows.
+            if (compact)
+              IconButton(
+                tooltip: arranging ? 'Done arranging' : 'Arrange apps',
+                onPressed: savingOrder
+                    ? null
+                    : () => setState(() => arranging = !arranging),
+                icon: Icon(arranging ? Icons.check : Icons.swap_horiz),
+              )
+            else
+              TextButton.icon(
+                onPressed: savingOrder
+                    ? null
+                    : () => setState(() => arranging = !arranging),
+                icon: Icon(arranging ? Icons.check : Icons.swap_horiz),
+                label: Text(arranging ? 'Done arranging' : 'Arrange apps'),
+              ),
+            if (!arranging && compact)
+              IconButton(
+                tooltip: 'Add URL app',
+                onPressed: () => editWebApp(
+                  context,
+                  widget.profileId,
+                  null,
+                  catalog: catalog,
+                ),
+                icon: const Icon(Icons.add),
+              )
+            else if (!arranging)
               TextButton.icon(
                 onPressed: () => editWebApp(
                   context,

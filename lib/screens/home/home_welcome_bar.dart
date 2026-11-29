@@ -181,7 +181,8 @@ class _HomeWelcomeBarState extends State<HomeWelcomeBar> {
               size: compact ? 22 : 28,
             ),
             const SizedBox(width: 10),
-            Column(
+            Flexible(
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -208,6 +209,7 @@ class _HomeWelcomeBarState extends State<HomeWelcomeBar> {
                   ),
                 ),
               ],
+              ),
             ),
           ],
         ),
@@ -245,8 +247,11 @@ class _HomeWelcomeBarState extends State<HomeWelcomeBar> {
           const SizedBox(height: 10),
           Row(
             children: [
-              Flexible(child: weather),
-              const Spacer(),
+              // Weather takes whatever room the clock leaves; never overflows.
+              Expanded(
+                child: Align(alignment: Alignment.centerLeft, child: weather),
+              ),
+              const SizedBox(width: 12),
               clock,
             ],
           ),

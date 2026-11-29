@@ -123,7 +123,12 @@ void main() {
         isTrue,
       );
       await catalog.removeOrReset(1, app);
-      expect((await catalog.load(1, includeHidden: true)).length, 1);
+      // Only the built-in apps remain (none ship today since factory Emby
+      // was removed), so the custom app is fully gone.
+      expect(
+        (await catalog.load(1, includeHidden: true)).length,
+        builtinWebApps.length,
+      );
       catalog.dispose();
     },
   );
