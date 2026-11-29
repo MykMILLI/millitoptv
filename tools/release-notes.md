@@ -4,6 +4,7 @@ New touch layout for phones, tablets and foldables (Galaxy S25 Ultra, Tab S9+, Z
 Home is cleaner: no Support Assist, App Store or support-message cards (messages still pop up and have a bell in the top bar); the App Store moved to Settings; page buttons no longer cut off their labels.
 Play next works for Jellyfin episodes however they were started (Continue watching, Home, Mavae, playlists): Next episode button, the Play next card near the end, and autoplay through the show. A video that stops early no longer skips ahead to the next episode.
 Mavae helps with household logins: she explains how to add people, lists who can sign in (account owner), and invites someone by email after you confirm.
+Works hand in hand with MILLITOP Home Hub: Go to Home Hub opens Home Hub already signed in with the same email (and Open MILLITOP TV in Home Hub does the same back), and Mavae knows Home Hub and can open its pages, such as the calendar or shopping list.
 Household sync no longer fails when saving profile pictures on devices without file storage.
 Windows installer uses the existing application update signature. Android APK is a development-key-signed sideload/test build, not a production/store-signed package. Both are available from dashboard Quick downloads; automatic device rollout is not enabled by publication.
 GPLv3 corresponding source and build instructions are available alongside the binaries in dashboard Quick downloads.
