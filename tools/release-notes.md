@@ -1,9 +1,10 @@
-New search-first Home: welcome bar with greeting, weather and clock, one search box for everything, Continue watching cards, Picked for you, and Your apps. New default Midnight theme. Sidebar on wide screens includes Home Hub, Get help and Stop playback.
-Global search finds Live TV channels, what's on now and later in the guide, Movies & Series, Jellyfin and Music in one place. Questions go straight to Mavae. On-screen keyboard for D-pad remotes; recent searches are remembered per profile.
-Mavae answers game questions ("Do the Browns play tonight?") with a yes or no, the channel and time, and offers to record it. She checks channel names, the guide and online schedules, and tells sports apart from shows with the same name. She also understands "Play something funny", "Continue <title>" and recommendations from watch and search history, and has a built-in manual for every MILLITOP feature.
-Xtream guide fixes: now/next shows up for Xtream channels, the full guide has more time to load, and visible channels fetch their guide first.
-Subtitles: no more "unknown" or empty tracks; Jellyfin external subtitles load automatically and show their language names.
-Home cards play a muted preview after resting on them for a second. Xtream sources (1 stream) preview only when nothing else is playing; M3U (5 streams) and Jellyfin always preview.
+Steadier playback on 5G and LTE: the player now reconnects by itself when the connection drops, buffers further ahead and starts once a couple of seconds are ready. Live TV reconnects right away (with short back-off for 1-stream Xtream accounts) instead of waiting and giving up.
+Playback diagnostics: each stream reports start-up time, buffering, buffer level and download speed, network errors, drops and reconnects to the admin dashboard (Playback diagnostics) within seconds.
+New touch layout for phones, tablets and foldables (Galaxy S25 Ultra, Tab S9+, Z Fold 7): bottom tabs on phones, a side rail on tablets and sideways phones, and a tidy More menu. TV and desktop layouts are unchanged.
+Home is cleaner: no Support Assist, App Store or support-message cards (messages still pop up and have a bell in the top bar); the App Store moved to Settings; page buttons no longer cut off their labels.
+Play next works for Jellyfin episodes however they were started (Continue watching, Home, Mavae, playlists): Next episode button, the Play next card near the end, and autoplay through the show. A video that stops early no longer skips ahead to the next episode.
+Mavae helps with household logins: she explains how to add people, lists who can sign in (account owner), and invites someone by email after you confirm.
+Household sync no longer fails when saving profile pictures on devices without file storage.
 Windows installer uses the existing application update signature. Android APK is a development-key-signed sideload/test build, not a production/store-signed package. Both are available from dashboard Quick downloads; automatic device rollout is not enabled by publication.
 GPLv3 corresponding source and build instructions are available alongside the binaries in dashboard Quick downloads.
-Remote (Rii X8 / Bluetooth D-pad) testing of the new Home, search keyboard and card previews on Windows and Android TV remains required before a broad production rollout.
+Test on a phone over 5G, a Galaxy tablet/foldable, and with a Rii X8 / Bluetooth D-pad on Windows and Android TV before a broad production rollout.
