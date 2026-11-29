@@ -36,6 +36,8 @@ void main() {
 
   testWidgets('pairing code stays one tap away and comes back', (tester) async {
     await tester.pumpWidget(_signIn());
+    await tester.ensureVisible(find.byKey(const ValueKey('sign-in-use-code')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sign-in-use-code')));
     await tester.pump();
     expect(find.text('PAIRING FORM'), findsOneWidget);
@@ -46,6 +48,8 @@ void main() {
 
   testWidgets('forgot password asks for the email only', (tester) async {
     await tester.pumpWidget(_signIn());
+    await tester.ensureVisible(find.byKey(const ValueKey('sign-in-forgot')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sign-in-forgot')));
     await tester.pump();
     expect(find.text('Reset your password'), findsOneWidget);
@@ -56,6 +60,8 @@ void main() {
 
   testWidgets('empty fields explain what is missing', (tester) async {
     await tester.pumpWidget(_signIn());
+    await tester.ensureVisible(find.byKey(const ValueKey('sign-in-submit')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sign-in-submit')));
     await tester.pump();
     await tester.pump();

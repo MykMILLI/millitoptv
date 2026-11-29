@@ -135,6 +135,7 @@ class _HouseholdLoginsCardState extends State<HouseholdLoginsCard> {
     if (!await _confirm('Sign out of this device?', 'You can sign in again any time with your email and password.', 'Sign out')) {
       return;
     }
+    if (!mounted) return;
     final scope = SelectedProfileScope.maybeOf(context);
     await _connection.signOut();
     scope?.switchProfile();
