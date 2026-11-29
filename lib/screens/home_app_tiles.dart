@@ -18,6 +18,7 @@ import '../services/music_service.dart';
 import '../services/podcast_service.dart';
 import '../services/podcast_playback.dart';
 import '../widgets/animated_media_app_icon.dart';
+import '../widgets/millitop_focusable.dart';
 import 'live_tv_screen.dart';
 import 'live_tv_media_screen.dart';
 import 'music_screen.dart';
@@ -569,6 +570,9 @@ class _HomeAppTilesState extends State<HomeAppTiles>
       );
       return const SizedBox.shrink();
     }
+    if (_touchTiles(context)) {
+      return _compactTile(tileId, title, icon, launch, app: app, iconData: iconData);
+    }
     final isHovered = hoveredTileId == tileId;
     final tilt = isHovered ? -0.008 : 0.0;
     return MouseRegion(
@@ -682,6 +686,89 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           ),
         ),
       ),
+    );
+  }
+
+  /// Phones, tablets and foldables: a tidy launcher grid (icon + name, tap to
+  /// open, long-press for app settings) instead of big cards with buttons.
+  static bool _touchTiles(BuildContext context) =>
+      !AndroidTvPlatform.instance.isTv &&
+      MediaQuery.sizeOf(context).width < 1000;
+
+  Widget _compactTile(
+    String tileId,
+    String title,
+    String icon,
+    VoidCallback launch, {
+    WebAppDefinition? app,
+    IconData? iconData,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final available = constraints.maxWidth;
+        final columns = available < 360
+            ? 3
+            : available < 560
+            ? 4
+            : available < 760
+            ? 5
+            : 6;
+        final width = ((available - 10 * (columns - 1)) / columns)
+            .floorToDouble();
+        return SizedBox(
+          key: ValueKey('home-app-tile-$tileId'),
+          width: width,
+          child: MillitopFocusable(
+            borderRadius: 14,
+            focusScale: 1.03,
+            semanticLabel: title,
+            onPressed: launch,
+            onSecondaryAction: app == null
+                ? null
+                : () => editWebApp(context, widget.profileId, app, catalog: catalog),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 54,
+                    height: 54,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withAlpha(14),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.white.withAlpha(18)),
+                    ),
+                    child: Center(
+                      child: SizedBox(
+                        width: 38,
+                        height: 38,
+                        child: FittedBox(
+                          child: _buildTileIcon(
+                            tileId: tileId,
+                            title: title,
+                            icon: icon,
+                            iconData: iconData,
+                            isHovered: false,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    title,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12.5, height: 1.2),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1177,8 +1264,8 @@ class _HomeAppTilesState extends State<HomeAppTiles>
         ),
         const SizedBox(height: 12),
         Wrap(
-          spacing: 14,
-          runSpacing: 14,
+          spacing: _touchTiles(context) ? 10 : 14,
+          runSpacing: _touchTiles(context) ? 6 : 14,
           children: [
             for (var i = 0; i < order.length; i++)
               KeyedSubtree(

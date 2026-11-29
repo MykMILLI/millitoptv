@@ -15,6 +15,7 @@ import 'services/preview_playback.dart';
 import 'screens/household_logins_card.dart';
 import 'screens/live_tv_media_screen.dart';
 import 'widgets/launcher_sidebar.dart';
+import 'widgets/mobile_shell.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'screens/app_settings_screen.dart';
 import 'screens/customer_account_panel.dart';
@@ -1680,9 +1681,10 @@ class _LauncherState extends State<Launcher>
     );
   }
 
-  Widget _sidebar() {
-    final profileName =
-        SelectedProfileScope.maybeOf(context)?.profile.name.trim() ?? '';
+  /// Navigation entries shared by the TV/desktop sidebar and the
+  /// phone/tablet shell.
+  ({List<SidebarEntry> primary, List<SidebarEntry> more, List<SidebarEntry> bottom})
+      _launcherNav(List<RemoteNotice> notices) {
     SidebarEntry pageEntry(int index, IconData icon, {int badge = 0}) =>
         SidebarEntry(
           key: ValueKey('sidebar-page-$index'),
@@ -1692,13 +1694,8 @@ class _LauncherState extends State<Launcher>
           badge: badge,
           onPressed: () => _selectPage(index),
         );
-    return ValueListenableBuilder<List<RemoteNotice>>(
-      valueListenable: RemoteInbox.instance.notices,
-      builder: (context, notices, _) => AnimatedBuilder(
-        animation: PipPlaybackController.instance,
-        builder: (context, _) => LauncherSidebar(
-          profileName: profileName,
-          primary: [
+    return (
+      primary: [
             pageEntry(0, Icons.home_rounded),
             SidebarEntry(
               key: const ValueKey('sidebar-search'),
@@ -1737,7 +1734,7 @@ class _LauncherState extends State<Launcher>
               ),
             pageEntry(5, Icons.queue_music_rounded),
           ],
-          more: [
+      more: [
             pageEntry(1, Icons.explore_outlined),
             pageEntry(2, Icons.fiber_manual_record_outlined),
             pageEntry(
@@ -1755,7 +1752,7 @@ class _LauncherState extends State<Launcher>
               ),
             ),
           ],
-          bottom: [
+      bottom: [
             SidebarEntry(
               key: const ValueKey('sidebar-home-hub'),
               label: 'Home Hub',
@@ -1795,10 +1792,133 @@ class _LauncherState extends State<Launcher>
               onPressed: _openSettings,
             ),
           ],
-        ),
+    );
+  }
+
+  Widget _sidebar() {
+    final profileName =
+        SelectedProfileScope.maybeOf(context)?.profile.name.trim() ?? '';
+    return ValueListenableBuilder<List<RemoteNotice>>(
+      valueListenable: RemoteInbox.instance.notices,
+      builder: (context, notices, _) => AnimatedBuilder(
+        animation: PipPlaybackController.instance,
+        builder: (context, _) {
+          final nav = _launcherNav(notices);
+          return LauncherSidebar(
+            profileName: profileName,
+            primary: nav.primary,
+            more: nav.more,
+            bottom: nav.bottom,
+          );
+        },
       ),
     );
   }
+
+  /// Phone/tablet/foldable frame (see MobileShell). Footer actions (sleep,
+  /// this device, switch profile) and the rest of the menu live in More.
+  Widget _mobileShell(LauncherLayout layout, Widget pageBody) {
+    final profile = SelectedProfileScope.maybeOf(context);
+    final profileName = profile?.profile.name.trim() ?? '';
+    bool canLeave() =>
+        !AppUpdates.instance.view.value.busy &&
+        !AppUpdates.instance.recoveryRequired &&
+        !StoreJob.operationActive;
+    return ValueListenableBuilder<List<RemoteNotice>>(
+      valueListenable: RemoteInbox.instance.notices,
+      builder: (context, notices, _) => AnimatedBuilder(
+        animation: Listenable.merge([
+          PipPlaybackController.instance,
+          DeviceConnection.instance.status,
+        ]),
+        builder: (context, _) {
+          final nav = _launcherNav(notices);
+          final all = [...nav.primary, ...nav.more, ...nav.bottom];
+          List<SidebarEntry> pick(List<String> keys) => [
+            for (final key in keys)
+              ...all.where((entry) => entry.key == ValueKey(key)),
+          ];
+          SidebarEntry action(
+            String key,
+            String label,
+            IconData icon,
+            VoidCallback run,
+          ) => SidebarEntry(
+            key: ValueKey(key),
+            label: label,
+            icon: icon,
+            onPressed: () {
+              if (canLeave()) run();
+            },
+          );
+          return MobileShell(
+            layout: layout,
+            profileName: profileName,
+            connected: DeviceConnection.instance.isConnected,
+            onAskMavae: _askMavae,
+            moreBadge: notices.where((m) => !m.opened).length,
+            destinations: pick([
+              'sidebar-page-0',
+              'sidebar-live-tv',
+              'sidebar-movies',
+              'sidebar-search',
+            ]),
+            menu: [
+              MobileMenuSection(
+                'Watch & listen',
+                pick([
+                  'sidebar-music',
+                  'sidebar-page-5',
+                  'sidebar-page-1',
+                  'sidebar-page-2',
+                ]),
+              ),
+              MobileMenuSection(
+                'Your account',
+                pick(['sidebar-page-4', 'sidebar-page-3', 'sidebar-app-store']),
+              ),
+              MobileMenuSection('This device', [
+                action(
+                  'mobile-sleep',
+                  'Sleep sounds & timer',
+                  Icons.nightlight_round,
+                  _openSleepModeModal,
+                ),
+                ...pick(['tv-header-stop-pip']),
+                action(
+                  'mobile-device',
+                  'This device',
+                  Icons.devices_other_outlined,
+                  () => Navigator.of(context).push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DeviceSetupScreen(),
+                    ),
+                  ),
+                ),
+                if (profile != null)
+                  action(
+                    'mobile-switch-profile',
+                    'Switch profile',
+                    Icons.switch_account_outlined,
+                    profile.switchProfile,
+                  ),
+                ...pick(['launcher-themes', 'launcher-settings']),
+              ]),
+              MobileMenuSection(
+                'Help',
+                pick(['sidebar-help', 'sidebar-home-hub']),
+              ),
+            ],
+            body: pageBody,
+          );
+        },
+      ),
+    );
+  }
+
+  bool _touchLayout(BuildContext context) =>
+      !AndroidTvPlatform.instance.isTv &&
+      launcherLayoutFor(MediaQuery.sizeOf(context)) != LauncherLayout.wide;
 
   Widget _withSidebar(bool compact, Widget content) {
     if (compact) return content;
@@ -2152,9 +2272,9 @@ class _LauncherState extends State<Launcher>
                   ),
                 ),
         ),
-        // On wide screens these live in the sidebar (Messages, Get help,
-        // App Store); phones keep them at the bottom of Home.
-        if (compact) ...[
+        // Wide screens have these in the sidebar and phones/tablets in More;
+        // only the remaining compact layouts (none today) show them here.
+        if (compact && !_touchLayout(context)) ...[
           const SizedBox(height: 26),
           ...infoBlocks,
           const SizedBox(height: 24),
@@ -3167,6 +3287,33 @@ class _LauncherState extends State<Launcher>
     final themePreset = context.millitopTheme.layoutPreset;
     final activeProfileName =
         SelectedProfileScope.maybeOf(context)?.profile.name.trim() ?? '';
+    // Phones, tablets and foldables get a touch layout (bottom tabs or a
+    // rail); TV and wide screens keep the sidebar/remote layout.
+    final mobileLayout = AndroidTvPlatform.instance.isTv
+        ? null
+        : launcherLayoutFor(MediaQuery.sizeOf(context));
+    final touchShell =
+        mobileLayout != null && mobileLayout != LauncherLayout.wide;
+    final Widget pageBody = FocusTraversalGroup(
+                          policy: ReadingOrderTraversalPolicy(),
+                          child: (page == 1 || page == 5) && !serviceLocked
+                              ? PlaylistsScreen(
+                                  key: ValueKey('${widget.profileId}:$page'),
+                                  profileId: widget.profileId,
+                                  embedded: true,
+                                  view: page == 5
+                                      ? PlaylistHubView.playlists
+                                      : PlaylistHubView.discover,
+                                )
+                              : page == 0
+                              ? RefreshIndicator(
+                                  onRefresh: _refreshHomeFromPullDown,
+                                  child: _pagedScrollBody(
+                                    alwaysScrollable: true,
+                                  ),
+                                )
+                              : _pagedScrollBody(alwaysScrollable: false),
+                        );
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () {
@@ -3190,13 +3337,17 @@ class _LauncherState extends State<Launcher>
               ),
               child: SafeArea(
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    compact ? 12 : 0,
-                    compact ? 12 : 0,
-                    compact ? 12 : 36,
-                    16,
-                  ),
-                  child: _withSidebar(
+                  padding: touchShell
+                      ? EdgeInsets.zero
+                      : EdgeInsets.fromLTRB(
+                          compact ? 12 : 0,
+                          compact ? 12 : 0,
+                          compact ? 12 : 36,
+                          16,
+                        ),
+                  child: touchShell
+                      ? _mobileShell(mobileLayout!, pageBody)
+                      : _withSidebar(
                     compact,
                     Column(
                     children: [
@@ -3205,28 +3356,7 @@ class _LauncherState extends State<Launcher>
                         _navigationHeader(compact, themePreset),
                         const SizedBox(height: 14),
                       ],
-                      Expanded(
-                        child: FocusTraversalGroup(
-                          policy: ReadingOrderTraversalPolicy(),
-                          child: (page == 1 || page == 5) && !serviceLocked
-                              ? PlaylistsScreen(
-                                  key: ValueKey('${widget.profileId}:$page'),
-                                  profileId: widget.profileId,
-                                  embedded: true,
-                                  view: page == 5
-                                      ? PlaylistHubView.playlists
-                                      : PlaylistHubView.discover,
-                                )
-                              : page == 0
-                              ? RefreshIndicator(
-                                  onRefresh: _refreshHomeFromPullDown,
-                                  child: _pagedScrollBody(
-                                    alwaysScrollable: true,
-                                  ),
-                                )
-                              : _pagedScrollBody(alwaysScrollable: false),
-                        ),
-                      ),
+                      Expanded(child: pageBody),
                       const SizedBox(height: 10),
                       ValueListenableBuilder<AppUpdateView>(
                         valueListenable: AppUpdates.instance.view,

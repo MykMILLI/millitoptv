@@ -88,7 +88,7 @@ void main() {
     expect(find.byKey(const ValueKey('sidebar-live-tv')), findsOneWidget);
   });
 
-  testWidgets('phones keep the compact top menu instead of the sidebar', (
+  testWidgets('phones use the touch layout instead of the sidebar', (
     tester,
   ) async {
     await _pumpLauncher(tester, const Size(412, 915));
