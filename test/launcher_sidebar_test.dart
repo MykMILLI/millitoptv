@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:millitop_tv/main.dart';
 import 'package:millitop_tv/screens/home/home_search_hero.dart';
 import 'package:millitop_tv/screens/home/home_welcome_bar.dart';
+import 'package:millitop_tv/services/device_connection.dart';
 import 'package:millitop_tv/widgets/launcher_sidebar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,6 +24,9 @@ void main() {
   testWidgets('wide screens get the sidebar with the short main menu', (
     tester,
   ) async {
+    // This household uses Home Hub, so its button is in the sidebar.
+    DeviceConnection.instance.homeHub.value = true;
+    addTearDown(() => DeviceConnection.instance.homeHub.value = false);
     await _pumpLauncher(tester, const Size(1920, 1080));
     expect(find.byType(LauncherSidebar), findsOneWidget);
     for (final key in [
@@ -46,6 +50,15 @@ void main() {
     expect(find.text('Recordings'), findsOneWidget);
     expect(find.text('Messages'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Home Hub stays hidden for households that do not use it', (
+    tester,
+  ) async {
+    DeviceConnection.instance.homeHub.value = false;
+    await _pumpLauncher(tester, const Size(1920, 1080));
+    expect(find.byKey(const ValueKey('sidebar-help')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sidebar-home-hub')), findsNothing);
   });
 
   testWidgets('wide Home follows the approved order without clutter', (
