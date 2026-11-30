@@ -90,11 +90,10 @@ if ($windows) {
   $win = @'
 $ErrorActionPreference = 'Stop'
 $d = Join-Path $HOME 'mavae-ears'
-New-Item -ItemType Directory -Force (Join-Path $d 'src'), (Join-Path $d 'secrets') | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $d 'src') | Out-Null
 Get-ChildItem (Join-Path $d 'src') | Remove-Item -Recurse -Force
 tar -xzf (Join-Path $HOME 'mavae-ears.tgz') -C (Join-Path $d 'src')
 Remove-Item (Join-Path $HOME 'mavae-ears.tgz') -Force
-[IO.File]::WriteAllText((Join-Path $d 'secrets\ears_key'), $key)
 # Docker Desktop keeps Docker Hub sign-ins in Windows Credential Manager,
 # which an SSH session can't open ("A specified logon session does not
 # exist"). Public images need no sign-in, so use a copy of Docker's settings
@@ -123,7 +122,13 @@ if ($LASTEXITCODE -ne 0) { Write-Output 'Docker Desktop is not running on this s
 docker build -q -t mavae-ears:latest (Join-Path $d 'src') | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Output 'Building the ears failed.'; exit 4 }
 docker rm -f mavae-ears *> $null
-docker run -d --name mavae-ears --restart unless-stopped -p __PORT__:8790 -v mavae-ears-data:/data -v "$(Join-Path $d 'secrets'):/run/secrets:ro" mavae-ears:latest | Out-Null
+# Docker Desktop runs as the signed-in Windows user, who may not be allowed
+# into this account's folders, so the key goes into the ears' own data volume
+# (over stdin; never on a command line).
+$key | docker run --rm -i -v mavae-ears-data:/data --entrypoint python mavae-ears:latest -c "import os,sys; os.makedirs('/data/secrets', exist_ok=True); open('/data/secrets/ears_key','w').write(sys.stdin.read().strip()); os.chmod('/data/secrets/ears_key', 0o600)"
+if ($LASTEXITCODE -ne 0) { Write-Output 'Saving the key for the ears failed.'; exit 5 }
+Remove-Item (Join-Path $d 'secrets') -Recurse -Force -ErrorAction SilentlyContinue
+docker run -d --name mavae-ears --restart unless-stopped -p __PORT__:8790 -v mavae-ears-data:/data mavae-ears:latest | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Output 'Starting the ears failed.'; exit 5 }
 for ($i = 0; $i -lt 60; $i++) {
   docker exec mavae-ears python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8790/health',timeout=3)" *> $null

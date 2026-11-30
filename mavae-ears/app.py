@@ -43,11 +43,16 @@ def _key() -> str:
     explicit = os.environ.get('EARS_KEY', '').strip()
     if explicit:
         return explicit
-    try:
-        with open('/run/secrets/ears_key', encoding='utf-8') as f:
-            return f.read().strip()
-    except OSError:
-        return ''
+    # A mounted secrets folder (Linux), or the data volume (Windows / Docker Desktop).
+    for path in ('/run/secrets/ears_key', os.path.join(DATA, 'secrets', 'ears_key')):
+        try:
+            with open(path, encoding='utf-8') as f:
+                value = f.read().strip()
+            if value:
+                return value
+        except OSError:
+            continue
+    return ''
 
 
 KEY = _key()
