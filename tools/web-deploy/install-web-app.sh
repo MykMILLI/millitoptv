@@ -47,6 +47,26 @@ while IFS= read -r -d '' new; do
 done < <(find "$STAGE/managed" -type f -print0)
 ok "host files match known versions"
 
+# Optional files: updated only when the host copy is one we shipped before;
+# a hand-edited host copy is kept as it is.
+if [[ -d "$STAGE/optional" ]]; then
+  while IFS= read -r -d '' new; do
+    rel="${new#"$STAGE/optional/"}"
+    keep=1
+    if [[ ! -f "$rel" ]] || same "$rel" "$new"; then
+      keep=0
+    else
+      for known in "$STAGE/known/$rel".*; do
+        [[ -f "$known" ]] && same "$rel" "$known" && { keep=0; break; }
+      done
+    fi
+    if [[ $keep == 1 ]]; then
+      rm -f "$new"
+      warn "kept the server's own $rel (it was changed on the server). Everything else still updates; Mavae's new personality just isn't added to that file."
+    fi
+  done < <(find "$STAGE/optional" -type f -print0)
+fi
+
 # .env: the browser Origin must be allowed.
 PUBLIC="https://tvadmin.millitop.net"
 if [[ -f .env ]] && ! grep -E '^ALLOWED_ORIGINS=' .env | grep -q "$PUBLIC"; then
@@ -60,7 +80,7 @@ ok "backup: $BACKUP"
 rollback(){
   echo "Rolling back..." >&2
   rm -rf server/account-web
-  rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx web/PlaybackDiagnosticsPanel.jsx server/playback-diagnostics-routes.mjs server/hub-mavae-routes.mjs server/hub-mavae-routes.test.mjs
+  rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx web/PlaybackDiagnosticsPanel.jsx server/playback-diagnostics-routes.mjs server/hub-mavae-routes.mjs server/hub-mavae-routes.test.mjs server/mavae-voice.mjs server/mavae-voice.test.mjs server/mavae-persona.mjs
   tar xzf "$BACKUP" -C "$DASH"
   "${COMPOSE[@]}" build "$SERVICE" >/dev/null 2>&1 && "${COMPOSE[@]}" up -d "$SERVICE" >/dev/null 2>&1 \
     && echo "Previous version restored." >&2 || echo "Restore rebuild failed; run: ${COMPOSE[*]} up -d --build $SERVICE" >&2
@@ -68,6 +88,7 @@ rollback(){
 
 cp -r "$STAGE/added/." .
 cp -r "$STAGE/managed/." .
+[[ -d "$STAGE/optional" ]] && cp -r "$STAGE/optional/." .
 rm -rf web-app && mkdir web-app && cp -r "$STAGE/web-app/." web-app/
 ok "files installed"
 
