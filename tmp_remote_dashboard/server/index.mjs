@@ -21,6 +21,7 @@ import { readBridgeKey, registerHubMavaeRoutes, sameKey as mavaeSameKey } from '
 import { registerMavaeVoiceRoutes } from './mavae-voice.mjs';
 import { LessonNotifier, LessonStore, registerMavaeLessonRoutes } from './mavae-lessons.mjs';
 import { registerHomeAssistantRoutes } from './home-assistant.mjs';
+import { EarsTickets, attachEarsProxy, registerEarsRoutes } from './ears.mjs';
 import { AccountMailer, AccountSettings, SettingsSealer, composeLessonDigest, loadMasterSecret as loadAccountSecret, smtpFromFile } from './account-mailer.mjs';
 import { PgTelemetryStore } from './telemetry-store.mjs';
 import express from 'express';
@@ -101,6 +102,8 @@ app.use('/api/device/profile-sync/push', express.json({ limit: '1mb' }));
 app.use('/api/device/live-tv/config', express.json({ limit: '1mb' }));
 app.use('/api/device/household/profiles', express.json({ limit: '64mb' }));
 app.use('/api/device/telemetry', express.json({ limit: '1mb' }));
+// Voice profiles carry a few short recordings.
+app.use('/api/hub/ears/enroll', express.json({ limit: '6mb' }));
 app.use(express.json({ limit: '32kb' }));
 
 app.use('/api', (req, res, next) => {
@@ -362,6 +365,12 @@ const mavaeLessons = registerMavaeLessonRoutes(app, {
 registerHubMavaeRoutes(app, { limiter: rateLimit, teach: mavaeLessons.hubTeach, lessonsFor: mavaeLessons.hubLessons });
 // Mavae's hands in the house (lights, TV, locks...) through Home Assistant.
 registerHomeAssistantRoutes(app, { limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey });
+// Mavae's ears: wake word, speech-to-text and voiceprints on the AI server.
+const earsTickets = new EarsTickets();
+registerEarsRoutes(app, {
+  pool, tickets: earsTickets, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey,
+  householdFor: query => mavaeLessonStore.householdFor(query)
+});
 registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey });
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
 registerLiveTvRoutes(
@@ -539,6 +548,7 @@ app.use((error, req, res, next) => {
 const server = app.listen(3000, '0.0.0.0', () => {
   console.log('Millitop TV Dashboard listening on port 3000.');
 });
+attachEarsProxy(server, { tickets: earsTickets });
 
 async function shutdown() {
   tmdbDiscovery.stop();
