@@ -41,7 +41,7 @@ function Invoke-Remote([string]$HostAlias, [string]$Script) {
 # A tiny starter reads the key (first line) and then the script from stdin,
 # which keeps the command line short (Windows caps it near 8,000 characters).
 function Invoke-RemoteWindows([string]$HostAlias, [string]$Script, [string]$Stdin) {
-  $starter = '$key = [Console]::In.ReadLine().Trim(); $script = [Console]::In.ReadToEnd(); . ([scriptblock]::Create($script))'
+  $starter = '$ProgressPreference = ''SilentlyContinue''; $key = [Console]::In.ReadLine().Trim(); $script = [Console]::In.ReadToEnd(); . ([scriptblock]::Create($script))'
   $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($starter))
   $psi = New-Object Diagnostics.ProcessStartInfo 'ssh', "-oBatchMode=yes $HostAlias powershell -NoProfile -NonInteractive -EncodedCommand $encoded"
   $psi.UseShellExecute = $false
@@ -95,6 +95,24 @@ Get-ChildItem (Join-Path $d 'src') | Remove-Item -Recurse -Force
 tar -xzf (Join-Path $HOME 'mavae-ears.tgz') -C (Join-Path $d 'src')
 Remove-Item (Join-Path $HOME 'mavae-ears.tgz') -Force
 [IO.File]::WriteAllText((Join-Path $d 'secrets\ears_key'), $key)
+# Docker Desktop keeps Docker Hub sign-ins in Windows Credential Manager,
+# which an SSH session can't open ("A specified logon session does not
+# exist"). Public images need no sign-in, so use a copy of Docker's settings
+# without the credential store (engine/context settings are kept).
+$dockerHome = Join-Path $HOME '.docker'
+$cfgDir = Join-Path $d 'docker-config'
+New-Item -ItemType Directory -Force $cfgDir | Out-Null
+$settings = [ordered]@{}
+$original = Join-Path $dockerHome 'config.json'
+if (Test-Path $original) {
+  try {
+    $o = Get-Content $original -Raw | ConvertFrom-Json
+    foreach ($p in $o.PSObject.Properties) { if ($p.Name -notin @('credsStore', 'credHelpers', 'auths')) { $settings[$p.Name] = $p.Value } }
+  } catch { }
+}
+if (Test-Path (Join-Path $dockerHome 'contexts')) { Copy-Item (Join-Path $dockerHome 'contexts') $cfgDir -Recurse -Force }
+($settings | ConvertTo-Json -Depth 10) | Set-Content (Join-Path $cfgDir 'config.json') -Encoding ascii
+$env:DOCKER_CONFIG = $cfgDir
 $ErrorActionPreference = 'Continue'
 docker version *> $null
 if ($LASTEXITCODE -ne 0) { Write-Output 'Docker Desktop is not running on this server. Start it (and set it to start when you sign in), then run the setup again.'; exit 3 }
