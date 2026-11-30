@@ -19,6 +19,44 @@ const mavaeOwnVoice = MavaeTtsVoice(
   attributes: {'gender': 'female', 'quality': 'natural'},
 );
 
+const _femaleNames = [
+  'ava', 'emma', 'jenny', 'aria', 'michelle', 'samantha', 'allison', 'susan', 'zira', 'hazel', 'libby', 'sonia',
+  'natasha', 'clara', 'karen', 'moira', 'tessa', 'fiona', 'victoria', 'sara', 'eva', 'joanna', 'salli', 'kendra',
+];
+final _maleNames = RegExp(
+  r'\b(david|mark|guy|george|james|daniel|alex|fred|ryan|eric|christopher|andrew|brian|roger|tony|thomas|male)\b',
+  caseSensitive: false,
+);
+
+/// The best woman's voice this device has, for when Mavae's own voice can't
+/// be reached. Null if it has none (the device then uses its default).
+MavaeTtsVoice? mavaeFemaleBackupVoice(List<MavaeTtsVoice> voices) {
+  int score(MavaeTtsVoice v) {
+    final name = v.name.toLowerCase();
+    if (_maleNames.hasMatch(name) && !v.likelyFemale) return -1;
+    var s = 0;
+    if (v.likelyFemale) s += 6;
+    final i = _femaleNames.indexWhere((n) => RegExp('\\b$n\\b').hasMatch(name));
+    if (i >= 0) s += 5 + (_femaleNames.length - i) ~/ 6;
+    if (v.likelyWarm) s += 2;
+    if (v.languageCode == 'en') s += 3;
+    if (v.locale.toLowerCase() == 'en-us') s += 1;
+    return s;
+  }
+
+  MavaeTtsVoice? best;
+  var bestScore = 5; // must at least look female
+  for (final v in voices) {
+    if (v.id == mavaeOwnVoiceId) continue;
+    final s = score(v);
+    if (s > bestScore) {
+      best = v;
+      bestScore = s;
+    }
+  }
+  return best;
+}
+
 /// Plays one short clip and completes when it has finished.
 abstract class MavaeClipPlayer {
   Future<void> play(Uri url, {required double volume});
@@ -96,6 +134,7 @@ class MavaeOwnVoiceSynthesizer implements MavaeSpeechSynthesizer {
   VoidCallback? _onStart;
   VoidCallback? _onComplete;
   bool _useOwn = true;
+  List<MavaeTtsVoice> _deviceVoices = const [];
   double _volume = 1.0;
   int _token = 0;
 
@@ -124,6 +163,7 @@ class MavaeOwnVoiceSynthesizer implements MavaeSpeechSynthesizer {
     } catch (error) {
       AppLog.warn(LogCategory.app, 'Device voices unavailable; Mavae keeps her own voice', error: error);
     }
+    _deviceVoices = deviceVoices;
     return [mavaeOwnVoice, ...deviceVoices];
   }
 
@@ -139,7 +179,8 @@ class MavaeOwnVoiceSynthesizer implements MavaeSpeechSynthesizer {
     _volume = volume;
     try {
       await _device.applyVoiceSettings(
-        voice: _useOwn ? null : voice,
+        // Her backup is always a woman's voice, never the device default.
+        voice: _useOwn ? mavaeFemaleBackupVoice(_deviceVoices) : voice,
         rate: rate,
         volume: volume,
         pitch: pitch,

@@ -102,6 +102,26 @@ void main() {
     expect(device.spoken.last, 'Try again');
   });
 
+  test('her backup voice is a woman, never the device default', () {
+    const voices = [
+      MavaeTtsVoice(id: 'd', name: 'Microsoft David - English (United States)', locale: 'en-US'),
+      MavaeTtsVoice(id: 'm', name: 'Microsoft Mark - English (United States)', locale: 'en-US'),
+      MavaeTtsVoice(id: 'z', name: 'Microsoft Zira - English (United States)', locale: 'en-US'),
+      MavaeTtsVoice(id: 'a', name: 'Microsoft Ava Online (Natural) - English (United States)', locale: 'en-US'),
+    ];
+    expect(mavaeFemaleBackupVoice(voices)?.id, 'a');
+    expect(mavaeFemaleBackupVoice(voices.take(3).toList())?.id, 'z');
+    expect(mavaeFemaleBackupVoice(voices.take(2).toList()), isNull);
+  });
+
+  test('when her voice is unreachable, the backup gets a female device voice', () async {
+    final device = _DeviceVoice();
+    final synth = MavaeOwnVoiceSynthesizer(device: device, player: _Player(), speechUrl: (_) async => null);
+    await synth.listVoices();
+    await synth.applyVoiceSettings(voice: mavaeOwnVoice, rate: .5, volume: 1, pitch: 1, usePitch: true);
+    expect(device.applied?.id, 'en-us|aria|1');
+  });
+
   test('picking a device voice uses the device', () async {
     final device = _DeviceVoice();
     final player = _Player();

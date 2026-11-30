@@ -125,6 +125,7 @@ function cleanList(value, limit = 12) {
 export function homeContext(raw) {
   const home = raw && typeof raw === 'object' ? raw : {};
   return {
+    today: Array.isArray(home.today) ? home.today.filter(t => typeof t === 'string' && t.trim()).map(t => t.trim().slice(0, 400)).slice(0, 10) : [],
     lists: cleanList(home.shopping_lists),
     people: cleanList(home.people, 20),
     kids: cleanList(home.kids),
@@ -145,7 +146,7 @@ export function systemPrompt(member, home = homeContext(), lessons = '') {
   return `${MAVAE_PERSONA}
 
 Right now you're talking with ${first} in Home Hub. It's ${timeOfDay()}.
-
+${home.today?.length ? `\nWhat's happening at home today (from Home Hub; use it to answer like someone who lives here, and offer a helpful next step):\n${home.today.map(t => `- ${t}`).join('\n')}\n` : ''}
 What you can do in Home Hub (Home Hub asks any follow-up and makes the change as ${first}, with an Undo):
 - Add things to a shopping list.${home.lists.length ? ` Their lists: ${home.lists.join(', ')}.` : ''}
 - ${home.canAddChores ? 'Add a chore or to-do for someone.' : 'Chores are not open to this person.'}${home.people.length ? ` People: ${home.people.join(', ')}.` : ''}

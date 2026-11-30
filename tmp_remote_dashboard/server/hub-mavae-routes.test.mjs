@@ -103,3 +103,10 @@ test('corrections teach Mavae, and her lessons reach the AI', async () => {
     assert.match(lessonsSeen, /pizza night/);
   });
 });
+
+test('Mavae is told what is happening at home today', () => {
+  const home = homeContext({ today: ['Bedtime is 8:30 PM. Rachel reads tonight; Harley picks the book and Avery picks the movie.', 42] });
+  assert.equal(home.today.length, 1);
+  assert.match(systemPrompt({ name: 'Mykal Mills' }, home), /Rachel reads tonight/);
+  assert.doesNotMatch(systemPrompt({ name: 'Mykal' }, homeContext({})), /happening at home/);
+});
