@@ -125,6 +125,10 @@ function cleanList(value, limit = 12) {
 export function homeContext(raw) {
   const home = raw && typeof raw === 'object' ? raw : {};
   return {
+    speaker: home.speaker && typeof home.speaker === 'object' ? {
+      kind: ['child', 'adult', 'extended family'].includes(home.speaker.kind) ? home.speaker.kind : 'adult',
+      facts: cleanList(home.speaker.facts, 4).map(f => f.slice(0, 80)),
+    } : { kind: 'adult', facts: [] },
     today: Array.isArray(home.today) ? home.today.filter(t => typeof t === 'string' && t.trim()).map(t => t.trim().slice(0, 400)).slice(0, 10) : [],
     lists: cleanList(home.shopping_lists),
     people: cleanList(home.people, 20),
@@ -146,7 +150,9 @@ export function systemPrompt(member, home = homeContext(), lessons = '') {
   return `${MAVAE_PERSONA}
 
 Right now you're talking with ${first} in Home Hub. It's ${timeOfDay()}.
-${home.today?.length ? `\nWhat's happening at home today (from Home Hub; use it to answer like someone who lives here, and offer a helpful next step):\n${home.today.map(t => `- ${t}`).join('\n')}\n` : ''}
+${home.speaker?.kind === 'child'
+    ? `${first} is one of the kids. Talk like a kind, fun big sister would: short simple words, lots of encouragement, a little playful, never scary or grown-up topics. Be proud of them and remember what they tell you.\n`
+    : home.speaker?.kind === 'extended family' ? `${first} is extended family (a grandparent, aunt, uncle or similar). Be warm and welcoming.\n` : ''}${home.speaker?.facts?.length ? `About ${first}: ${home.speaker.facts.join('; ')}.\n` : ''}${home.today?.length ? `\nWhat's happening at home today (from Home Hub; use it to answer like someone who lives here, and offer a helpful next step):\n${home.today.map(t => `- ${t}`).join('\n')}\n` : ''}
 What you can do in Home Hub (Home Hub asks any follow-up and makes the change as ${first}, with an Undo):
 - Add things to a shopping list.${home.lists.length ? ` Their lists: ${home.lists.join(', ')}.` : ''}
 - ${home.canAddChores ? 'Add a chore or to-do for someone.' : 'Chores are not open to this person.'}${home.people.length ? ` People: ${home.people.join(', ')}.` : ''}

@@ -110,3 +110,12 @@ test('Mavae is told what is happening at home today', () => {
   assert.match(systemPrompt({ name: 'Mykal Mills' }, home), /Rachel reads tonight/);
   assert.doesNotMatch(systemPrompt({ name: 'Mykal' }, homeContext({})), /happening at home/);
 });
+
+test('Mavae talks to kids like kids, and knows little things about each person', () => {
+  const kid = homeContext({ speaker: { kind: 'child', facts: ['favorite color purple'] } });
+  const prompt = systemPrompt({ name: 'Avery' }, kid);
+  assert.match(prompt, /one of the kids/);
+  assert.match(prompt, /About Avery: favorite color purple/);
+  assert.doesNotMatch(systemPrompt({ name: 'Mykal' }, homeContext({ speaker: { kind: 'adult' } })), /one of the kids/);
+  assert.equal(homeContext({ speaker: { kind: 'robot' } }).speaker.kind, 'adult');
+});

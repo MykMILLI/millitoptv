@@ -20,6 +20,7 @@ import { registerPlaybackDiagnosticsRoutes } from './playback-diagnostics-routes
 import { readBridgeKey, registerHubMavaeRoutes, sameKey as mavaeSameKey } from './hub-mavae-routes.mjs';
 import { registerMavaeVoiceRoutes } from './mavae-voice.mjs';
 import { LessonNotifier, LessonStore, registerMavaeLessonRoutes } from './mavae-lessons.mjs';
+import { registerHomeAssistantRoutes } from './home-assistant.mjs';
 import { AccountMailer, AccountSettings, SettingsSealer, composeLessonDigest, loadMasterSecret as loadAccountSecret, smtpFromFile } from './account-mailer.mjs';
 import { PgTelemetryStore } from './telemetry-store.mjs';
 import express from 'express';
@@ -359,6 +360,8 @@ const mavaeLessons = registerMavaeLessonRoutes(app, {
 });
 // Mavae for MILLITOP Home Hub (Home Hub's server calls this with a shared key).
 registerHubMavaeRoutes(app, { limiter: rateLimit, teach: mavaeLessons.hubTeach, lessonsFor: mavaeLessons.hubLessons });
+// Mavae's hands in the house (lights, TV, locks...) through Home Assistant.
+registerHomeAssistantRoutes(app, { limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey });
 registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey });
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
 registerLiveTvRoutes(

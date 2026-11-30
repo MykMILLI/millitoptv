@@ -122,6 +122,25 @@ void main() {
     expect(device.applied?.id, 'en-us|aria|1');
   });
 
+  test('long replies are spoken a sentence at a time, next one fetched while the first plays', () async {
+    expect(mavaeSentences('Ok! Rachel is reading tonight. Avery picks the movie. Want a reminder?'),
+        ['Ok! Rachel is reading tonight.', 'Avery picks the movie.', 'Want a reminder?']);
+    final asked = <String>[];
+    final player = _Player();
+    final synth = MavaeOwnVoiceSynthesizer(
+      device: _DeviceVoice(),
+      player: player,
+      speechUrl: (t) async {
+        asked.add(t);
+        return Uri.parse('https://x/api/mavae/voice/${'a' * 23}${asked.length}.mp3');
+      },
+    );
+    await synth.applyVoiceSettings(voice: mavaeOwnVoice, rate: .5, volume: 1, pitch: 1, usePitch: true);
+    await synth.speak('Rachel is reading tonight. Avery picks the movie.');
+    expect(asked, ['Rachel is reading tonight.', 'Avery picks the movie.']);
+    expect(player.played.length, 2);
+  });
+
   test('picking a device voice uses the device', () async {
     final device = _DeviceVoice();
     final player = _Player();

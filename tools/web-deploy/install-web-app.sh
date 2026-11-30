@@ -80,7 +80,7 @@ ok "backup: $BACKUP"
 rollback(){
   echo "Rolling back..." >&2
   rm -rf server/account-web
-  rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx web/PlaybackDiagnosticsPanel.jsx server/playback-diagnostics-routes.mjs server/hub-mavae-routes.mjs server/hub-mavae-routes.test.mjs server/mavae-voice.mjs server/mavae-voice.test.mjs server/mavae-persona.mjs server/mavae-lessons.mjs server/mavae-lessons.test.mjs web/MavaeLessonsPanel.jsx
+  rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx web/PlaybackDiagnosticsPanel.jsx server/playback-diagnostics-routes.mjs server/hub-mavae-routes.mjs server/hub-mavae-routes.test.mjs server/mavae-voice.mjs server/mavae-voice.test.mjs server/mavae-persona.mjs server/mavae-lessons.mjs server/mavae-lessons.test.mjs web/MavaeLessonsPanel.jsx server/home-assistant.mjs server/home-assistant.test.mjs
   tar xzf "$BACKUP" -C "$DASH"
   "${COMPOSE[@]}" build "$SERVICE" >/dev/null 2>&1 && "${COMPOSE[@]}" up -d "$SERVICE" >/dev/null 2>&1 \
     && echo "Previous version restored." >&2 || echo "Restore rebuild failed; run: ${COMPOSE[*]} up -d --build $SERVICE" >&2

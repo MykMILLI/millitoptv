@@ -38,7 +38,8 @@ $added = @(
   'web/HouseholdLoginsPanel.jsx', 'web/PlaybackDiagnosticsPanel.jsx', 'server/playback-diagnostics-routes.mjs',
   'server/hub-mavae-routes.mjs', 'server/hub-mavae-routes.test.mjs',
   'server/mavae-voice.mjs', 'server/mavae-voice.test.mjs', 'server/mavae-persona.mjs',
-  'server/mavae-lessons.mjs', 'server/mavae-lessons.test.mjs', 'web/MavaeLessonsPanel.jsx'
+  'server/mavae-lessons.mjs', 'server/mavae-lessons.test.mjs', 'web/MavaeLessonsPanel.jsx',
+  'server/home-assistant.mjs', 'server/home-assistant.test.mjs'
 )
 
 foreach ($f in $managed + $optional) {

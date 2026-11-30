@@ -8,6 +8,7 @@ Works hand in hand with MILLITOP Home Hub: Go to Home Hub opens Home Hub already
 Mavae has her own voice: the same natural voice in MILLITOP TV (Android, Windows, web) and Home Hub, made on your own server. She reads her replies aloud by default (turn it off or pick a device voice in her voice settings); if her voice can't be reached she uses the device's voice.
 Mavae is warmer and more human: she talks with you, notices when you sound tired or excited, and answers in her own words instead of robotic confirmations.
 Mavae learns: correct her ("no, I meant Bluey", "remember that Friday is movie night", "when I say my show I mean Abbott Elementary") and she remembers it in MILLITOP TV and Home Hub. The account owner's and trainers' lessons apply right away; anyone else's wait for approval on the dashboard's Mavae's lessons page, with an email when something is waiting.
+Mavae starts talking sooner: she speaks a sentence at a time instead of waiting for the whole reply.
 Household sync no longer fails when saving profile pictures on devices without file storage.
 Windows installer uses the existing application update signature. Android APK is a development-key-signed sideload/test build, not a production/store-signed package. Both are available from dashboard Quick downloads; automatic device rollout is not enabled by publication.
 GPLv3 corresponding source and build instructions are available alongside the binaries in dashboard Quick downloads.

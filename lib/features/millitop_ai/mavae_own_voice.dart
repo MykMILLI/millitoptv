@@ -57,6 +57,24 @@ MavaeTtsVoice? mavaeFemaleBackupVoice(List<MavaeTtsVoice> voices) {
   return best;
 }
 
+/// Splits a reply into sentences to speak one after another (very short ones
+/// are joined to the next, and there are at most six parts).
+List<String> mavaeSentences(String text) {
+  final raw = RegExp(r'[^.!?…]+(?:[.!?…]+["”’)\]]*|$)\s*')
+      .allMatches(text)
+      .map((m) => m.group(0)!.trim())
+      .where((p) => p.isNotEmpty);
+  final out = <String>[];
+  for (final p in raw) {
+    if (out.isNotEmpty && (out.last.length < 18 || out.length >= 6)) {
+      out[out.length - 1] = '${out.last} $p';
+    } else {
+      out.add(p);
+    }
+  }
+  return out.isEmpty ? [text] : out;
+}
+
 /// Plays one short clip and completes when it has finished.
 abstract class MavaeClipPlayer {
   Future<void> play(Uri url, {required double volume});
@@ -194,26 +212,49 @@ class MavaeOwnVoiceSynthesizer implements MavaeSpeechSynthesizer {
   @override
   bool get supportsPitch => _device.supportsPitch;
 
+  /// Speaks a sentence at a time: the first (short) sentence starts playing
+  /// as soon as it's ready while the next one is being made, so she starts
+  /// talking almost right away.
   @override
   Future<void> speak(String text) async {
     final token = ++_token;
-    if (_useOwn) {
-      final url = await _speechUrl(text);
-      if (token != _token) return; // stopped or replaced while fetching
-      if (url != null) {
-        _onStart?.call();
+    if (!_useOwn) {
+      await _device.speak(text);
+      return;
+    }
+    final parts = mavaeSentences(text);
+    var next = _speechUrl(parts.first);
+    var started = false;
+    try {
+      for (var i = 0; i < parts.length; i++) {
+        final url = await next;
+        if (token != _token) return; // stopped or replaced
+        if (url == null) {
+          if (started) _onComplete?.call();
+          started = false;
+          await _device.speak(parts.sublist(i).join(' '));
+          return;
+        }
+        if (i + 1 < parts.length) next = _speechUrl(parts[i + 1]);
+        if (!started) {
+          started = true;
+          _onStart?.call();
+        }
         try {
           await _player.play(url, volume: _volume);
-          return;
         } catch (error) {
           AppLog.warn(LogCategory.app, "Mavae's voice clip did not play; using the device voice", error: error);
           if (token != _token) return;
-        } finally {
           _onComplete?.call();
+          started = false;
+          await _device.speak(parts.sublist(i).join(' '));
+          return;
         }
+        if (token != _token) return;
       }
+    } finally {
+      if (started) _onComplete?.call();
     }
-    await _device.speak(text);
   }
 
   @override
