@@ -16,6 +16,7 @@ export default function HouseholdLoginsPanel({ request, token, households }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [homeHub, setHomeHub] = useState(null);
 
   const household = households.find(h => h.id === householdId);
   const owner = members.find(m => m.role === 'owner');
@@ -43,6 +44,27 @@ export default function HouseholdLoginsPanel({ request, token, households }) {
     setLink(null);
     loadMembers().catch(e => setError(e.message));
   }, [householdId, ready]);
+
+  useEffect(() => {
+    setHomeHub(null);
+    if (!householdId) return;
+    request(`/api/admin/households/${householdId}/features`).then(f => setHomeHub(Boolean(f.homeHub))).catch(() => setHomeHub(null));
+  }, [householdId, token]);
+
+  async function toggleHomeHub(enabled) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const saved = await request(`/api/admin/households/${householdId}/features`, { method: 'POST', body: JSON.stringify({ homeHub: enabled }) });
+      setHomeHub(Boolean(saved.homeHub));
+      setNotice(saved.homeHub
+        ? `${household?.name ?? 'This household'} now has Home Hub: "Go to Home Hub" and Mavae's Home Hub help appear in their apps.`
+        : `Home Hub is off for ${household?.name ?? 'this household'}. Their apps no longer show it.`);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function act(work, message) {
     setBusy(true); setError(''); setNotice('');
@@ -135,6 +157,10 @@ export default function HouseholdLoginsPanel({ request, token, households }) {
           {households.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
         </select>
       </label>
+      {homeHub !== null && <label style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '10px 0' }}>
+        <input type="checkbox" checked={homeHub} disabled={busy} onChange={e => toggleHomeHub(e.target.checked)}/>
+        <span><strong>MILLITOP Home Hub</strong>: this household uses Home Hub (shows "Go to Home Hub" in the apps, and lets Mavae help with it). Off for households that don't have Home Hub.</span>
+      </label>}
       {!ready && <p className="empty">Finish the database step above, then you can add people here.</p>}
 
       {ready && <>

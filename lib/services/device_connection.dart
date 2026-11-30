@@ -19,6 +19,11 @@ class DeviceConnection {
   static const _storage = FlutterSecureStorage();
 
   final status = ValueNotifier<String>('Not connected');
+
+  /// Whether this household uses MILLITOP Home Hub (turned on per household
+  /// on the dashboard). Off: no "Go to Home Hub" and no Home Hub help.
+  final homeHub = ValueNotifier<bool>(false);
+  bool get homeHubEnabled => homeHub.value;
   final Set<String> _mediaSessions = {};
 
   Map<String, dynamic>? _record;
@@ -464,8 +469,11 @@ class DeviceConnection {
       }
 
       _record = record;
+      homeHub.value = record['homeHub'] == true;
       status.value = 'Connecting';
       await _heartbeat();
+      // Refresh household settings (Home Hub can be turned on or off on the dashboard).
+      if (record['memberEmail'] != null) unawaited(account().then((_) {}, onError: (_) {}));
     } catch (_) {
       status.value =
           'Could not initialize the saved connection. Open Device setup.';
@@ -783,6 +791,7 @@ class DeviceConnection {
           if (member is Map) 'memberRole': member['role'],
           if (data['householdName'] is String)
             'householdName': data['householdName'],
+          'homeHub': data['homeHub'] == true,
         },
       );
       return null;
@@ -849,6 +858,7 @@ class DeviceConnection {
           if (member is Map) 'memberRole': member['role'],
           if (data['householdName'] is String)
             'householdName': data['householdName'],
+          'homeHub': data['homeHub'] == true,
         },
       );
       return null;
@@ -931,10 +941,19 @@ class DeviceConnection {
     // Keep the saved role current (the owner can change in the dashboard).
     final member = result['member'];
     final saved = _record;
+    var changed = false;
     if (member is Map && saved != null && member['role'] is String &&
         member['role'] != saved['memberRole']) {
       saved['memberRole'] = member['role'];
       saved['memberEmail'] = member['email'] ?? saved['memberEmail'];
+      changed = true;
+    }
+    if (saved != null && result.containsKey('homeHub') && (result['homeHub'] == true) != (saved['homeHub'] == true)) {
+      saved['homeHub'] = result['homeHub'] == true;
+      changed = true;
+    }
+    if (saved != null) homeHub.value = saved['homeHub'] == true;
+    if (changed && saved != null) {
       try {
         await _storage.write(key: _storageKey, value: jsonEncode(saved));
       } catch (_) {}
@@ -1017,6 +1036,7 @@ class DeviceConnection {
     }
     _generation++;
     _record = record;
+    homeHub.value = record['homeHub'] == true;
     _suspended = false;
     _failures = 0;
     _sessionId = const Uuid().v4();
@@ -1098,6 +1118,7 @@ class DeviceConnection {
     _generation++;
     _timer?.cancel();
     _record = null;
+    homeHub.value = false;
     _suspended = false;
     _failures = 0;
     status.value = 'Not connected';

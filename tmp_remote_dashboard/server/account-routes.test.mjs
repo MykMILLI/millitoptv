@@ -84,6 +84,7 @@ function fakePool(state) {
   const run = async (sql, params = []) => {
     const q = sql.replace(/\s+/g, ' ');
     if (q.includes('to_regclass')) return { rows: [{ m: 'x', d: 'x' }], rowCount: 1 };
+    if (q.includes('FROM millitop_tv.household_features')) return state.homeHub ? { rows: [{ homehub_enabled: true }], rowCount: 1 } : { rows: [], rowCount: 0 };
     if (/^(BEGIN|COMMIT|ROLLBACK)/.test(q)) return { rows: [], rowCount: 0 };
     if (q.includes('FROM millitop_tv.household_members m JOIN millitop_tv.households h') && q.includes('m.user_id = $1')) {
       const rows = state.members.filter(m => m.user_id === params[0] && m.accepted_at && !m.removed_at)
@@ -202,8 +203,18 @@ test('only the owner can manage members', async () => {
   });
 });
 
-test('Go to Home Hub hands over a one-time Supabase link for the signed-in person', async () => {
+test('Go to Home Hub is only for households that have Home Hub', async () => {
   const state = newState();
+  await withServer(state, async () => ({ data: { user: { id: 'user-1' } }, error: null }), async base => {
+    const signedIn = await (await post(`${base}/api/device/sign-in`, { email: 'ana@x.co', password: 'secret123' })).json();
+    assert.equal(signedIn.homeHub, false);
+    const reply = await post(`${base}/api/device/homehub/handoff`, { page: '/' }, { authorization: `Bearer ${signedIn.deviceToken}` });
+    assert.equal(reply.status, 403);
+  });
+});
+
+test('Go to Home Hub hands over a one-time Supabase link for the signed-in person', async () => {
+  const state = { ...newState(), homeHub: true };
   const admin = { auth: { admin: { generateLink: async ({ type, email }) => {
     assert.equal(type, 'magiclink');
     assert.equal(email, 'ana@x.co');

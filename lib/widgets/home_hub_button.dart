@@ -36,6 +36,13 @@ class HomeHubButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!kIsWeb) return const SizedBox.shrink();
+    return ValueListenableBuilder<bool>(
+      valueListenable: DeviceConnection.instance.homeHub,
+      builder: (context, enabled, _) => enabled ? _button(context) : const SizedBox.shrink(),
+    );
+  }
+
+  Widget _button(BuildContext context) {
     return Align(
       alignment: Alignment.centerRight,
       child: Padding(

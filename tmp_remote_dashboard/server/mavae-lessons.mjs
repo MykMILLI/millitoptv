@@ -105,10 +105,12 @@ export class LessonStore {
   async householdFor({ email, emails = [] } = {}) {
     const list = [email, ...emails].map(e => String(e ?? '').trim().toLowerCase()).filter(e => e.includes('@'));
     if (!list.length) return null;
+    // Only households with Home Hub turned on (this is used for Home Hub's requests).
     const r = await this.pool.query(
-      `SELECT household_id FROM millitop_tv.household_members
-       WHERE email = ANY($1::text[]) AND removed_at IS NULL
-       ORDER BY array_position($1::text[], email), (role = 'owner') DESC LIMIT 1`, [list]);
+      `SELECT m.household_id FROM millitop_tv.household_members m
+       JOIN millitop_tv.household_features f ON f.household_id = m.household_id AND f.homehub_enabled
+       WHERE m.email = ANY($1::text[]) AND m.removed_at IS NULL
+       ORDER BY array_position($1::text[], m.email), (m.role = 'owner') DESC LIMIT 1`, [list]);
     return r.rows[0]?.household_id ?? null;
   }
 

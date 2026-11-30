@@ -224,6 +224,7 @@ class _MavaeHostState extends State<MavaeHost> {
   /// Opens a screen named in Mavae's manual (see [MavaeScreens]).
   Future<void> _openScreen(String screen) async {
     if (screen == MavaeScreens.homeHub || screen.startsWith('${MavaeScreens.homeHub}:')) {
+      if (!DeviceConnection.instance.homeHubEnabled) return;
       final page = screen.contains(':') ? screen.substring(screen.indexOf(':') + 1) : null;
       await openHomeHub(page: page);
       return;

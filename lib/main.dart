@@ -636,6 +636,7 @@ class _LauncherState extends State<Launcher>
     MusicMiniPlayerService.instance.addListener(_onMusicMiniStateChanged);
     unawaited(_loadHomePreferences());
     DeviceConnection.instance.status.addListener(_onConnectionStatusChanged);
+    DeviceConnection.instance.homeHub.addListener(_onHomeHubChanged);
     unawaited(_refreshServiceAccess());
     unawaited(_refreshBillingNotices());
     clock = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -707,6 +708,7 @@ class _LauncherState extends State<Launcher>
     unawaited(deepLinkSub?.cancel());
     RemoteInbox.instance.notices.removeListener(_onInboxUpdated);
     DeviceConnection.instance.status.removeListener(_onConnectionStatusChanged);
+    DeviceConnection.instance.homeHub.removeListener(_onHomeHubChanged);
     SleepMode.instance.removeListener(_onSleepModeChanged);
     _billingController.dispose();
     unawaited(_billingCheckout.restore());
@@ -1192,6 +1194,10 @@ class _LauncherState extends State<Launcher>
         setState(() => page = 0);
         break;
     }
+  }
+
+  void _onHomeHubChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onConnectionStatusChanged() {
@@ -1749,14 +1755,17 @@ class _LauncherState extends State<Launcher>
             // App Store now lives in Settings.
           ],
       bottom: [
-            SidebarEntry(
-              key: const ValueKey('sidebar-home-hub'),
-              label: 'Go to Home Hub',
-              icon: Icons.home_work_outlined,
-              // Signed in automatically when this device is signed in with
-              // an email; the browser version opens it in place.
-              onPressed: () => unawaited(openHomeHub()),
-            ),
+            // Only for households that use Home Hub (turned on per household
+            // on the dashboard).
+            if (DeviceConnection.instance.homeHubEnabled)
+              SidebarEntry(
+                key: const ValueKey('sidebar-home-hub'),
+                label: 'Go to Home Hub',
+                icon: Icons.home_work_outlined,
+                // Signed in automatically when this device is signed in with
+                // an email; the browser version opens it in place.
+                onPressed: () => unawaited(openHomeHub()),
+              ),
             SidebarEntry(
               key: const ValueKey('sidebar-help'),
               label: 'Get help',

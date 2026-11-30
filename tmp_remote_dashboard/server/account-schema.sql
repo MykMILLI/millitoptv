@@ -147,3 +147,28 @@ CREATE POLICY backend_access ON millitop_tv.mavae_lessons FOR ALL TO "millitop_t
 DROP POLICY IF EXISTS backend_access ON millitop_tv.mavae_trainers;
 CREATE POLICY backend_access ON millitop_tv.mavae_trainers FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
 INSERT INTO millitop_tv.account_schema (version) VALUES (2) ON CONFLICT DO NOTHING;
+
+-- Per-household features. Home Hub is off unless an admin turns it on.
+CREATE TABLE IF NOT EXISTS millitop_tv.household_features (
+  household_id uuid PRIMARY KEY REFERENCES millitop_tv.households(id),
+  homehub_enabled boolean NOT NULL DEFAULT false,
+  updated_by text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE millitop_tv.household_features ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON millitop_tv.household_features FROM PUBLIC;
+DO $$ DECLARE r text; BEGIN
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('REVOKE ALL ON millitop_tv.household_features FROM %I', r);
+    END IF;
+  END LOOP;
+END $$;
+GRANT SELECT, INSERT, UPDATE ON millitop_tv.household_features TO "millitop_tv_api";
+DROP POLICY IF EXISTS backend_access ON millitop_tv.household_features;
+CREATE POLICY backend_access ON millitop_tv.household_features FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
+-- The Mills-Roberts household already uses Home Hub.
+INSERT INTO millitop_tv.household_features (household_id, homehub_enabled, updated_by)
+SELECT id, true, 'account-schema.sql' FROM millitop_tv.households
+WHERE name ILIKE '%mills%' ON CONFLICT (household_id) DO NOTHING;
+INSERT INTO millitop_tv.account_schema (version) VALUES (3) ON CONFLICT DO NOTHING;

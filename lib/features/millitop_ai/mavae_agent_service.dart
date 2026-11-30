@@ -73,7 +73,9 @@ class MavaeAgentService implements AiService {
     HouseholdAccountLoader? householdAccount,
     HouseholdInviter? householdInviter,
     MavaeLessonsClient? lessons,
+    bool Function()? homeHubEnabled,
   }) : _planSend = planSend,
+       _homeHubEnabled = homeHubEnabled ?? (() => DeviceConnection.instance.homeHubEnabled),
        // Lessons come from the dashboard; tests that fake the planner opt in.
        _lessons = lessons ?? (planSend == null ? DeviceMavaeLessonsClient() : null),
        _householdAccount =
@@ -117,6 +119,7 @@ class MavaeAgentService implements AiService {
   final HouseholdAccountLoader _householdAccount;
   final HouseholdInviter _householdInviter;
   final MavaeLessonsClient? _lessons;
+  final bool Function() _homeHubEnabled;
   String _lessonBlock = '';
   bool _redoing = false;
 
@@ -137,6 +140,7 @@ class MavaeAgentService implements AiService {
   /// "Take me to the Home Hub", "open my calendar": a Go to Home Hub button
   /// (signed in automatically). How-to questions go to the manual.
   AiReply? _homeHubReply(String lowered) {
+    if (!_homeHubEnabled()) return null; // only households that use Home Hub
     if (!RegExp(r'\b(open|go to|goto|take me to|launch|switch to|bring up|show)\b').hasMatch(lowered) ||
         mavaeLooksLikeHowTo(lowered)) {
       return null;
@@ -1468,7 +1472,8 @@ class MavaeAgentService implements AiService {
         _isSportsLookupIntent(lowered);
     if (mavaeLooksLikeHowTo(lowered) &&
         (!asksForData || _explicitHowTo.hasMatch(lowered))) {
-      final topic = mavaeManualLookup(lowered);
+      final found = mavaeManualLookup(lowered);
+      final topic = found?.id == 'homehub' && !_homeHubEnabled() ? null : found;
       if (topic != null) {
         return AiReply(
           text: topic.answer,

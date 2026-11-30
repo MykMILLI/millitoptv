@@ -26,8 +26,10 @@ MavaeAgentService _agent(
   Map<String, dynamic> account, {
   List<String>? invited,
   bool emailSent = true,
+  bool homeHub = true,
 }) => MavaeAgentService(
   profileId: 1,
+  homeHubEnabled: () => homeHub,
   planSend: (_) async => {'mode': 'local_chat', 'answer': 'planner'},
   chat: _Fallback(),
   liveTvSourcesLoader: (_) async => const [],
@@ -115,6 +117,14 @@ void main() {
       expect(reply.media.single.mediaId, 'homehub:/calendar');
       final shopping = await _ask(_agent(_account('owner')), 'show the shopping list');
       expect(shopping.media.single.mediaId, 'homehub:/shopping');
+    });
+
+    test('households without Home Hub never see it', () async {
+      final noHub = _agent(_account('owner'), homeHub: false);
+      final open = await _ask(noHub, 'Take me to the Home Hub');
+      expect(open.media.where((m) => m.mediaId.startsWith('homehub')), isEmpty);
+      final howTo = await _ask(noHub, 'How do I get to the Home Hub?');
+      expect(howTo.media.where((m) => m.mediaId.startsWith('homehub')), isEmpty);
     });
 
     test('how-to questions about Home Hub use the manual', () async {

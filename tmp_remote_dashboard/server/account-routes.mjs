@@ -170,6 +170,20 @@ export function registerAccountRoutes(app, pool, {
     return device;
   }
 
+  // Home Hub is only for households an admin turned it on for (Mills-Roberts
+  // and any others listed on the dashboard); everyone else never sees it.
+  const uuidLike = value => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(value ?? ''));
+
+  async function homeHubEnabled(householdId) {
+    if (!householdId) return false;
+    try {
+      const r = await pool.query('SELECT homehub_enabled FROM millitop_tv.household_features WHERE household_id = $1', [householdId]);
+      return r.rows[0]?.homehub_enabled === true;
+    } catch {
+      return false; // not set up yet
+    }
+  }
+
   async function audit(db, { userId = null, deviceId = null, action, type, id }) {
     await db.query(
       `INSERT INTO millitop_tv.audit_log (actor_user_id, actor_device_id, action, entity_type, entity_id)
@@ -391,7 +405,8 @@ export function registerAccountRoutes(app, pool, {
       householdName: chosen.household_name,
       deviceToken: result.token,
       heartbeatIntervalSeconds: 30,
-      member: { email, name: chosen.display_name, role: chosen.role }
+      member: { email, name: chosen.display_name, role: chosen.role },
+      homeHub: await homeHubEnabled(chosen.household_id)
     });
   }
 
@@ -437,6 +452,9 @@ export function registerAccountRoutes(app, pool, {
       ? req.body.page
       : '/';
     const plain = `${hub}${page}`;
+    if (!(await homeHubEnabled(device.household_id))) {
+      return res.status(403).json({ error: "Home Hub isn't part of this household." });
+    }
     if (!device.member_id || !device.email) {
       return res.json({ url: plain, signedIn: false, reason: 'This device is not signed in with an email.' });
     }
@@ -594,7 +612,8 @@ export function registerAccountRoutes(app, pool, {
       household: { id: device.household_id, name: device.household_name },
       member: signedIn ? { id: device.member_id, email: device.email, name: device.display_name, role: device.role } : null,
       members: device.role === 'owner' ? await listMembers(device.household_id) : null,
-      emailConfigured: device.role === 'owner' ? await mailer.configured() : null
+      emailConfigured: device.role === 'owner' ? await mailer.configured() : null,
+      homeHub: await homeHubEnabled(device.household_id)
     });
   });
 
@@ -636,6 +655,28 @@ export function registerAccountRoutes(app, pool, {
 
   // ------------------------------------------------------------ admin
   // (/api/admin/* is already behind requireAdmin in index.mjs.)
+  // Dashboard: turn Home Hub on or off for a household.
+  app.get('/api/admin/households/:id/features', async (req, res) => {
+    if (!uuidLike(req.params.id)) return res.status(400).json({ error: 'Unknown household.' });
+    res.json({ homeHub: await homeHubEnabled(req.params.id) });
+  });
+  app.post('/api/admin/households/:id/features', async (req, res) => {
+    if (!uuidLike(req.params.id)) return res.status(400).json({ error: 'Unknown household.' });
+    try {
+      await pool.query(
+        `INSERT INTO millitop_tv.household_features (household_id, homehub_enabled, updated_by, updated_at)
+         VALUES ($1, $2, $3, now())
+         ON CONFLICT (household_id) DO UPDATE SET homehub_enabled = EXCLUDED.homehub_enabled, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [req.params.id, req.body?.homeHub === true, req.admin?.email ?? 'dashboard']);
+      res.json({ homeHub: req.body?.homeHub === true });
+    } catch (error) {
+      if (['42P01', '42501'].includes(error?.code)) {
+        return res.status(503).json({ error: 'Run account-schema.sql again (it adds the household settings table).' });
+      }
+      res.status(500).json({ error: 'Could not save.' });
+    }
+  });
+
   app.get('/api/admin/accounts/status', async (req, res, next) => {
     try {
       let ready = true;
