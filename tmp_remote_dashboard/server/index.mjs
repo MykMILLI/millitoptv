@@ -22,6 +22,7 @@ import { registerMavaeVoiceRoutes } from './mavae-voice.mjs';
 import { LessonNotifier, LessonStore, registerMavaeLessonRoutes } from './mavae-lessons.mjs';
 import { registerHomeAssistantRoutes } from './home-assistant.mjs';
 import { EarsTickets, attachEarsProxy, registerEarsRoutes } from './ears.mjs';
+import { registerMavaeJournalRoutes } from './mavae-journal.mjs';
 import { AccountMailer, AccountSettings, SettingsSealer, composeLessonDigest, loadMasterSecret as loadAccountSecret, smtpFromFile } from './account-mailer.mjs';
 import { PgTelemetryStore } from './telemetry-store.mjs';
 import express from 'express';
@@ -373,6 +374,12 @@ registerEarsRoutes(app, {
 });
 registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey });
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
+const mavaeJournal = registerMavaeJournalRoutes(app, {
+  pool, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey,
+  householdFor: query => mavaeLessonStore.householdFor(query)
+});
+// Every "now playing / stopped" report from a TV also goes into Mavae's journal.
+app.post('/api/device/live-tv/playback', mavaeJournal.watchPlayback);
 registerLiveTvRoutes(
   app,
   pool,

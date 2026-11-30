@@ -172,3 +172,39 @@ INSERT INTO millitop_tv.household_features (household_id, homehub_enabled, updat
 SELECT id, true, 'account-schema.sql' FROM millitop_tv.households
 WHERE name ILIKE '%mills%' ON CONFLICT (household_id) DO NOTHING;
 INSERT INTO millitop_tv.account_schema (version) VALUES (3) ON CONFLICT DO NOTHING;
+
+-- Mavae's journal: what each household watches (MILLITOP TV) and does
+-- (Home Hub), so she can notice routines. Kept about a year.
+CREATE TABLE IF NOT EXISTS millitop_tv.mavae_journal (
+  id bigserial PRIMARY KEY,
+  household_id uuid NOT NULL REFERENCES millitop_tv.households(id),
+  app text NOT NULL CHECK (app IN ('tv', 'hub')),
+  kind text NOT NULL CHECK (length(kind) BETWEEN 1 AND 80),
+  who text CHECK (who IS NULL OR length(who) <= 80),
+  profile_id integer,
+  device_id uuid,
+  device_name text,
+  item_id text CHECK (item_id IS NULL OR length(item_id) <= 300),
+  title text CHECK (title IS NULL OR length(title) <= 200),
+  source_name text CHECK (source_name IS NULL OR length(source_name) <= 120),
+  details jsonb NOT NULL DEFAULT '{}'::jsonb,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
+  ended_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS mavae_journal_household ON millitop_tv.mavae_journal (household_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS mavae_journal_open ON millitop_tv.mavae_journal (device_id) WHERE ended_at IS NULL;
+ALTER TABLE millitop_tv.mavae_journal ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON millitop_tv.mavae_journal FROM PUBLIC;
+DO $$ DECLARE r text; BEGIN
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('REVOKE ALL ON millitop_tv.mavae_journal FROM %I', r);
+    END IF;
+  END LOOP;
+END $$;
+GRANT SELECT, INSERT, UPDATE, DELETE ON millitop_tv.mavae_journal TO "millitop_tv_api";
+GRANT USAGE, SELECT ON SEQUENCE millitop_tv.mavae_journal_id_seq TO "millitop_tv_api";
+DROP POLICY IF EXISTS backend_access ON millitop_tv.mavae_journal;
+CREATE POLICY backend_access ON millitop_tv.mavae_journal FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
+INSERT INTO millitop_tv.account_schema (version) VALUES (4) ON CONFLICT DO NOTHING;
