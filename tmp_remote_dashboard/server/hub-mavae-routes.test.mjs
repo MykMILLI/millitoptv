@@ -83,3 +83,23 @@ test('the AI is told about the household it is helping', async () => {
   assert.deepEqual(seen.kids, ['Avery']);
   assert.equal(seen.canGiveStars, true);
 });
+
+test('corrections teach Mavae, and her lessons reach the AI', async () => {
+  let taught = null;
+  let lessonsSeen = null;
+  await serve({
+    bridgeKey: () => 'k',
+    teach: async (_body, message) => { taught = message; return { text: 'Thank you!', learned: { status: 'active' }, redo: 'add eggs to the Costco list' }; },
+    lessonsFor: async () => 'Things this family has taught you: - Friday is pizza night.',
+    ask: async (m, h, member, home, lessons) => { lessonsSeen = lessons; return { text: 'Pizza!', actions: [] }; },
+  }, async url => {
+    const history = [{ role: 'user', text: 'add eggs to the big list' }, { role: 'assistant', text: 'Which list?' }];
+    const fixed = await (await post(url, { message: 'no, the big list is Costco', history }, 'k')).json();
+    assert.equal(fixed.learned.status, 'active');
+    assert.equal(fixed.redo, 'add eggs to the Costco list');
+    assert.equal(taught, 'no, the big list is Costco');
+    const chat = await (await post(url, { message: 'what are we doing friday night?' }, 'k')).json();
+    assert.equal(chat.text, 'Pizza!');
+    assert.match(lessonsSeen, /pizza night/);
+  });
+});

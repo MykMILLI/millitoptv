@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { MAVAE_PERSONA } from './mavae-persona.mjs';
+import { looksLikeTeaching } from './mavae-lessons.mjs';
 
 export const HUB_PAGES = [
   { id: 'home', name: 'Home', path: '/', keywords: ['home', 'home page', 'welcome', 'dashboard', 'main page'],
@@ -137,7 +138,7 @@ function timeOfDay(now = new Date()) {
   return hour < 5 ? 'late at night' : hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : hour < 21 ? 'evening' : 'night';
 }
 
-export function systemPrompt(member, home = homeContext()) {
+export function systemPrompt(member, home = homeContext(), lessons = '') {
   const pages = HUB_PAGES.map(p => `- ${p.name} (${p.path}): ${p.help}`).join('\n');
   const tv = TV_TOPICS.map(t => `- ${t.help}`).join('\n');
   const first = String(member?.name || '').split(' ')[0] || 'a family member';
@@ -162,7 +163,7 @@ Home Hub pages:
 ${pages}
 MILLITOP TV (opened from Home Hub at ${TV.path}, already signed in):
 ${tv}
-Never invent buttons, settings or features that are not described here. If one page is the right next step, end with a final line exactly like: PAGE: /path`;
+Never invent buttons, settings or features that are not described here. If one page is the right next step, end with a final line exactly like: PAGE: /path${lessons ? `\n\n${lessons}` : ''}`;
 }
 
 export function parseModelAnswer(raw) {
@@ -184,7 +185,7 @@ export function parseModelAnswer(raw) {
   return { text: text.slice(0, 1200), actions, ...(intent ? { intent } : {}) };
 }
 
-async function askModel(message, history, member, home, {
+async function askModel(message, history, member, home, lessons = '', {
   fetchImpl = fetch,
   baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
   model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b'
@@ -203,7 +204,7 @@ async function askModel(message, history, member, home, {
       keep_alive: '15m',
       options: { num_ctx: 8192, num_predict: 320, temperature: 0.6 },
       messages: [
-        { role: 'system', content: systemPrompt(member, home) },
+        { role: 'system', content: systemPrompt(member, home, lessons) },
         ...history.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text })),
         { role: 'user', content: message },
       ],
@@ -226,13 +227,13 @@ export function readBridgeKey({ env = process.env, read = readFileSync } = {}) {
   }
 }
 
-function sameKey(a, b) {
+export function sameKey(a, b) {
   const left = Buffer.from(String(a));
   const right = Buffer.from(String(b));
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey, ask = askModel, log = console } = {}) {
+export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey, ask = askModel, teach = null, lessonsFor = null, log = console } = {}) {
   const limit = limiter({ windowMs: 60000, limit: 60, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Mavae is busy. Try again in a moment.' } });
   app.post('/api/hub/mavae', limit, async (req, res) => {
     const key = bridgeKey();
@@ -246,6 +247,15 @@ export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey
     const history = Array.isArray(req.body?.history)
       ? req.body.history.slice(-8).filter(m => m && typeof m.text === 'string').map(m => ({ role: m.role, text: m.text.slice(0, 800) }))
       : [];
+    // A correction ("no, I meant Costco", "remember that…"): Mavae learns.
+    if (teach && looksLikeTeaching(message, { afterReply: history.some(m => m.role === 'assistant') })) {
+      try {
+        const learned = await teach(req.body, message);
+        if (learned) return res.json({ actions: [], ...learned });
+      } catch (error) {
+        log.warn?.(`Hub Mavae could not learn: ${error?.message ?? error}`);
+      }
+    }
     const direct = hubMavaeAnswer(message);
     // Answer directly when it's clearly about one page; otherwise ask the model.
     const confident = direct && (
@@ -258,7 +268,8 @@ export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey
       return res.json(reply);
     }
     try {
-      return res.json(await ask(message, history, member, homeContext(req.body?.home)));
+      const lessons = lessonsFor ? await lessonsFor(req.body, message).catch(() => '') : '';
+      return res.json(await ask(message, history, member, homeContext(req.body?.home), lessons));
     } catch (error) {
       log.warn?.(`Hub Mavae model unavailable: ${error?.message ?? error}`);
       return res.json({

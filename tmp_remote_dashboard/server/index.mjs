@@ -17,9 +17,10 @@ import { ProxySessionSigner, registerStreamProxyRoutes } from './stream-proxy.mj
 import { registerTelemetryRoutes } from './telemetry-routes.mjs';
 import { registerAccountRoutes, serviceRoleKey } from './account-routes.mjs';
 import { registerPlaybackDiagnosticsRoutes } from './playback-diagnostics-routes.mjs';
-import { readBridgeKey, registerHubMavaeRoutes } from './hub-mavae-routes.mjs';
+import { readBridgeKey, registerHubMavaeRoutes, sameKey as mavaeSameKey } from './hub-mavae-routes.mjs';
 import { registerMavaeVoiceRoutes } from './mavae-voice.mjs';
-import { AccountMailer, AccountSettings, SettingsSealer, loadMasterSecret as loadAccountSecret, smtpFromFile } from './account-mailer.mjs';
+import { LessonNotifier, LessonStore, registerMavaeLessonRoutes } from './mavae-lessons.mjs';
+import { AccountMailer, AccountSettings, SettingsSealer, composeLessonDigest, loadMasterSecret as loadAccountSecret, smtpFromFile } from './account-mailer.mjs';
 import { PgTelemetryStore } from './telemetry-store.mjs';
 import express from 'express';
 import helmet from 'helmet';
@@ -344,8 +345,20 @@ registerAccountRoutes(app, pool, {
   homeHubUrl: process.env.HOMEHUB_PUBLIC_URL ?? 'https://hub.millitop.net'
 });
 registerPlaybackDiagnosticsRoutes(app, pool);
+// Mavae's lessons: what the family teaches her, per household (both apps).
+const mavaeLessonStore = new LessonStore(pool);
+const mavaeLessonNotifier = new LessonNotifier({
+  store: mavaeLessonStore,
+  mailer: new AccountMailer({ loadSmtp: async () => smtpFromFile() ?? accountSettings.smtp().catch(() => null) }),
+  compose: composeLessonDigest,
+  publicOrigin: process.env.PUBLIC_ORIGIN ?? 'https://tvadmin.millitop.net'
+});
+mavaeLessonNotifier.start();
+const mavaeLessons = registerMavaeLessonRoutes(app, {
+  pool, store: mavaeLessonStore, notifier: mavaeLessonNotifier, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey
+});
 // Mavae for MILLITOP Home Hub (Home Hub's server calls this with a shared key).
-registerHubMavaeRoutes(app, { limiter: rateLimit });
+registerHubMavaeRoutes(app, { limiter: rateLimit, teach: mavaeLessons.hubTeach, lessonsFor: mavaeLessons.hubLessons });
 registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey });
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
 registerLiveTvRoutes(

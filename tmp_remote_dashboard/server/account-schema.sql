@@ -96,3 +96,54 @@ DROP POLICY IF EXISTS backend_access ON millitop_tv.account_settings;
 CREATE POLICY backend_access ON millitop_tv.account_settings FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
 
 INSERT INTO millitop_tv.account_schema (version) VALUES (1) ON CONFLICT DO NOTHING;
+
+-- Mavae's lessons: what each household teaches her (MILLITOP TV and Home Hub).
+-- Trainers' lessons are active at once; everyone else's wait as 'pending'.
+CREATE TABLE IF NOT EXISTS millitop_tv.mavae_lessons (
+  id bigserial PRIMARY KEY,
+  household_id uuid NOT NULL REFERENCES millitop_tv.households(id),
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'rejected')),
+  source text NOT NULL DEFAULT 'taught' CHECK (source IN ('taught', 'noticed', 'admin')),
+  app text NOT NULL DEFAULT 'both' CHECK (app IN ('tv', 'hub', 'both')),
+  lesson text NOT NULL CHECK (length(lesson) BETWEEN 1 AND 500),
+  trigger_text text CHECK (trigger_text IS NULL OR length(trigger_text) <= 200),
+  phrase text CHECK (phrase IS NULL OR length(phrase) BETWEEN 1 AND 80),
+  means text CHECK (means IS NULL OR length(means) BETWEEN 1 AND 200),
+  example text CHECK (example IS NULL OR length(example) <= 1500),
+  taught_by_email text,
+  taught_by_name text,
+  uses integer NOT NULL DEFAULT 0,
+  last_used_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  reviewed_by text,
+  reviewed_at timestamptz,
+  notified_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS mavae_lessons_household ON millitop_tv.mavae_lessons (household_id, status);
+
+-- People (besides the account owner) whose corrections teach Mavae directly.
+CREATE TABLE IF NOT EXISTS millitop_tv.mavae_trainers (
+  household_id uuid NOT NULL REFERENCES millitop_tv.households(id),
+  email text NOT NULL CHECK (email = lower(email) AND length(email) BETWEEN 3 AND 320),
+  added_by text,
+  added_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (household_id, email)
+);
+
+ALTER TABLE millitop_tv.mavae_lessons ENABLE ROW LEVEL SECURITY;
+ALTER TABLE millitop_tv.mavae_trainers ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON millitop_tv.mavae_lessons, millitop_tv.mavae_trainers FROM PUBLIC;
+DO $$ DECLARE r text; BEGIN
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('REVOKE ALL ON millitop_tv.mavae_lessons, millitop_tv.mavae_trainers FROM %I', r);
+    END IF;
+  END LOOP;
+END $$;
+GRANT SELECT, INSERT, UPDATE, DELETE ON millitop_tv.mavae_lessons, millitop_tv.mavae_trainers TO "millitop_tv_api";
+GRANT USAGE, SELECT ON SEQUENCE millitop_tv.mavae_lessons_id_seq TO "millitop_tv_api";
+DROP POLICY IF EXISTS backend_access ON millitop_tv.mavae_lessons;
+CREATE POLICY backend_access ON millitop_tv.mavae_lessons FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS backend_access ON millitop_tv.mavae_trainers;
+CREATE POLICY backend_access ON millitop_tv.mavae_trainers FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
+INSERT INTO millitop_tv.account_schema (version) VALUES (2) ON CONFLICT DO NOTHING;

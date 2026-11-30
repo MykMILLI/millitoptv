@@ -21,6 +21,7 @@ import 'ai_models.dart';
 import 'ai_service.dart';
 import 'backend_ai_service.dart';
 import 'mavae_catalog_service.dart';
+import 'mavae_lessons.dart';
 
 typedef BillingSnapshotLoader =
     Future<AccountSnapshot?> Function(int profileId);
@@ -71,7 +72,10 @@ class MavaeAgentService implements AiService {
     DvrScheduler? dvrScheduler,
     HouseholdAccountLoader? householdAccount,
     HouseholdInviter? householdInviter,
+    MavaeLessonsClient? lessons,
   }) : _planSend = planSend,
+       // Lessons come from the dashboard; tests that fake the planner opt in.
+       _lessons = lessons ?? (planSend == null ? DeviceMavaeLessonsClient() : null),
        _householdAccount =
            householdAccount ?? DeviceConnection.instance.account,
        _householdInviter =
@@ -112,6 +116,9 @@ class MavaeAgentService implements AiService {
   final DvrScheduler _dvrScheduler;
   final HouseholdAccountLoader _householdAccount;
   final HouseholdInviter _householdInviter;
+  final MavaeLessonsClient? _lessons;
+  String _lessonBlock = '';
+  bool _redoing = false;
 
   static const inviteMemberTool = 'invite_household_member';
 
@@ -450,11 +457,66 @@ class MavaeAgentService implements AiService {
     return {'kind': kind, 'tool': tool, 'message': message, 'arguments': args};
   }
 
+  /// Mavae learns: a correction ("no, I meant…", "remember that…") becomes a
+  /// lesson on the dashboard (applied at once for the account owner and
+  /// trainers, otherwise waiting for approval). Every other message picks up
+  /// the household's taught shortcuts and lessons first.
   @override
   Future<AiReply> reply(AiRequest request) async {
     if (request.profileId != profileId.toString()) {
       throw StateError('Profile changed.');
     }
+    final lessons = _lessons;
+    final messages = request.messages;
+    _lessonBlock = '';
+    if (lessons == null || messages.isEmpty || messages.last.role != AiRole.user) {
+      return _answer(request);
+    }
+    final last = messages.last;
+    final text = last.text.trim();
+    final earlier = messages.sublist(0, messages.length - 1);
+    if (!_redoing &&
+        mavaeLooksLikeTeaching(
+          text,
+          afterReply: earlier.any((m) => m.role == AiRole.assistant),
+        )) {
+      final taught = await lessons.teach(text, earlier);
+      if (taught != null) {
+        if (taught.redo.isEmpty) return AiReply(text: taught.text);
+        _redoing = true;
+        try {
+          final again = await reply(
+            AiRequest(
+              profileId: request.profileId,
+              messages: [...earlier, AiMessage(role: AiRole.user, text: taught.redo)],
+            ),
+          );
+          return AiReply(
+            text: '${taught.text} ${again.text}'.trim(),
+            media: again.media,
+            proposal: again.proposal,
+          );
+        } finally {
+          _redoing = false;
+        }
+      }
+    }
+    final found = await lessons.lessons(text);
+    _lessonBlock = found.block;
+    final rewritten = mavaeApplyShortcuts(last.text, found.shortcuts);
+    if (rewritten == last.text) return _answer(request);
+    return _answer(
+      AiRequest(
+        profileId: request.profileId,
+        messages: [
+          ...earlier,
+          AiMessage(role: last.role, text: rewritten, media: last.media, proposal: last.proposal),
+        ],
+      ),
+    );
+  }
+
+  Future<AiReply> _answer(AiRequest request) async {
     final connection = DeviceConnection.instance;
     if (_planSend == null) {
       await connection.start();
@@ -570,11 +632,23 @@ class MavaeAgentService implements AiService {
                 12000)) {
       start += 2;
     }
+    final sent = history.skip(start).toList();
+    final sentChars = sent.fold<int>(0, (n, m) => n + _messageTextWithContext(m).length);
+    String withLessons(String text, bool isLast) {
+      // Her lessons ride along with the newest message, within the size limits.
+      if (!isLast || _lessonBlock.isEmpty) return text;
+      final combined = '$text\n\n$_lessonBlock';
+      return combined.length <= 3900 && sentChars + _lessonBlock.length + 2 <= 11800 ? combined : text;
+    }
+
     final payload = <String, dynamic>{
       'task': 'plan',
       'messages': [
-        for (final m in history.skip(start))
-          {'role': m.role.name, 'text': _messageTextWithContext(m)},
+        for (var i = 0; i < sent.length; i++)
+          {
+            'role': sent[i].role.name,
+            'text': withLessons(_messageTextWithContext(sent[i]), i == sent.length - 1),
+          },
       ],
     };
     final data = _planSend != null

@@ -8,6 +8,7 @@ import ProvidersPanel from './ProvidersPanel.jsx';
 import SmbSharesPanel from './SmbSharesPanel.jsx';
 import HouseholdLoginsPanel from './HouseholdLoginsPanel.jsx';
 import PlaybackDiagnosticsPanel from './PlaybackDiagnosticsPanel.jsx';
+import MavaeLessonsPanel from './MavaeLessonsPanel.jsx';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
@@ -72,7 +73,8 @@ function App() {
   const [overview, setOverview] = useState(null);
   const [households, setHouseholds] = useState([]);
   const [name, setName] = useState('');
-  const [page, setPage] = useState('overview');
+  // A link like /#lessons (from Mavae's emails) opens that page.
+  const [page, setPage] = useState(() => (typeof location !== 'undefined' && location.hash === '#lessons' ? 'lessons' : 'overview'));
   const [dashboardTheme, setDashboardTheme] = useState(() => {
     try {
       const stored = window.localStorage.getItem(DASHBOARD_THEME_STORAGE_KEY) ?? '';
@@ -254,7 +256,7 @@ function App() {
     );
   }
 
-  const navigation = [['overview','Overview'],['households','Households'],['logins','Household logins'],['devices','Devices'],['playback','Playback diagnostics'],['providers','Live TV providers'],['smb','SMB Shares'],['billing','Billing & projects'],['webapps','Web apps'],['messages','Messages'],['community','Support & content'],['releases','Releases']];
+  const navigation = [['overview','Overview'],['households','Households'],['logins','Household logins'],['devices','Devices'],['playback','Playback diagnostics'],['lessons',"Mavae's lessons"],['providers','Live TV providers'],['smb','SMB Shares'],['billing','Billing & projects'],['webapps','Web apps'],['messages','Messages'],['community','Support & content'],['releases','Releases']];
   return <div className="admin-shell">
     <a className="skip-link" href="#workspace">Skip to workspace</a>
     <aside className="sidebar"><div className="sidebar-brand">MILLITOP TV<small>ADMIN CONSOLE</small></div>
@@ -338,6 +340,7 @@ function App() {
 </>}
       {page==='logins'&&<HouseholdLoginsPanel request={request} token={token} households={households}/>}
       {page==='playback'&&<PlaybackDiagnosticsPanel request={request} token={token}/>}
+      {page==='lessons'&&<MavaeLessonsPanel request={request} token={token}/>}
       {page==='devices'&&<DevicesPanel request={request} token={token} households={households}/>}
       {page==='providers'&&<ProvidersPanel request={request} households={households}/>}
       {page==='smb'&&<SmbSharesPanel request={request} households={households}/>}

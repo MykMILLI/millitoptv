@@ -129,14 +129,14 @@ export function smtpFromFile({ read = readFileSync, path = '/run/secrets/smtp.js
 }
 
 // ---------------------------------------------------------------- emails
-function layout({ eyebrow, heading, intro, steps, buttonLabel, link, note, footer }) {
+function layout({ eyebrow, heading, intro, steps, buttonLabel, link, note, footer, stepsTitle = 'Get started (about 1 minute)' }) {
   const stepsText = steps.map((step, i) => `  ${i + 1}. ${step}`);
   const text = [
     heading,
     '',
     intro,
     '',
-    ...(steps.length ? ['GET STARTED (about 1 minute)', ...stepsText, ''] : []),
+    ...(steps.length ? [stepsTitle.toUpperCase(), ...stepsText, ''] : []),
     `${buttonLabel}: ${link}`,
     '',
     ...(note ? [note, ''] : []),
@@ -162,7 +162,7 @@ function layout({ eyebrow, heading, intro, steps, buttonLabel, link, note, foote
 </td></tr>
 <tr><td style="padding:24px 28px 6px">
   <div style="font-size:16px;color:#e8e9f7;line-height:1.5">${escapeHtml(intro)}</div>
-  ${steps.length ? `<div style="font-size:16px;font-weight:700;color:#ffffff;margin:20px 0 6px">Get started (about 1 minute)</div>
+  ${steps.length ? `<div style="font-size:16px;font-weight:700;color:#ffffff;margin:20px 0 6px">${escapeHtml(stepsTitle)}</div>
   <table role="presentation" cellpadding="0" cellspacing="0">${stepsHtml}</table>` : ''}
   <div style="text-align:center;margin:24px 0 8px">
     <a href="${escapeHtml(link)}" style="display:inline-block;background:#8b5cf6;color:#ffffff;text-decoration:none;font-weight:700;font-size:16px;padding:14px 28px;border-radius:12px">${escapeHtml(buttonLabel)}</a>
@@ -201,6 +201,33 @@ export function composeInvite({ name, householdName, invitedBy, inviteUrl, appUr
     footer: `Didn't expect this email? You can ignore it; nothing happens unless the link is used. Need help? Ask ${owner ? 'MILLITOP support' : invitedBy}.`
   });
   return { subject: `${subject}`, text, html };
+}
+
+/** Mavae has suggestions waiting for a trainer to approve or reject. */
+export function composeLessonDigest({ household, pending, link }) {
+  const fresh = pending.filter(p => !p.notified_at).length;
+  const waiting = pending.length;
+  const oldest = pending.reduce((a, p) => Math.min(a, new Date(p.created_at).getTime()), Date.now());
+  const days = Math.floor((Date.now() - oldest) / 86400000);
+  const shown = pending.slice(0, 8).map(p => {
+    const who = p.taught_by_name || p.taught_by_email || 'someone';
+    return p.source === 'noticed' ? `Noticed (${who} pressed Undo): ${p.lesson}` : `${who} taught: ${p.lesson}`;
+  });
+  if (pending.length > 8) shown.push(`…and ${pending.length - 8} more on the lessons page.`);
+  const { text, html } = layout({
+    eyebrow: "Mavae's lessons",
+    heading: fresh ? `Mavae learned something new in ${household}` : `${waiting} of Mavae's lessons are still waiting`,
+    intro: fresh
+      ? `${fresh === 1 ? 'There is a new suggestion' : `There are ${fresh} new suggestions`} for Mavae from someone in ${household}. She won't use ${waiting === 1 ? 'it' : 'them'} until you approve.`
+      : `These have been waiting${days >= 1 ? ` for ${days} day${days === 1 ? '' : 's'}` : ''}. Approve the good ones, fix the wording, or reject the rest so Mavae keeps learning the right things.`,
+    steps: shown,
+    stepsTitle: waiting === 1 ? 'Waiting for you' : `Waiting for you (${waiting})`,
+    buttonLabel: 'Review lessons',
+    link,
+    note: "Only you and the household's trainers can approve lessons. Corrections from trainers apply right away and aren't listed here.",
+    footer: "You'll get a reminder each day while suggestions are waiting."
+  });
+  return { subject: fresh ? `Mavae has ${fresh === 1 ? 'a new lesson' : `${fresh} new lessons`} for you to check` : `Reminder: ${waiting} Mavae lesson${waiting === 1 ? '' : 's'} waiting`, text, html };
 }
 
 export function composeReset({ name, resetUrl }) {
