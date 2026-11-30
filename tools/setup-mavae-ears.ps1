@@ -110,6 +110,10 @@ if (Test-Path $original) {
     foreach ($p in $o.PSObject.Properties) { if ($p.Name -notin @('credsStore', 'credHelpers', 'auths')) { $settings[$p.Name] = $p.Value } }
   } catch { }
 }
+# With no credential store named, Docker looks for one by itself (and finds
+# Docker Desktop's). It skips that when the settings already hold an "auths"
+# entry, so add a placeholder for a registry that doesn't exist.
+$settings['auths'] = @{ 'mavae-ears.invalid' = @{} }
 if (Test-Path (Join-Path $dockerHome 'contexts')) { Copy-Item (Join-Path $dockerHome 'contexts') $cfgDir -Recurse -Force }
 ($settings | ConvertTo-Json -Depth 10) | Set-Content (Join-Path $cfgDir 'config.json') -Encoding ascii
 $env:DOCKER_CONFIG = $cfgDir
