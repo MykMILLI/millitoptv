@@ -606,3 +606,8 @@ input:focus-visible, button:focus-visible, select:focus-visible, textarea:focus-
     grid-template-columns: 1fr;
   }
 }
+
+/* Home Hub button */
+.workspace-header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.workspace-header>div:first-child{flex:1 1 auto}
+@media(max-width:760px){.homehub-home-btn{font-size:12px;padding:10px}}
