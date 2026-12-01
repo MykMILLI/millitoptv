@@ -84,3 +84,17 @@ test('when the voice server is down, apps are told to use the device voice', asy
     assert.equal(status.available, false);
   });
 });
+
+
+test('mood changes how Mavae says it (pace, and an optional voice per mood)', async () => {
+  const { MavaeVoice, moodVoice } = await import('./mavae-voice.mjs');
+  assert.deepEqual(moodVoice('excited', 'af_heart', {}), { voice: 'af_heart', pace: 1.08 });
+  assert.deepEqual(moodVoice('gentle', 'af_heart', { MAVAE_TTS_VOICE_GENTLE: 'af_heart+af_nicole' }), { voice: 'af_heart+af_nicole', pace: 0.93 });
+  assert.deepEqual(moodVoice('nonsense', 'af_heart', {}), { voice: 'af_heart', pace: 1 });
+  const bodies = [];
+  const v = new MavaeVoice({ baseUrl: 'http://tts', fetchImpl: async (_u, init) => { bodies.push(JSON.parse(init.body)); return new Response(Buffer.alloc(5000)); } });
+  await v.synthesize('Yay, you did it!', { mood: 'excited' });
+  await v.synthesize('Yay, you did it!', { mood: 'calm' });
+  await v.synthesize('Yay, you did it!', { mood: 'calm' }); // cached
+  assert.deepEqual(bodies.map(b => b.speed), [1.08, 0.95]);
+});

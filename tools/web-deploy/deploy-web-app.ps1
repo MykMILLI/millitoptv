@@ -40,7 +40,8 @@ $added = @(
   'server/mavae-voice.mjs', 'server/mavae-voice.test.mjs', 'server/mavae-persona.mjs',
   'server/mavae-lessons.mjs', 'server/mavae-lessons.test.mjs', 'web/MavaeLessonsPanel.jsx',
   'server/home-assistant.mjs', 'server/home-assistant.test.mjs', 'server/ears.mjs', 'server/ears.test.mjs',
-  'server/mavae-journal.mjs', 'server/mavae-journal.test.mjs', 'web/MavaeJournalPanel.jsx'
+  'server/mavae-journal.mjs', 'server/mavae-journal.test.mjs', 'web/MavaeJournalPanel.jsx',
+  'server/mavae-search.mjs', 'server/mavae-search.test.mjs'
 )
 
 foreach ($f in $managed + $optional) {

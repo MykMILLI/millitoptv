@@ -13,6 +13,16 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const DEFAULT_VOICE = 'af_heart';
+// How each mood changes her delivery. Kokoro has no emotion control, so mood sets the pace;
+// a voice (or blend, e.g. "af_heart+af_bella") per mood can be set with MAVAE_TTS_VOICE_<MOOD>.
+// An expressive engine can replace Kokoro later without changing callers.
+export const MOOD_PACE = { excited: 1.08, playful: 1.05, warm: 1.0, serious: 0.97, calm: 0.95, gentle: 0.93, sympathetic: 0.92 };
+export function moodVoice(mood, base, env = process.env) {
+  const m = String(mood ?? '').toLowerCase();
+  if (!MOOD_PACE[m]) return { voice: base, pace: 1 };
+  const override = String(env[`MAVAE_TTS_VOICE_${m.toUpperCase()}`] ?? '').trim();
+  return { voice: /^[a-z0-9_+().]{2,80}$/i.test(override) ? override : base, pace: MOOD_PACE[m] };
+}
 const CLIP_TTL_MS = 10 * 60 * 1000;
 const MAX_CLIPS = 200;
 const MAX_TEXT = 600;
@@ -63,11 +73,13 @@ export class MavaeVoice {
     }
   }
 
-  async synthesize(rawText) {
+  async synthesize(rawText, { mood } = {}) {
     const text = speechText(rawText);
     if (!text) return null;
     this.prune();
-    const sha = createHash('sha256').update(`${this.voice}|${this.speed}|${text}`).digest('hex');
+    const { voice, pace } = moodVoice(mood, this.voice);
+    const speed = Math.min(1.3, Math.max(0.7, Math.round(this.speed * pace * 100) / 100));
+    const sha = createHash('sha256').update(`${voice}|${speed}|${text}`).digest('hex');
     const cached = this.byText.get(sha);
     if (cached) {
       cached.at = this.now();
@@ -78,7 +90,7 @@ export class MavaeVoice {
       redirect: 'error',
       signal: AbortSignal.timeout(25000),
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'kokoro', input: text, voice: this.voice, response_format: 'mp3', speed: this.speed, stream: false }),
+      body: JSON.stringify({ model: 'kokoro', input: text, voice, response_format: 'mp3', speed, stream: false }),
     });
     if (!response.ok) throw new Error(`Voice server answered ${response.status}`);
     const audio = Buffer.from(await response.arrayBuffer());
@@ -134,7 +146,7 @@ export function registerMavaeVoiceRoutes(app, { pool, limiter, bridgeKey, voice 
 
   async function make(req, res) {
     try {
-      return await voice.synthesize(req.body?.text);
+      return await voice.synthesize(req.body?.text, { mood: typeof req.body?.mood === 'string' ? req.body.mood : undefined });
     } catch (error) {
       log.warn?.(`Mavae voice unavailable: ${error?.message ?? error}`);
       res.status(503).json({ error: 'Mavae’s voice is resting right now.', fallback: 'device' });

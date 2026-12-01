@@ -119,3 +119,30 @@ test('Mavae talks to kids like kids, and knows little things about each person',
   assert.doesNotMatch(systemPrompt({ name: 'Mykal' }, homeContext({ speaker: { kind: 'adult' } })), /one of the kids/);
   assert.equal(homeContext({ speaker: { kind: 'robot' } }).speaker.kind, 'adult');
 });
+
+
+test('Mavae searches the web when she needs to, answers with sources and a mood', async () => {
+  const { askModelForTest } = await import('./hub-mavae-routes.mjs');
+  const calls = [];
+  const fetchImpl = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    if (calls.length === 1) return new Response(JSON.stringify({ message: { content: '', tool_calls: [{ function: { name: 'web_search', arguments: { query: 'Panthers score' } } }] } }));
+    return new Response(JSON.stringify({ message: { content: 'They won 24 to 17! What a game.\nMOOD: excited' } }));
+  };
+  const search = async q => [{ title: 'Panthers win', url: 'https://espn.com/x', snippet: 'Panthers 24, Saints 17', source: 'espn.com' }];
+  const reply = await askModelForTest('did the panthers win', [], { name: 'Mykal' }, undefined, '', { fetchImpl, baseUrl: 'http://ai:11434/', search, canSearch: true });
+  assert.equal(reply.text, 'They won 24 to 17! What a game.');
+  assert.equal(reply.mood, 'excited');
+  assert.deepEqual(reply.sources.map(s => s.source), ['espn.com']);
+  // "did the panthers win" isn't an obvious "now" question, so Qwen chose to search with the tool
+  assert.ok(calls[0].tools?.length === 1 && !calls[1].tools);
+  assert.equal(calls[1].messages.at(-1).role, 'tool');
+});
+
+test('a reply can carry its mood before or after ACTION / PAGE lines', () => {
+  assert.equal(parseModelAnswer('Done!\nMOOD: playful\nPAGE: /chores').mood, 'playful');
+  assert.equal(parseModelAnswer('Sure.\nACTION: {"tool":"memo.add","text":"x","who":""}\nMOOD: calm').intent.tool, 'memo.add');
+  assert.equal(parseModelAnswer('Hi there.\nMOOD: furious').mood, undefined);
+  assert.equal(parseModelAnswer('Hi there.\nMOOD: furious').text, 'Hi there.');
+});

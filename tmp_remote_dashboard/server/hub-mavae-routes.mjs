@@ -13,6 +13,9 @@ import { readFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { MAVAE_PERSONA } from './mavae-persona.mjs';
 import { looksLikeTeaching } from './mavae-lessons.mjs';
+import { WEB_SEARCH_TOOL, resultsBlock, searchEnabled, sourcesFrom, wantsSearch, webSearch } from './mavae-search.mjs';
+
+export const MOODS = ['warm', 'excited', 'playful', 'calm', 'gentle', 'sympathetic', 'serious'];
 
 export const HUB_PAGES = [
   { id: 'home', name: 'Home', path: '/', keywords: ['home', 'home page', 'welcome', 'dashboard', 'main page'],
@@ -143,7 +146,7 @@ function timeOfDay(now = new Date()) {
   return hour < 5 ? 'late at night' : hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : hour < 21 ? 'evening' : 'night';
 }
 
-export function systemPrompt(member, home = homeContext(), lessons = '') {
+export function systemPrompt(member, home = homeContext(), lessons = '', { surface = 'voice', canSearch = false } = {}) {
   const pages = HUB_PAGES.map(p => `- ${p.name} (${p.path}): ${p.help}`).join('\n');
   const tv = TV_TOPICS.map(t => `- ${t.help}`).join('\n');
   const first = String(member?.name || '').split(' ')[0] || 'a family member';
@@ -170,12 +173,24 @@ Home Hub pages:
 ${pages}
 MILLITOP TV (opened from Home Hub at ${TV.path}, already signed in):
 ${tv}
-Never invent buttons, settings or features that are not described here. If one page is the right next step, end with a final line exactly like: PAGE: /path${lessons ? `\n\n${lessons}` : ''}`;
+Never invent buttons, settings or features that are not described here. If one page is the right next step, end with a final line exactly like: PAGE: /path
+${surface === 'app'
+    ? `\n${first} is typing to you in the Mavae app on their phone or tablet, so they're reading, not listening: you can use up to two short paragraphs when the question deserves it. Still plain text, no markdown, lists or emoji.`
+    : ''}
+${canSearch ? `\nYou can search the internet with the web_search tool. Use it for anything current or that you don't know for sure (news, weather, sports, prices, hours, events, facts about the world). Never guess at current facts.` : `\nYou can't look things up online right now; if they need current information, say so kindly.`}
+Finally, on the very last line, say how you'd sound saying this, as one word: MOOD: warm, excited, playful, calm, gentle, sympathetic or serious.${lessons ? `\n\n${lessons}` : ''}`;
 }
 
 export function parseModelAnswer(raw) {
   let answer = String(raw ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
   let intent = null;
+  // MOOD can come before or after the ACTION / PAGE lines.
+  let mood = null;
+  answer = answer.replace(/\n?[ \t]*MOOD:[ \t]*([A-Za-z]+)[ \t.]*(?=\n|$)/gi, (_m, word) => {
+    const w = word.toLowerCase();
+    if (!mood && MOODS.includes(w)) mood = w;
+    return '';
+  }).trim();
   const actionLine = /\n?\s*ACTION:\s*(\{[^\n]*\})\s*$/.exec(answer);
   if (actionLine) {
     answer = answer.slice(0, actionLine.index).trim();
@@ -189,39 +204,73 @@ export function parseModelAnswer(raw) {
   const path = pageLine?.[1];
   const page = HUB_PAGES.find(p => p.path === path);
   const actions = page ? [pageAction(page)] : path === TV.path ? [tvAction] : [];
-  return { text: text.slice(0, 1200), actions, ...(intent ? { intent } : {}) };
+  return { text: text.slice(0, 1600), actions, ...(intent ? { intent } : {}), ...(mood ? { mood } : {}) };
 }
 
 async function askModel(message, history, member, home, lessons = '', {
   fetchImpl = fetch,
   baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
-  model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b'
+  model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b',
+  surface = 'voice',
+  search = webSearch,
+  canSearch = searchEnabled(),
 } = {}) {
   if (!baseUrl) throw new Error('Local AI URL not configured');
   const base = new URL(baseUrl);
-  const response = await fetchImpl(new URL('/api/chat', base).href, {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(45000),
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      stream: false,
-      think: false,
-      keep_alive: '15m',
-      options: { num_ctx: 8192, num_predict: 320, temperature: 0.6 },
-      messages: [
-        { role: 'system', content: systemPrompt(member, home, lessons) },
-        ...history.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text })),
-        { role: 'user', content: message },
-      ],
-    }),
-  });
-  if (!response.ok) throw new Error('Local AI request failed');
-  const data = await response.json();
-  const reply = parseModelAnswer(data?.message?.content);
-  if (!reply.text && !reply.intent) throw new Error('Empty AI answer');
-  return reply;
+  const chat = async (messages, tools) => {
+    const response = await fetchImpl(new URL('/api/chat', base).href, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(50000),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model, stream: false, think: false, keep_alive: '15m',
+        options: { num_ctx: 8192, num_predict: surface === 'app' ? 600 : 320, temperature: 0.75 },
+        messages,
+        ...(tools ? { tools } : {}),
+      }),
+    });
+    if (!response.ok) throw new Error('Local AI request failed');
+    return (await response.json())?.message ?? {};
+  };
+  const lookUp = async query => {
+    try {
+      return await search(query);
+    } catch {
+      return [];
+    }
+  };
+  const messages = [
+    { role: 'system', content: systemPrompt(member, home, lessons, { surface, canSearch }) },
+    ...history.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text })),
+    { role: 'user', content: message },
+  ];
+  let sources = [];
+  // Obviously about "now" (news, weather, scores...): look it up first.
+  if (canSearch && wantsSearch(message)) {
+    const results = await lookUp(message);
+    if (results.length) {
+      sources = sourcesFrom(results);
+      messages.splice(messages.length - 1, 0, { role: 'system', content: resultsBlock(message, results) });
+    }
+  }
+  let reply = await chat(messages, canSearch && !sources.length ? [WEB_SEARCH_TOOL] : undefined);
+  const calls = Array.isArray(reply.tool_calls) ? reply.tool_calls.filter(c => c?.function?.name === 'web_search').slice(0, 2) : [];
+  if (calls.length) {
+    messages.push({ role: 'assistant', content: reply.content || '', tool_calls: calls });
+    for (const call of calls) {
+      let args = call.function.arguments;
+      if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+      const query = String(args?.query || message).slice(0, 200);
+      const results = await lookUp(query);
+      sources = sources.concat(sourcesFrom(results)).slice(0, 5);
+      messages.push({ role: 'tool', content: resultsBlock(query, results) });
+    }
+    reply = await chat(messages);
+  }
+  const parsed = parseModelAnswer(reply.content);
+  if (!parsed.text && !parsed.intent) throw new Error('Empty AI answer');
+  return sources.length ? { ...parsed, sources } : parsed;
 }
 
 export function readBridgeKey({ env = process.env, read = readFileSync } = {}) {
@@ -252,7 +301,7 @@ export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey
       name: String(req.body.member.name ?? '').slice(0, 80),
     } : {};
     const history = Array.isArray(req.body?.history)
-      ? req.body.history.slice(-8).filter(m => m && typeof m.text === 'string').map(m => ({ role: m.role, text: m.text.slice(0, 800) }))
+      ? req.body.history.slice(-12).filter(m => m && typeof m.text === 'string').map(m => ({ role: m.role, text: m.text.slice(0, 800) }))
       : [];
     // A correction ("no, I meant Costco", "remember that…"): Mavae learns.
     if (teach && looksLikeTeaching(message, { afterReply: history.some(m => m.role === 'assistant') })) {
@@ -276,7 +325,8 @@ export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey
     }
     try {
       const lessons = lessonsFor ? await lessonsFor(req.body, message).catch(() => '') : '';
-      return res.json(await ask(message, history, member, homeContext(req.body?.home), lessons));
+      const surface = req.body?.surface === 'app' ? 'app' : 'voice';
+      return res.json(await ask(message, history, member, homeContext(req.body?.home), lessons, { surface }));
     } catch (error) {
       log.warn?.(`Hub Mavae model unavailable: ${error?.message ?? error}`);
       return res.json({
@@ -286,3 +336,6 @@ export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey
     }
   });
 }
+
+// For tests.
+export const askModelForTest = askModel;
