@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { parseModelAnswer, registerHubMavaeRoutes, systemPrompt } from './hub-mavae-routes.mjs';
+import { parseModelAnswer, registerHubMavaeRoutes, systemPrompt, wantsDriveLink } from './hub-mavae-routes.mjs';
 
 const HOUSE = '11111111-1111-4111-8111-111111111111';
 
@@ -97,5 +97,34 @@ test('without Drive configured, she says so instead of pretending', async () => 
   await serve({ ask }, async url => {
     const out = await post(url, { message: 'find a', member: { name: 'Ana', email: 'ana@example.com' } });
     assert.match(out.text, /isn't connected/);
+  });
+});
+
+test('"link my Drive" works even when the model would not do it', () => {
+  for (const said of ['link my Drive', 'Link my drive please', 'can you connect my Drive to you?', 'set up my drive', 'pair Mavae with my Drive']) {
+    assert.equal(wantsDriveLink(said), true, said);
+  }
+  for (const said of ['link my Google Drive', 'connect my OneDrive', 'what is the drive time to Dallas', 'play it from my drive', 'drive']) {
+    assert.equal(wantsDriveLink(said), false, said);
+  }
+});
+
+test('the link request is answered without asking the model', async () => {
+  const drive = fakeDrive({ text: 'Open this link.', actions: [{ type: 'open_link', url: 'https://files.example.net/settings/connect-desktop?request=abc', label: 'x' }] });
+  let asked = 0;
+  const ask = async () => { asked++; return { text: 'I can\'t link your Drive, try drive.google.com', actions: [] }; };
+  await serve({ ask, drive }, async url => {
+    const out = await post(url, { message: 'link my Drive', member: { name: 'Ana', email: 'ana@example.com' } });
+    assert.match(out.text, /connect-desktop\?request=abc/);
+    assert.equal(asked, 0);
+    assert.equal(drive.calls[1][1], 'drive.link');
+  });
+});
+
+test('if linking fails she says so plainly instead of making something up', async () => {
+  const drive = { householdFor: async () => { throw new Error('db down'); }, tools: { run: async () => ({ text: '', actions: [] }) } };
+  await serve({ ask: async () => ({ text: 'x', actions: [] }), drive }, async url => {
+    const out = await post(url, { message: 'link my Drive', member: { name: 'Ana', email: 'ana@example.com' } });
+    assert.match(out.text, /couldn't start linking/);
   });
 });

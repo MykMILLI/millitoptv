@@ -300,6 +300,12 @@ export function sameKey(a, b) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
+/** "Link my Drive" and its everyday wordings. Matched here so it never depends on the model. */
+export function wantsDriveLink(message) {
+  return /\b(link|connect|pair|hook up|set up|setup)\b[^.?!]{0,25}\b(drive)\b/i.test(String(message ?? '')) &&
+    !/\b(google|onedrive|one drive|dropbox|icloud)\b/i.test(String(message ?? ''));
+}
+
 /**
  * Drive tools run here (the Drive credential lives on this server), as the
  * person asking. Home Hub only ever sees words and open/play actions.
@@ -349,6 +355,15 @@ export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey
         if (learned) return res.json({ actions: [], ...learned });
       } catch (error) {
         log.warn?.(`Hub Mavae could not learn: ${error?.message ?? error}`);
+      }
+    }
+    if (drive && wantsDriveLink(message)) {
+      try {
+        const done = await runDriveIntent(drive, { intent: { tool: 'drive.link' }, body: req.body, message, history, member, home: homeContext(req.body?.home), lessons: '', ask, surface: req.body?.surface === 'app' ? 'app' : 'voice' });
+        return res.json({ text: done.text, actions: done.actions });
+      } catch (error) {
+        log.warn?.(`Hub Mavae could not start the Drive link: ${error?.message ?? error}`);
+        return res.json({ text: "I couldn't start linking your Drive just now. Please try again in a moment.", actions: [] });
       }
     }
     const direct = hubMavaeAnswer(message);
