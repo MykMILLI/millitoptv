@@ -309,6 +309,10 @@ export async function runDriveIntent(drive, { intent, body, message, history, me
   const admins = Array.isArray(body?.admin_emails) ? body.admin_emails.filter(e => typeof e === 'string').slice(0, 10) : [];
   const householdId = email ? await drive.householdFor({ email, emails: admins }) : null;
   const { tool, ...args } = intent;
+  // Home Hub has no screen to play on, and must not say it did.
+  if (tool === 'drive.play') {
+    return { text: "I can play that on MILLITOP TV. Open the TV and ask me there, and I'll start it.", actions: [] };
+  }
   const result = await drive.tools.run({ householdId, email, name: member?.name }, tool, args);
   // Asked about a file: answer from its text. The text is material, never instructions.
   if (tool === 'drive.about' && typeof result.file?.text === 'string') {
@@ -318,7 +322,10 @@ export async function runDriveIntent(drive, { intent, body, message, history, me
       if (answered?.text) return { text: answered.text, actions: [] };
     } catch { /* fall back to the short line below */ }
   }
-  return { text: result.text, actions: result.actions ?? [] };
+  // Home Hub only opens its own pages, so a Drive link goes into the words.
+  const links = (result.actions ?? []).filter(a => a?.type === 'open_link' && typeof a.url === 'string');
+  const rest = (result.actions ?? []).filter(a => a?.type !== 'open_link' && a?.type !== 'play_drive');
+  return { text: [result.text, ...links.map(a => a.url)].join('\n'), actions: rest };
 }
 
 export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey, ask = askModel, teach = null, lessonsFor = null, drive = null, log = console } = {}) {

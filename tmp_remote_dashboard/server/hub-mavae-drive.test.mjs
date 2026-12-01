@@ -45,13 +45,25 @@ test('a Drive request runs as the person asking, and Home Hub gets only words an
   });
 });
 
-test('play actions reach the caller', async () => {
-  const drive = fakeDrive({ text: 'Playing Up.mkv.', actions: [{ type: 'play_drive', url: 'https://files.example.net/api/mavae/stream?t=x', title: 'Up.mkv', kind: 'video' }] });
-  const ask = async () => ({ text: '', actions: [], intent: { tool: 'drive.play', path: '/Movies/Up.mkv' } });
+test('Home Hub never claims to play; it points to the TV and does not ask Drive for a stream', async () => {
+  const drive = fakeDrive();
+  const ask = async () => ({ text: 'Sure!', actions: [], intent: { tool: 'drive.play', query: 'Up' } });
   await serve({ ask, drive }, async url => {
     const out = await post(url, { message: 'play Up from my drive', member: { name: 'Ana', email: 'ana@example.com' } });
-    assert.equal(out.actions[0].type, 'play_drive');
-    assert.equal(out.text, 'Playing Up.mkv.');
+    assert.match(out.text, /MILLITOP TV/);
+    assert.doesNotMatch(out.text, /Playing/);
+    assert.equal(out.actions.length, 0);
+    assert.equal(drive.calls.filter(c => c[1] === 'drive.play').length, 0);
+  });
+});
+
+test('a link to approve goes in the words, because Home Hub only opens its own pages', async () => {
+  const drive = fakeDrive({ text: 'Open this link.', actions: [{ type: 'open_link', url: 'https://files.example.net/settings/connect-desktop?request=abc', label: 'Link' }] });
+  const ask = async () => ({ text: '', actions: [], intent: { tool: 'drive.link' } });
+  await serve({ ask, drive }, async url => {
+    const out = await post(url, { message: 'link my drive', member: { name: 'Ana', email: 'ana@example.com' } });
+    assert.match(out.text, /connect-desktop\?request=abc/);
+    assert.equal(out.actions.length, 0);
   });
 });
 
