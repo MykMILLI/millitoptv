@@ -80,7 +80,7 @@ ok "backup: $BACKUP"
 rollback(){
   echo "Rolling back..." >&2
   rm -rf server/account-web
-  rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx web/PlaybackDiagnosticsPanel.jsx server/playback-diagnostics-routes.mjs server/hub-mavae-routes.mjs server/hub-mavae-routes.test.mjs server/mavae-voice.mjs server/mavae-voice.test.mjs server/mavae-persona.mjs server/mavae-lessons.mjs server/mavae-lessons.test.mjs web/MavaeLessonsPanel.jsx server/home-assistant.mjs server/home-assistant.test.mjs server/ears.mjs server/ears.test.mjs server/mavae-journal.mjs server/mavae-journal.test.mjs web/MavaeJournalPanel.jsx server/mavae-search.mjs server/mavae-search.test.mjs
+  rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx web/PlaybackDiagnosticsPanel.jsx server/playback-diagnostics-routes.mjs server/hub-mavae-routes.mjs server/hub-mavae-routes.test.mjs server/mavae-voice.mjs server/mavae-voice.test.mjs server/mavae-persona.mjs server/mavae-lessons.mjs server/mavae-lessons.test.mjs web/MavaeLessonsPanel.jsx server/home-assistant.mjs server/home-assistant.test.mjs server/ears.mjs server/ears.test.mjs server/mavae-journal.mjs server/mavae-journal.test.mjs web/MavaeJournalPanel.jsx server/mavae-search.mjs server/mavae-search.test.mjs server/mavae-drive.mjs server/mavae-drive.test.mjs server/hub-mavae-drive.test.mjs server/mavae-drive-schema.sql server/verify-mavae-drive-schema.mjs
   tar xzf "$BACKUP" -C "$DASH"
   "${COMPOSE[@]}" build "$SERVICE" >/dev/null 2>&1 && "${COMPOSE[@]}" up -d "$SERVICE" >/dev/null 2>&1 \
     && echo "Previous version restored." >&2 || echo "Restore rebuild failed; run: ${COMPOSE[*]} up -d --build $SERVICE" >&2
@@ -107,6 +107,17 @@ for db in "${DB_CANDIDATES[@]}"; do
     if { [[ -n "$owner" && "$owner" != "$user" ]] && echo "SET ROLE \"$owner\";"; cat server/account-schema.sql; } \
       | docker exec -i -u postgres "$db" psql -q -U "$user" -d "$DB_NAME" -v ON_ERROR_STOP=1 >/dev/null 2>/tmp/mtv-account-psql.err; then
       ok "sign-in tables ready in $db (db $DB_NAME, as $user${owner:+, owner $owner})"
+      # Mavae's Drive links (additive). If this fails the deploy still goes ahead; only
+      # "link my Drive" stays off until the table exists.
+      if [[ -f server/mavae-drive-schema.sql ]]; then
+        if { [[ -n "$owner" && "$owner" != "$user" ]] && echo "SET ROLE \"$owner\";"; cat server/mavae-drive-schema.sql; } \
+          | docker exec -i -u postgres "$db" psql -q -U "$user" -d "$DB_NAME" -v ON_ERROR_STOP=1 >/dev/null 2>/tmp/mtv-mavae-drive-psql.err; then
+          ok "Mavae Drive link table ready in $db"
+        else
+          cat /tmp/mtv-mavae-drive-psql.err >&2
+          warn "Mavae Drive link table could not be created. Run server/mavae-drive-schema.sql as the database owner. Linking Drive stays off until then."
+        fi
+      fi
       SCHEMA_OK=1
     else
       cat /tmp/mtv-account-psql.err >&2

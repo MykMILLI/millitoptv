@@ -26,7 +26,7 @@ function Git-Text($ref, $path) {
 # Files that already exist on the host: installed only when the host copy is
 # one we shipped before (any version in this repo's history), never over
 # someone's hand edits.
-$managed = @('server/index.mjs', 'server/dvr-routes.mjs', 'server/device-routes.mjs', 'Dockerfile', 'web/main.jsx', 'web/DevicesPanel.jsx')
+$managed = @('server/index.mjs', 'server/ai-routes.mjs', 'server/dvr-routes.mjs', 'server/device-routes.mjs', 'Dockerfile', 'web/main.jsx', 'web/DevicesPanel.jsx')
 # Like managed, but a hand-edited host copy is kept (with a warning) instead of
 # stopping the deploy. Used for Mavae's prompt files.
 $optional = @('server/ai-provider.mjs', 'server/ai-planner.mjs')
@@ -41,7 +41,11 @@ $added = @(
   'server/mavae-lessons.mjs', 'server/mavae-lessons.test.mjs', 'web/MavaeLessonsPanel.jsx',
   'server/home-assistant.mjs', 'server/home-assistant.test.mjs', 'server/ears.mjs', 'server/ears.test.mjs',
   'server/mavae-journal.mjs', 'server/mavae-journal.test.mjs', 'web/MavaeJournalPanel.jsx',
-  'server/mavae-search.mjs', 'server/mavae-search.test.mjs'
+  'server/mavae-search.mjs', 'server/mavae-search.test.mjs',
+  # Mavae in each person's own Drive (and the tests that go with the changed AI routes).
+  'server/mavae-drive.mjs', 'server/mavae-drive.test.mjs', 'server/hub-mavae-drive.test.mjs',
+  'server/mavae-drive-schema.sql', 'server/verify-mavae-drive-schema.mjs',
+  'server/ai-routes.test.mjs', 'server/ai-planner.test.mjs', 'server/ai-registration.test.mjs'
 )
 
 foreach ($f in $managed + $optional) {
