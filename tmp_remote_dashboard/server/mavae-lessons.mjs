@@ -104,33 +104,64 @@ export class LessonStore {
 
   async householdFor({ email, emails = [] } = {}) {
     const list = [email, ...emails].map(e => String(e ?? '').trim().toLowerCase()).filter(e => e.includes('@'));
+    // The Home Hub on/off switch lives in household_features (account-schema.sql v3). If that
+    // table was never created, there is no switch: match on emails alone.
+    let features = true;
     // Only households with Home Hub turned on (this is used for Home Hub's requests).
     if (list.length) {
-      const r = await this.pool.query(
-        `SELECT m.household_id FROM millitop_tv.household_members m
-         JOIN millitop_tv.household_features f ON f.household_id = m.household_id AND f.homehub_enabled
-         WHERE m.email = ANY($1::text[]) AND m.removed_at IS NULL
-         ORDER BY array_position($1::text[], m.email), (m.role = 'owner') DESC LIMIT 1`, [list]);
-      if (r.rows[0]?.household_id) return r.rows[0].household_id;
+      try {
+        const r = await this.pool.query(
+          `SELECT m.household_id FROM millitop_tv.household_members m
+           JOIN millitop_tv.household_features f ON f.household_id = m.household_id AND f.homehub_enabled
+           WHERE m.email = ANY($1::text[]) AND m.removed_at IS NULL
+           ORDER BY array_position($1::text[], m.email), (m.role = 'owner') DESC LIMIT 1`, [list]);
+        if (r.rows[0]?.household_id) return r.rows[0].household_id;
+      } catch (error) {
+        if (error?.code !== '42P01') throw error;
+        features = false;
+        const r = await this.pool.query(
+          `SELECT m.household_id FROM millitop_tv.household_members m
+           WHERE m.email = ANY($1::text[]) AND m.removed_at IS NULL
+           ORDER BY array_position($1::text[], m.email), (m.role = 'owner') DESC LIMIT 1`, [list]);
+        if (r.rows[0]?.household_id) return r.rows[0].household_id;
+      }
     }
     // Home Hub's own emails didn't match (e.g. someone signed in with a PIN, or the Hub
     // admins use other emails). The bridge key already proves this is the household's
-    // Home Hub, so when exactly one household has Home Hub turned on, it's that one.
-    const only = await this.pool.query(
-      `SELECT household_id FROM millitop_tv.household_features WHERE homehub_enabled LIMIT 2`);
-    return only.rows.length === 1 ? only.rows[0].household_id : null;
+    // Home Hub, so when exactly one household has Home Hub turned on (or, with no switch,
+    // there is only one household), it's that one.
+    try {
+      if (features) {
+        const only = await this.pool.query(`SELECT household_id FROM millitop_tv.household_features WHERE homehub_enabled LIMIT 2`);
+        return only.rows.length === 1 ? only.rows[0].household_id : null;
+      }
+    } catch (error) {
+      if (error?.code !== '42P01') throw error;
+    }
+    const one = await this.pool.query(`SELECT id FROM millitop_tv.households LIMIT 2`);
+    return one.rows.length === 1 ? one.rows[0].id : null;
   }
 
   /** Why householdFor found nothing, in words an admin can act on. */
   async householdProblem({ email, emails = [] } = {}) {
     const list = [email, ...emails].map(e => String(e ?? '').trim().toLowerCase()).filter(e => e.includes('@'));
     try {
-      const on = await this.pool.query(`SELECT count(*)::int AS n FROM millitop_tv.household_features WHERE homehub_enabled`);
-      const enabled = on.rows[0]?.n ?? 0;
+      let enabled = 0;
+      try {
+        const on = await this.pool.query(`SELECT count(*)::int AS n FROM millitop_tv.household_features WHERE homehub_enabled`);
+        enabled = on.rows[0]?.n ?? 0;
+      } catch (error) {
+        if (error?.code !== '42P01') throw error;
+        enabled = -1; // no switch table: households are matched by email
+      }
       const member = list.length ? await this.pool.query(
         `SELECT h.name FROM millitop_tv.household_members m JOIN millitop_tv.households h ON h.id = m.household_id
          WHERE m.email = ANY($1::text[]) AND m.removed_at IS NULL LIMIT 1`, [list]) : { rows: [] };
       const mask = e => e.replace(/^(.).*(@.*)$/, '$1•••$2');
+      if (enabled === -1) {
+        return `None of Home Hub's emails (${list.map(mask).join(', ') || 'none'}) is a member of a MILLITOP household. `
+          + 'In Home Hub, give an admin the same email they use for MILLITOP (or add it to the household in the MILLITOP dashboard).';
+      }
       if (member.rows[0]) {
         return `Home Hub isn't turned on for the ${member.rows[0].name} household. In the MILLITOP dashboard, open Households and turn on Home Hub.`;
       }

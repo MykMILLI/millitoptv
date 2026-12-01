@@ -189,3 +189,27 @@ test('Home Hub household: emails first, else the only household with Home Hub on
   assert.match(await make(members, []).householdProblem({ email: 'a@b.co' }), /isn't turned on for any MILLITOP household/);
   assert.match(await make(members, ['h1', 'h2']).householdProblem({ email: 'stranger@z.co' }), /s•••@z\.co/);
 });
+
+
+test('Home Hub household when the Home Hub switch table was never created', async () => {
+  const { LessonStore } = await import('./mavae-lessons.mjs');
+  const missing = () => Object.assign(new Error('relation "millitop_tv.household_features" does not exist'), { code: '42P01' });
+  const make = (households, members) => new LessonStore({
+    async query(sql, p = []) {
+      const q = sql.replace(/\s+/g, ' ');
+      if (q.includes('household_features')) throw missing();
+      if (q.includes('FROM millitop_tv.household_members m WHERE')) {
+        const hit = members.find(m => p[0].includes(m.email));
+        return { rows: hit ? [{ household_id: hit.household }] : [] };
+      }
+      if (q.includes('SELECT id FROM millitop_tv.households')) return { rows: households.slice(0, 2).map(id => ({ id })) };
+      if (q.includes('SELECT h.name FROM millitop_tv.household_members')) return { rows: [] };
+      return { rows: [] };
+    },
+  });
+  const members = [{ email: 'mykal.mills@millitop.net', household: 'h1' }, { email: 'pat@y.co', household: 'h2' }];
+  assert.equal(await make(['h1', 'h2'], members).householdFor({ email: null, emails: ['rroberts0831@gmail.com', 'mykal.mills@millitop.net'] }), 'h1');
+  assert.equal(await make(['h1'], members).householdFor({ email: 'pin@x.co' }), 'h1');        // the only household
+  assert.equal(await make(['h1', 'h2'], members).householdFor({ email: 'pin@x.co' }), null);  // can't guess between two
+  assert.match(await make(['h1', 'h2'], members).householdProblem({ email: 'pin@x.co' }), /is a member of a MILLITOP household/);
+});
