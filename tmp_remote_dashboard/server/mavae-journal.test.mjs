@@ -28,6 +28,11 @@ function fakePool() {
         rows.find(r => r.id === p[0]).last_seen_at = p[1];
         return { rows: [], rowCount: 1 };
       }
+      if (q.startsWith('SELECT who, item_id, title, source_name, started_at')) {
+        const out = rows.filter(r => r.household_id === p[0] && r.app === 'tv' && /^(tvg|name):/.test(r.item_id ?? ''))
+          .map(r => ({ ...r, ended_at: r.ended_at ?? r.last_seen_at }));
+        return { rows: out, rowCount: out.length };
+      }
       if (q.includes('FROM millitop_tv.profile_sync_entities')) {
         return { rows: [{ payload: { profiles: [{ id: 2, name: 'Harley' }] } }], rowCount: 1 };
       }
@@ -134,4 +139,28 @@ test('Home Hub needs the bridge key and a linked household', async () => {
   } finally {
     await s.close();
   }
+});
+
+
+test('usual morning channel: most mornings wins, per person, falls back to the household', async () => {
+  const pool = fakePool();
+  const store = new JournalStore(pool);
+  const at = (day, h, m = 0) => new Date(Date.UTC(2026, 10, day, h + 5, m)); // New York is UTC-5 in November
+  const add = (who, item, title, day, h, mins) => pool.rows.push({ id: pool.rows.length + 1, household_id: H, app: 'tv', kind: 'watch.live_tv', who, item_id: item,
+    title, source_name: 'IPTV', started_at: at(day, h), ended_at: new Date(at(day, h).getTime() + mins * 60000) });
+  add('Rachel', 'tvg:gma', 'Good Morning America', 2, 7, 40);
+  add('Rachel', 'tvg:gma', 'Good Morning America', 3, 7, 30);
+  add('Rachel', 'tvg:news', 'News 11', 4, 7, 90);          // one long morning loses to two mornings
+  add('Rachel', 'tvg:movies', 'Movie Channel', 4, 21, 120); // evening, ignored
+  add('Rachel', 'tvg:blip', 'Blip', 5, 8, 1);               // under 2 minutes, ignored
+  add('Kids', 'tvg:toons', 'Cartoons', 2, 7, 60);
+  const rachel = await store.usualWatch(H, 'Rachel', { tz: 'America/New_York', fromHour: 5, toHour: 10 });
+  assert.equal(rachel.matched, 'person');
+  assert.equal(rachel.channel.id, 'tvg:gma');
+  assert.equal(rachel.channel.mornings, 2);
+  assert.deepEqual(rachel.others.map(c => c.id), ['tvg:news']);
+  const mykal = await store.usualWatch(H, 'Mykal', { tz: 'America/New_York', fromHour: 5, toHour: 10 });
+  assert.equal(mykal.matched, 'household');
+  const none = await store.usualWatch(H, 'Rachel', { tz: 'America/New_York', fromHour: 12, toHour: 13 });
+  assert.equal(none.channel, null);
 });

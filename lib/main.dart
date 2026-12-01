@@ -653,6 +653,14 @@ class _LauncherState extends State<Launcher>
     deepLinkSub = DeepLinkService.instance.actions.listen(
       _handleDeepLinkAction,
     );
+    final pendingLink = DeepLinkService.instance.takePending();
+    if (pendingLink != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _handleDeepLinkAction(pendingLink);
+        }
+      });
+    }
     RemoteInbox.instance.notices.addListener(_onInboxUpdated);
     unawaited(_loadHiddenApps());
     welcomeFadeTimer = Timer(const Duration(milliseconds: 1650), () {
@@ -1184,7 +1192,11 @@ class _LauncherState extends State<Launcher>
         unawaited(
           Navigator.of(context).push<void>(
             MaterialPageRoute<void>(
-              builder: (_) => LiveTvScreen(profileId: widget.profileId),
+              builder: (_) => LiveTvScreen(
+                profileId: widget.profileId,
+                initialChannelId: action.query['channel'],
+                initialChannelOptional: true,
+              ),
             ),
           ),
         );

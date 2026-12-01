@@ -51,12 +51,16 @@ class LiveTvScreen extends StatefulWidget {
   final String? initialSourceId;
   final String? initialChannelId;
   final bool openGuideOnStart;
+  // From a link (e.g. Mavae's "your morning channel"): if the channel is gone,
+  // just open the last channel instead of showing an error.
+  final bool initialChannelOptional;
   const LiveTvScreen({
     super.key,
     required this.profileId,
     this.initialSourceId,
     this.initialChannelId,
     this.openGuideOnStart = false,
+    this.initialChannelOptional = false,
   });
 
   @override
@@ -1475,7 +1479,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       unawaited(_loadSyncState());
       LiveTvChannel? toOpen;
       final requested = widget.initialChannelId;
-      if (requested != null && requested.trim().isNotEmpty) {
+      if (requested != null &&
+          requested.trim().isNotEmpty &&
+          widget.initialChannelOptional) {
+        toOpen = _channelByKey(requested.trim());
+      } else if (requested != null && requested.trim().isNotEmpty) {
         final requestedSource = widget.initialSourceId;
         if (requestedSource != null &&
             !sources.any((s) => s.id == requestedSource)) {

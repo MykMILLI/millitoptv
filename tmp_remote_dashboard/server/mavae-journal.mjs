@@ -131,6 +131,51 @@ export class JournalStore {
     return rows.length;
   }
 
+  /**
+   * What someone usually watches on Live TV at this time of day ("her morning channel").
+   * Counts the separate days each channel was on for at least 2 minutes in the window,
+   * then total time. Falls back to the whole household when the person has no history
+   * (their TV profile may have a different name than in Home Hub).
+   */
+  async usualWatch(householdId, who, { tz = 'UTC', fromHour = 5, toHour = 10, days = 45 } = {}) {
+    if (!uuidLike(householdId)) return null;
+    const zone = /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(String(tz)) ? String(tz) : 'UTC';
+    const from = Math.min(Math.max(Number.parseInt(fromHour, 10) || 0, 0), 23);
+    const to = Math.min(Math.max(Number.parseInt(toHour, 10) || 24, from + 1), 24);
+    const span = Math.min(Math.max(Number.parseInt(days, 10) || 45, 7), 120);
+    const r = await this.pool.query(
+      `SELECT who, item_id, title, source_name, started_at, coalesce(ended_at, last_seen_at) AS ended_at
+       FROM millitop_tv.mavae_journal
+       WHERE household_id = $1 AND app = 'tv' AND started_at > now() - make_interval(days => $2)
+         AND (item_id LIKE 'tvg:%' OR item_id LIKE 'name:%')
+       ORDER BY started_at DESC LIMIT 5000`, [householdId, span]);
+    const hourFmt = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', hourCycle: 'h23' });
+    const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    const inWindow = r.rows.filter(row => {
+      const start = new Date(row.started_at);
+      const seconds = (new Date(row.ended_at ?? start) - start) / 1000;
+      const hour = Number(hourFmt.format(start));
+      return seconds >= 120 && hour >= from && hour < to;
+    });
+    const name = clip(who, 80).toLowerCase();
+    const first = name.split(' ')[0];
+    const mine = inWindow.filter(row => { const w = String(row.who ?? '').toLowerCase(); return w && (w === name || w.split(' ')[0] === first); });
+    const pool = mine.length ? mine : inWindow;
+    const by = new Map();
+    for (const row of pool) {
+      const start = new Date(row.started_at);
+      const seconds = Math.min((new Date(row.ended_at ?? start) - start) / 1000, 3 * 3600);
+      const hit = by.get(row.item_id) ?? { id: row.item_id, title: row.title || row.item_id.replace(/^(tvg|name):/, ''), source: row.source_name || null, days: new Set(), seconds: 0 };
+      hit.days.add(dayFmt.format(start));
+      hit.seconds += seconds;
+      by.set(row.item_id, hit);
+    }
+    const ranked = [...by.values()]
+      .map(c => ({ id: c.id, title: c.title, source: c.source, mornings: c.days.size, minutes: Math.round(c.seconds / 60) }))
+      .sort((a, b) => b.mornings - a.mornings || b.minutes - a.minutes);
+    return { channel: ranked[0] ?? null, others: ranked.slice(1, 3), matched: ranked.length ? (mine.length ? 'person' : 'household') : null, days: span, tz: zone };
+  }
+
   /** Closes TV entries that never got a "stopped" (app closed, TV unplugged) and removes old entries. */
   async sweep() {
     const closed = await this.pool.query(
@@ -216,6 +261,22 @@ export function registerMavaeJournalRoutes(app, { pool, store = new JournalStore
       if (missing(error)) return res.status(503).json(setupError);
       log.warn?.(`Mavae journal (Home Hub): ${error?.message ?? error}`);
       res.status(500).json({ error: 'Could not save to the journal.' });
+    }
+  });
+
+  // Home Hub asks what someone usually watches now (Mavae offers to open it).
+  app.post('/api/hub/tv/usual', limit, hub, async (req, res) => {
+    try {
+      const member = req.body?.member && typeof req.body.member === 'object' ? req.body.member : {};
+      const adminEmails = Array.isArray(req.body?.admin_emails) ? req.body.admin_emails.filter(e => typeof e === 'string').slice(0, 10) : [];
+      const householdId = await householdFor({ email: typeof member.email === 'string' ? member.email : null, emails: adminEmails });
+      if (!householdId) return res.status(404).json({ error: "This Home Hub isn't linked to a MILLITOP household with Home Hub turned on." });
+      const w = req.body?.window && typeof req.body.window === 'object' ? req.body.window : {};
+      res.json(await store.usualWatch(householdId, member.name, { tz: w.tz, fromHour: w.from_hour, toHour: w.to_hour, days: w.days }));
+    } catch (error) {
+      if (missing(error)) return res.status(503).json(setupError);
+      log.warn?.(`Mavae usual channel: ${error?.message ?? error}`);
+      res.status(500).json({ error: 'Could not read the journal.' });
     }
   });
 
