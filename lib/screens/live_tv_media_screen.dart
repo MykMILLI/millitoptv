@@ -7383,6 +7383,43 @@ class DvrRecordingPlayerScreen extends StatelessWidget {
   }
 }
 
+/// Plays a file from the person's own Drive, using the short-lived link Mavae
+/// fetched for them. (Unlike recordings, the address is used as it is.)
+class DriveStreamPlayerScreen extends StatelessWidget {
+  final int profileId;
+  final String title;
+  final String streamUrl;
+  const DriveStreamPlayerScreen({
+    super.key,
+    required this.profileId,
+    required this.title,
+    required this.streamUrl,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<PlaybackPerformanceSettings>(
+      future: HomePreferences()
+          .playbackPerformance(profileId)
+          .catchError((_) => const PlaybackPerformanceSettings()),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) {
+          return const Scaffold(
+            backgroundColor: Colors.black,
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        return _MediaPlayerScreen(
+          profileKey: 'profile-$profileId',
+          title: title,
+          streamUrl: streamUrl,
+          playbackPerformance: snapshot.data!,
+        );
+      },
+    );
+  }
+}
+
 class _MovieQueueEntry {
   final String id;
   final String title;

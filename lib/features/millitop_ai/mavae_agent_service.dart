@@ -21,6 +21,7 @@ import 'ai_models.dart';
 import 'ai_service.dart';
 import 'backend_ai_service.dart';
 import 'mavae_catalog_service.dart';
+import 'mavae_drive.dart';
 import 'mavae_lessons.dart';
 
 typedef BillingSnapshotLoader =
@@ -104,6 +105,8 @@ class MavaeAgentService implements AiService {
              fallback: chat ?? BackendAiService.pairedDevice(),
            );
   final int profileId;
+  // Mavae in the person's own Drive (see mavae_drive.dart).
+  late final MavaeDrive _drive = MavaeDrive(profileId: profileId);
   final AiSender? _planSend;
   final AiService _chat;
   final MavaeCatalogService catalog;
@@ -431,6 +434,14 @@ class MavaeAgentService implements AiService {
         case 'preview_cancel_sleep_timer':
           valid = args.isEmpty;
           break;
+        case 'drive_link':
+        case 'drive_search':
+        case 'drive_about':
+        case 'drive_play':
+        case 'preview_drive_note':
+        case 'preview_drive_playlist':
+          valid = MavaeDrive.validate(tool, args);
+          break;
         case 'preview_sleep_timer':
           valid =
               exact({'operation', 'minutes'}) &&
@@ -529,6 +540,7 @@ class MavaeAgentService implements AiService {
     final history = request.messages;
     final userText = history.last.text.trim();
     final lowered = userText.toLowerCase();
+    final aboutDrive = MavaeDrive.mentionsDrive(lowered);
     if (_wantsResetChannelPreference(lowered)) {
       await _clearChannelPreferences();
       return const AiReply(
@@ -569,7 +581,7 @@ class MavaeAgentService implements AiService {
     if (ordinal != null) {
       return ordinal;
     }
-    if (_isOpenPresentedChannelIntent(lowered)) {
+    if (!aboutDrive && _isOpenPresentedChannelIntent(lowered)) {
       if (_lastPresentedChannelMatches.isEmpty) {
         return const AiReply(
           text:
@@ -589,15 +601,15 @@ class MavaeAgentService implements AiService {
         media: [only],
       );
     }
-    final explicitChannelQuery = _extractExplicitChannelQuery(userText);
+    final explicitChannelQuery = aboutDrive ? null : _extractExplicitChannelQuery(userText);
     if (explicitChannelQuery != null) {
       return _channels(explicitChannelQuery, explicitPlay: true);
     }
-    final explicitMusicQuery = _extractExplicitMusicQuery(userText);
+    final explicitMusicQuery = aboutDrive ? null : _extractExplicitMusicQuery(userText);
     if (explicitMusicQuery != null) {
       return _music(explicitMusicQuery, 'any', explicitPlay: true);
     }
-    if (_isSportsLookupIntent(lowered)) {
+    if (!aboutDrive && _isSportsLookupIntent(lowered)) {
       return _sportsLookup(
         query: userText,
         key: key,
@@ -605,8 +617,9 @@ class MavaeAgentService implements AiService {
       );
     }
     final catalogIntent = mavaeCatalogIntent(history.last.text);
-    if (catalogIntent.type == CatalogIntentType.explicitAvailability ||
-        catalogIntent.type == CatalogIntentType.catalogSearch) {
+    if (!aboutDrive &&
+        (catalogIntent.type == CatalogIntentType.explicitAvailability ||
+            catalogIntent.type == CatalogIntentType.catalogSearch)) {
       return catalog.search(
         catalogIntent.query,
         mediaType: catalogIntent.mediaType,
@@ -614,13 +627,13 @@ class MavaeAgentService implements AiService {
         allowAssumptionPreamble: true,
       );
     }
-    if (catalogIntent.type == CatalogIntentType.ambiguous) {
+    if (!aboutDrive && catalogIntent.type == CatalogIntentType.ambiguous) {
       return const AiReply(
         text:
             'I can search your catalog, but I need a specific title, franchise, or character first.',
       );
     }
-    final followUpTitle = _catalogFollowUpTitle(history);
+    final followUpTitle = aboutDrive ? null : _catalogFollowUpTitle(history);
     if (followUpTitle != null) {
       return catalog.search(
         followUpTitle,
@@ -709,6 +722,11 @@ class MavaeAgentService implements AiService {
         return _channels(args['query'] as String);
       case 'sleep_status':
         return AiReply(text: _sleepStatus());
+      case 'drive_link':
+      case 'drive_search':
+      case 'drive_about':
+      case 'drive_play':
+        return _drive.run(tool, args, key);
       default:
         return _preview(tool, args, key);
     }
@@ -1953,6 +1971,9 @@ class MavaeAgentService implements AiService {
     Map<String, dynamic> args,
     String key,
   ) async {
+    if (MavaeDrive.isPreview(tool)) {
+      return _drive.preview(tool, args, key, _stateKey());
+    }
     final sounds = SleepSoundsController.instance;
     if (tool == 'preview_sleep_sounds' || tool == 'preview_sound_layer') {
       if (sounds.running && sounds.activeProfileId != profileId) {
@@ -1998,6 +2019,9 @@ class MavaeAgentService implements AiService {
     }
     if (proposal.tool == inviteMemberTool) {
       return _executeInvite(proposal);
+    }
+    if (MavaeDrive.isPreview(proposal.tool)) {
+      return _drive.executeConfirmed(proposal);
     }
     if (_executing ||
         _consumed.contains(proposal) ||

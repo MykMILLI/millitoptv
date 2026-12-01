@@ -77,6 +77,7 @@ class DeviceConnection {
       '/api/device/ai/sports',
       '/api/device/mavae/lessons',
       '/api/device/mavae/teach',
+      '/api/device/mavae/drive',
       '/api/device/messages',
       '/api/device/support/create',
       '/api/device/support/list',
@@ -108,7 +109,7 @@ class DeviceConnection {
       throw StateError('Device connection is unavailable or changed.');
     }
     final saved = _record!;
-    final requestTimeout = route == '/api/device/ai/chat' || route == '/api/device/mavae/teach'
+    final requestTimeout = route == '/api/device/ai/chat' || route == '/api/device/mavae/teach' || route == '/api/device/mavae/drive'
         ? const Duration(seconds: 60)
         : route == '/api/device/media-library/catalog'
         ? const Duration(seconds: 90)
