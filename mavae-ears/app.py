@@ -171,7 +171,7 @@ async def enroll(request: Request):
         raise HTTPException(400, 'That recording is too long.')
     try:
         result = await asyncio.get_running_loop().run_in_executor(
-            None, book.enroll, str(body.get('household') or ''), str(body.get('person') or ''), samples)
+            None, book.enroll, str(body.get('household') or ''), str(body.get('person') or ''), samples, body.get('add') is not False)
     except EnrollError as error:
         return {'ok': False, 'error': str(error)}
     return {'ok': True, **result}

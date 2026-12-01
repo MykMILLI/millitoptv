@@ -25,6 +25,8 @@ def embed(audio):
 def test_wake_words():
     assert find_wake('Hey Mavae, turn on the lights.') == 'turn on the lights'
     assert find_wake('hey mavey') == ''
+    assert find_wake('Hey Marvae, lights off') == 'lights off'
+    assert find_wake('hey ma vai') == ''
     assert find_wake('Hey maybe what time is it') == 'what time is it'
     assert find_wake('Maybe later') is None
     assert find_wake('Mavae what time is it') is None
@@ -140,3 +142,30 @@ def test_settings_name_only(tmp_path):
     listener = Listener('h1', book, FakeWhisper(['Mavae what time is it', 'Mavae what time is it']), settings=Settings(allow_name_only=True))
     ev = run(listener, tone(400, 1.2), quiet(1))
     assert ev[-1]['text'] == 'what time is it'
+
+
+def test_more_recordings_add_to_a_voice_and_the_wrong_voice_is_refused(tmp_path):
+    book = VoiceBook(str(tmp_path), embed, threshold=0.8, margin=0.02)
+    first = book.enroll('h1', 'Rachel', [tone(300, 3, seed=s) for s in range(4)])
+    again = book.enroll('h1', 'Rachel', [tone(310, 3, seed=s) for s in range(10, 14)])
+    assert first['samples'] == 4 and again['samples'] == 8 and again['added'] == 4
+    assert book.people('h1')[0]['samples'] == 8
+    with pytest.raises(EnrollError):
+        book.enroll('h1', 'Rachel', [tone(3000, 3, seed=s) for s in range(4)])  # someone else's voice
+    book.enroll('h1', 'Rachel', [tone(3000, 3, seed=s) for s in range(4)], add=False)  # start over is allowed
+    assert book.people('h1')[0]['samples'] == 4
+    for _ in range(8):
+        book.enroll('h1', 'Rachel', [tone(3000, 3, seed=s) for s in range(4)])
+    assert book.people('h1')[0]['samples'] == VoiceBook.MAX_SAMPLES
+
+
+def test_voices_saved_before_recordings_were_kept_still_work(tmp_path):
+    import json, os
+    book = VoiceBook(str(tmp_path), embed, threshold=0.8, margin=0.02)
+    book.enroll('h1', 'Mykal', [tone(1200, 3, seed=s) for s in range(4)])
+    path = os.path.join(str(tmp_path), 'h1.json')
+    data = json.load(open(path))
+    data['Mykal'].pop('each')  # the old format
+    json.dump(data, open(path, 'w'))
+    assert book.identify('h1', tone(1200, 2, seed=9))[0] == 'Mykal'
+    assert book.enroll('h1', 'Mykal', [tone(1200, 3, seed=s) for s in range(20, 24)])['samples'] == 5

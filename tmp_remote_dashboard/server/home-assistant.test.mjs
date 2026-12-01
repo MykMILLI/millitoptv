@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HomeAssistant, matchEntities, parseCommand, runCommand } from './home-assistant.mjs';
+import { HomeAssistant, deviceList, matchEntities, parseCommand, runAction, runCommand } from './home-assistant.mjs';
 
 const STATES = [
   { entity_id: 'light.living_room', state: 'off', attributes: { friendly_name: 'Living Room Lights' } },
@@ -9,6 +9,7 @@ const STATES = [
   { entity_id: 'lock.front_door', state: 'locked', attributes: { friendly_name: 'Front Door' } },
   { entity_id: 'cover.garage', state: 'closed', attributes: { friendly_name: 'Garage Door' } },
   { entity_id: 'sensor.temp', state: '70', attributes: { friendly_name: 'Temp' } },
+  { entity_id: 'climate.hallway', state: 'heat', attributes: { friendly_name: 'Hallway', current_temperature: 68, temperature: 70, hvac_modes: ['off', 'heat', 'cool'] } },
 ];
 
 function fakeHa() {
@@ -71,4 +72,28 @@ test('explains when Home Assistant is not connected', async () => {
   const ha = new HomeAssistant({ config: () => null });
   assert.match((await runCommand(ha, { text: 'turn on the tv', member: {} })).text, /setup-home-assistant/);
   assert.equal(await runCommand(ha, { text: 'hello there', member: {} }), null);
+});
+
+
+test('house controller: lists what each person may control, with state', async () => {
+  const { ha } = fakeHa();
+  const kid = await deviceList(ha, { kind: 'child' });
+  assert.deepEqual(kid.map(d => d.id).sort(), ['light.kids_room', 'light.living_room', 'media_player.samsung_s90h']);
+  const admin = await deviceList(ha, { is_admin: true });
+  assert.ok(admin.find(d => d.id === 'lock.front_door').sensitive);
+  assert.equal(admin.find(d => d.id === 'climate.hallway').attrs.current_temperature, 68);
+  assert.ok(!admin.some(d => d.id === 'sensor.temp'));
+});
+
+test('house controller: taps become Home Assistant services, within the same rules', async () => {
+  const { ha, calls } = fakeHa();
+  assert.deepEqual(await runAction(ha, { member: { kind: 'child' }, entityId: 'light.kids_room', action: 'brightness', value: 40 }), { ok: true, did: 'turn_on' });
+  assert.deepEqual(calls.at(-1), { url: '/api/services/light/turn_on', body: { entity_id: 'light.kids_room', brightness_pct: 40 } });
+  await runAction(ha, { member: { kind: 'adult' }, entityId: 'climate.hallway', action: 'temperature', value: 72 });
+  assert.deepEqual(calls.at(-1).body, { entity_id: 'climate.hallway', temperature: 72 });
+  assert.ok((await runAction(ha, { member: { kind: 'child' }, entityId: 'climate.hallway', action: 'temperature', value: 80 })).error);
+  const ask = await runAction(ha, { member: { is_admin: true }, entityId: 'lock.front_door', action: 'unlock' });
+  assert.equal(ask.confirm, true);
+  assert.deepEqual(await runAction(ha, { member: { is_admin: true }, entityId: 'lock.front_door', action: 'unlock', confirm: true }), { ok: true, did: 'unlock' });
+  assert.ok((await runAction(ha, { member: { kind: 'adult' }, entityId: 'lock.front_door', action: 'unlock', confirm: true })).error);
 });

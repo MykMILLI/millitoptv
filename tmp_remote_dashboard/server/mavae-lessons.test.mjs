@@ -161,3 +161,31 @@ test('routes: devices teach and read lessons; Home Hub needs its key; admins rev
     server.close();
   }
 });
+
+test('Home Hub household: emails first, else the only household with Home Hub on; clear reasons otherwise', async () => {
+  const { LessonStore } = await import('./mavae-lessons.mjs');
+  const make = (members, enabled) => new LessonStore({
+    async query(sql, p = []) {
+      const q = sql.replace(/\s+/g, ' ');
+      if (q.includes('FROM millitop_tv.household_members m JOIN millitop_tv.household_features')) {
+        const hit = members.find(m => p[0].includes(m.email) && enabled.includes(m.household));
+        return { rows: hit ? [{ household_id: hit.household }] : [] };
+      }
+      if (q.includes('SELECT household_id FROM millitop_tv.household_features WHERE homehub_enabled')) return { rows: enabled.slice(0, 2).map(h => ({ household_id: h })) };
+      if (q.includes('count(*)::int AS n FROM millitop_tv.household_features')) return { rows: [{ n: enabled.length }] };
+      if (q.includes('SELECT h.name FROM millitop_tv.household_members')) {
+        const hit = members.find(m => p[0].includes(m.email));
+        return { rows: hit ? [{ name: hit.name }] : [] };
+      }
+      return { rows: [] };
+    },
+  });
+  const members = [{ email: 'rachel@x.co', household: 'h1', name: 'Mills-Roberts' }, { email: 'pat@y.co', household: 'h2', name: 'Other' }];
+  assert.equal(await make(members, ['h1', 'h2']).householdFor({ email: 'rachel@x.co' }), 'h1');
+  assert.equal(await make(members, ['h1']).householdFor({ email: 'pin-only@nowhere.co' }), 'h1');   // the one Home Hub household
+  assert.equal(await make(members, ['h1']).householdFor({}), 'h1');
+  assert.equal(await make(members, ['h1', 'h2']).householdFor({ email: 'stranger@z.co' }), null); // two: can't guess
+  assert.match(await make(members, []).householdProblem({ email: 'rachel@x.co' }), /isn't turned on for the Mills-Roberts household/);
+  assert.match(await make(members, []).householdProblem({ email: 'a@b.co' }), /isn't turned on for any MILLITOP household/);
+  assert.match(await make(members, ['h1', 'h2']).householdProblem({ email: 'stranger@z.co' }), /s•••@z\.co/);
+});

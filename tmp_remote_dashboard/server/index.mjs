@@ -370,7 +370,8 @@ registerHomeAssistantRoutes(app, { limiter: rateLimit, bridgeKey: readBridgeKey,
 const earsTickets = new EarsTickets();
 registerEarsRoutes(app, {
   pool, tickets: earsTickets, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey,
-  householdFor: query => mavaeLessonStore.householdFor(query)
+  householdFor: query => mavaeLessonStore.householdFor(query),
+  householdProblem: query => mavaeLessonStore.householdProblem(query)
 });
 registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey });
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));

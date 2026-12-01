@@ -29,7 +29,8 @@ FRAME = 480  # 30 ms
 
 # ------------------------------------------------------------------ wake words
 # How Whisper tends to hear "Mavae" (ma-VAY). "Maybe" only counts after "hey".
-_NAME = r"(?:mavae|mavay|mavey|mavaye|ma vae|ma vay|ma vey|mahvay|mahvae|mavi|movay|mevay|mabae|mabay|ma'?vae)"
+_NAME = (r"(?:mavae|mavay|mavey|mavaye|ma vae|ma vay|ma vey|mahvay|mahvae|mavi|movay|mevay|mabae|mabay|ma'?vae"
+         r"|mavai|mavee|mavie|mavea|maveh|marvae|marvay|mahvey|navae|navay|mevae|ma-vae|ma-vay|ma vai|mo vay)")
 _WAKE_HEY = re.compile(rf"^\W*(?:hey|hi|hello|okay|ok|yo)[\s,]+(?:{_NAME}|maybe|mae ?bay)\b[\s,.!?]*", re.I)
 _WAKE_NAME = re.compile(rf"^\W*{_NAME}\b[\s,.!?]*", re.I)
 
@@ -160,11 +161,23 @@ class VoiceBook:
             json.dump(data, f)
         os.replace(tmp, path)
 
+    MAX_SAMPLES = 24  # per person; newest kept
+
     def people(self, household: str) -> list[dict]:
         data = self._load(household)
-        return [{'person': p, 'samples': v.get('samples', 0), 'updated': v.get('updated', '')} for p, v in sorted(data.items())]
+        return [{'person': p, 'samples': v.get('samples', 0), 'updated': v.get('updated', ''),
+                 'consistency': v.get('consistency')} for p, v in sorted(data.items())]
 
-    def enroll(self, household: str, person: str, samples: list[np.ndarray]) -> dict:
+    @staticmethod
+    def _score(e: np.ndarray, entry: dict) -> float:
+        """How much this voice sounds like one person: the better of their average voice and
+        their three closest recordings (people sound different across a day; this copes)."""
+        centroid = float(np.dot(e, _unit(entry['embedding'])))
+        each = sorted((float(np.dot(e, _unit(x))) for x in entry.get('each') or []), reverse=True)
+        close = float(np.mean(each[:3])) if len(each) >= 3 else -1.0
+        return max(centroid, close)
+
+    def enroll(self, household: str, person: str, samples: list[np.ndarray], add: bool = True) -> dict:
         person = (person or '').strip()[:64]
         if not person:
             raise EnrollError('Who is this voice?')
@@ -180,10 +193,21 @@ class VoiceBook:
             raise EnrollError("One recording didn't sound like the others (maybe someone else was talking). Let's try again in a quiet spot.")
         with self.lock:
             data = self._load(household)
-            data[person] = {'embedding': [round(float(x), 6) for x in mean], 'samples': len(embeddings),
-                            'updated': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'consistency': round(min(sims), 3)}
+            old = data.get(person) if add else None
+            earlier = [np.asarray(x, dtype=np.float32) for x in (old or {}).get('each') or []]
+            if old and not earlier and old.get('embedding'):
+                earlier = [np.asarray(old['embedding'], dtype=np.float32)]  # saved before recordings were kept
+            if earlier and float(np.dot(mean, _unit(np.mean(earlier, axis=0)))) < 0.45:
+                raise EnrollError(f"These don't sound like {person}'s earlier recordings. If that's the wrong voice, "
+                                  "tap Forget next to their name and record again.")
+            each = (earlier + embeddings)[-self.MAX_SAMPLES:]
+            centroid = _unit(np.mean(each, axis=0))
+            consistency = min(float(np.dot(_unit(e), centroid)) for e in each)
+            data[person] = {'embedding': [round(float(x), 6) for x in centroid], 'samples': len(each),
+                            'each': [[round(float(x), 5) for x in _unit(e)] for e in each],
+                            'updated': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'consistency': round(consistency, 3)}
             self._save(household, data)
-        return {'person': person, 'samples': len(embeddings), 'consistency': round(min(sims), 3)}
+        return {'person': person, 'samples': len(each), 'added': len(embeddings), 'consistency': round(consistency, 3)}
 
     def forget(self, household: str, person: str) -> bool:
         with self.lock:
@@ -202,7 +226,7 @@ class VoiceBook:
         if not data or len(audio) < RATE // 2:
             return None, 0.0
         e = _unit(self.embed(audio))
-        scored = sorted(((float(np.dot(e, _unit(v['embedding']))), p) for p, v in data.items()), reverse=True)
+        scored = sorted(((self._score(e, v), p) for p, v in data.items()), reverse=True)
         best, who = scored[0]
         second = scored[1][0] if len(scored) > 1 else -1.0
         if best >= self.threshold and best - second >= self.margin:

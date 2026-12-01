@@ -6,6 +6,9 @@
 // tools/setup-home-assistant.ps1 (never typed into chat).
 //
 //   POST /api/hub/home/command   Home Hub (x-hub-key) {text, member:{name,kind,is_admin}, confirm?}
+//   POST /api/hub/home/devices   Home Hub (x-hub-key) {member}: what this person may control, with state
+//   POST /api/hub/home/action    Home Hub (x-hub-key) {member, entity_id, action, value?, confirm?}
+//                                (the Mavae Screen's house controller; same rules as voice)
 //   GET  /api/admin/home-assistant/status   dashboard admins: connected? what's there?
 //
 // Who may do what:
@@ -76,6 +79,8 @@ export class HomeAssistant {
         name: String(s.attributes?.friendly_name || s.entity_id.split('.')[1].replace(/_/g, ' ')),
         state: s.state,
         brightness: s.attributes?.brightness,
+        // For the house controller (small, plain values only).
+        attrs: pickAttrs(s.attributes ?? {}),
       }));
     this.cached = { at: Date.now(), rows };
     return rows;
@@ -85,6 +90,76 @@ export class HomeAssistant {
     this.cached = null;
     return this.request(`/api/services/${domain}/${service}`, { method: 'POST', body: JSON.stringify(data) });
   }
+}
+
+const ATTRS = ['current_temperature', 'temperature', 'target_temp_low', 'target_temp_high', 'hvac_mode', 'hvac_modes', 'hvac_action',
+  'min_temp', 'max_temp', 'media_title', 'media_artist', 'app_name', 'source', 'volume_level', 'is_volume_muted',
+  'current_position', 'percentage', 'color_mode', 'unit_of_measurement', 'device_class'];
+function pickAttrs(a) {
+  const out = {};
+  for (const k of ATTRS) {
+    const v = a[k];
+    if (typeof v === 'number' || typeof v === 'boolean') out[k] = v;
+    else if (typeof v === 'string') out[k] = v.slice(0, 120);
+    else if (Array.isArray(v)) out[k] = v.filter(x => typeof x === 'string').slice(0, 12);
+  }
+  return out;
+}
+
+const roleOf = member => (member?.is_admin === true ? 'admin' : (['child', 'extended family', 'adult'].includes(member?.kind) ? member.kind : 'adult'));
+
+/** What this person may control, with state (the house controller's list). */
+export async function deviceList(ha, member) {
+  const role = roleOf(member);
+  const states = await ha.states();
+  return states.filter(s => ALLOWED[role].has(s.domain) || s.domain === 'camera')
+    .map(s => ({ id: s.id, domain: s.domain, name: s.name, state: s.state, brightness: s.brightness ?? null, attrs: s.attrs ?? {},
+      sensitive: SENSITIVE.has(s.domain) || (s.domain === 'cover' && /garage|gate/i.test(s.name + s.id)),
+      control: ALLOWED[role].has(s.domain) }))
+    .sort((a, b) => a.domain.localeCompare(b.domain) || a.name.localeCompare(b.name));
+}
+
+const num = (v, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : null; };
+
+/** One tap on the house controller. Returns { ok, state? } or { error, confirm? }. */
+export async function runAction(ha, { member, entityId, action, value, confirm = false }) {
+  const role = roleOf(member);
+  const states = await ha.states(true);
+  const s = states.find(x => x.id === entityId);
+  if (!s) return { error: "That device isn't in Home Assistant any more." };
+  if (!ALLOWED[role].has(s.domain)) return { error: role === 'child' ? "That one's for a grown-up." : 'Only Mykal or Rachel can change that one.' };
+  const sensitive = SENSITIVE.has(s.domain) || (s.domain === 'cover' && /garage|gate/i.test(s.name + s.id));
+  if (sensitive && !confirm) return { error: `Are you sure? (${s.name})`, confirm: true };
+  const d = s.domain;
+  const on = ['on', 'playing', 'open', 'opening', 'unlocked', 'heat', 'cool', 'auto'].includes(s.state);
+  const plans = {
+    toggle: () => (d === 'scene' || d === 'script') ? ['turn_on', {}]
+      : d === 'cover' ? [on ? 'close_cover' : 'open_cover', {}]
+      : d === 'lock' ? [s.state === 'locked' ? 'unlock' : 'lock', {}]
+      : d === 'media_player' ? [s.state === 'off' ? 'turn_on' : 'turn_off', {}]
+      : ['toggle', {}],
+    on: () => (d === 'cover' ? ['open_cover', {}] : ['turn_on', {}]),
+    off: () => (d === 'cover' ? ['close_cover', {}] : ['turn_off', {}]),
+    brightness: () => (d === 'light' && num(value, 1, 100) !== null ? ['turn_on', { brightness_pct: num(value, 1, 100) }] : null),
+    temperature: () => (d === 'climate' && num(value, 40, 95) !== null ? ['set_temperature', { temperature: num(value, 40, 95) }] : null),
+    hvac_mode: () => (d === 'climate' && (s.attrs?.hvac_modes ?? []).includes(String(value)) ? ['set_hvac_mode', { hvac_mode: String(value) }] : null),
+    open: () => (d === 'cover' ? ['open_cover', {}] : null),
+    close: () => (d === 'cover' ? ['close_cover', {}] : null),
+    stop: () => (d === 'cover' ? ['stop_cover', {}] : null),
+    position: () => (d === 'cover' && num(value, 0, 100) !== null ? ['set_cover_position', { position: num(value, 0, 100) }] : null),
+    lock: () => (d === 'lock' ? ['lock', {}] : null),
+    unlock: () => (d === 'lock' ? ['unlock', {}] : null),
+    play_pause: () => (d === 'media_player' ? ['media_play_pause', {}] : null),
+    next: () => (d === 'media_player' ? ['media_next_track', {}] : null),
+    previous: () => (d === 'media_player' ? ['media_previous_track', {}] : null),
+    volume: () => (d === 'media_player' && num(value, 0, 100) !== null ? ['volume_set', { volume_level: num(value, 0, 100) / 100 }] : null),
+    mute: () => (d === 'media_player' ? ['volume_mute', { is_volume_muted: !s.attrs?.is_volume_muted }] : null),
+    speed: () => (d === 'fan' && num(value, 0, 100) !== null ? ['set_percentage', { percentage: num(value, 0, 100) }] : null),
+  };
+  const plan = plans[action]?.();
+  if (!plan) return { error: `I can't do that with ${s.name}.` };
+  await ha.call(d, plan[0], { entity_id: s.id, ...plan[1] });
+  return { ok: true, did: plan[0] };
 }
 
 // ------------------------------------------------------------- understanding
@@ -223,6 +298,44 @@ export function registerHomeAssistantRoutes(app, { ha = new HomeAssistant(), lim
       res.json({ text: error?.code === 'bad_token'
         ? 'Home Assistant turned me away. The access token may have been removed; run tools\\setup-home-assistant.ps1 again.'
         : "I couldn't reach Home Assistant just now. Try again in a moment?" });
+    }
+  });
+
+  const hubOnly = (req, res) => {
+    const key = bridgeKey?.();
+    if (!key) { res.status(503).json({ error: 'Home Hub is not connected yet.' }); return false; }
+    if (!sameKey(req.get('x-hub-key') ?? '', key)) { res.status(401).json({ error: 'Not allowed.' }); return false; }
+    return true;
+  };
+  const memberOf = req => {
+    const m = req.body?.member && typeof req.body.member === 'object' ? req.body.member : {};
+    return { kind: m.kind, is_admin: m.is_admin === true };
+  };
+  const haError = error => (error?.code === 'not_connected' ? 'Home Assistant is not connected yet (tools\\setup-home-assistant.ps1).'
+    : error?.code === 'bad_token' ? 'Home Assistant refused the access token. Run tools\\setup-home-assistant.ps1 again.'
+      : "Couldn't reach Home Assistant just now.");
+
+  app.post('/api/hub/home/devices', limit, async (req, res) => {
+    if (!hubOnly(req, res)) return;
+    try {
+      res.json({ connected: true, devices: await deviceList(ha, memberOf(req)) });
+    } catch (error) {
+      res.json({ connected: false, error: haError(error), devices: [] });
+    }
+  });
+
+  app.post('/api/hub/home/action', limit, async (req, res) => {
+    if (!hubOnly(req, res)) return;
+    const b = req.body ?? {};
+    const entityId = typeof b.entity_id === 'string' && /^[a-z_]+\.[a-z0-9_]+$/.test(b.entity_id) ? b.entity_id : '';
+    const action = typeof b.action === 'string' ? b.action.slice(0, 20) : '';
+    if (!entityId || !action) return res.status(400).json({ error: 'Which device, and what should it do?' });
+    try {
+      const out = await runAction(ha, { member: memberOf(req), entityId, action, value: b.value, confirm: b.confirm === true });
+      res.status(out.error ? (out.confirm ? 409 : 403) : 200).json(out);
+    } catch (error) {
+      log.warn?.(`Home Assistant action failed: ${error?.message ?? error}`);
+      res.status(502).json({ error: haError(error) });
     }
   });
 

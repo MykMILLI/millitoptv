@@ -114,7 +114,7 @@ export function attachEarsProxy(server, { tickets, config = earsConfig, log = co
   });
 }
 
-export function registerEarsRoutes(app, { pool, tickets, limiter, bridgeKey, sameKey, householdFor, config = earsConfig, fetchImpl = fetch, log = console }) {
+export function registerEarsRoutes(app, { pool, tickets, limiter, bridgeKey, sameKey, householdFor, householdProblem = null, config = earsConfig, fetchImpl = fetch, log = console }) {
   const limit = limiter({ windowMs: 60000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Slow down a little, please.' } });
   const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
@@ -165,12 +165,19 @@ export function registerEarsRoutes(app, { pool, tickets, limiter, bridgeKey, sam
     const member = req.body?.member && typeof req.body.member === 'object' ? req.body.member : {};
     const emails = Array.isArray(req.body?.admin_emails) ? req.body.admin_emails.filter(e => typeof e === 'string').slice(0, 10) : [];
     let household = null;
+    const query = { email: text(member.email, 320).toLowerCase() || null, emails };
     try {
-      household = await householdFor({ email: text(member.email, 320).toLowerCase() || null, emails });
+      household = await householdFor(query);
     } catch {
       household = null;
     }
-    if (!household) { res.status(404).json({ ok: false, error: "I couldn't tell which household this Home Hub belongs to." }); return null; }
+    if (!household) {
+      let why = "I couldn't tell which household this Home Hub belongs to.";
+      try { if (householdProblem) why = (await householdProblem(query)) || why; } catch { /* keep the plain message */ }
+      log.warn?.(`Mavae ears: no household for Home Hub request (${why})`);
+      res.status(404).json({ ok: false, error: why, code: 'no_household' });
+      return null;
+    }
     return household;
   }
 
