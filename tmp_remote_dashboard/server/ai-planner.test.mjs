@@ -47,3 +47,16 @@ test('rejects incomplete model response', async () => {
       done: true, done_reason: 'length', message: {content: JSON.stringify(plan)}}))
   }));
 });
+
+test('Drive plans validate, and nothing can delete', async () => {
+  const { validateMavaePlan } = await import('./ai-planner.mjs');
+  const plan = (tool, args) => ({ kind: 'tool', message: 'On it.', tool, arguments: args });
+  assert.equal(validateMavaePlan(plan('drive_play', { query: 'Up' })).tool, 'drive_play');
+  assert.equal(validateMavaePlan(plan('drive_search', { query: 'taxes', kind: 'document' })).tool, 'drive_search');
+  assert.equal(validateMavaePlan(plan('drive_about', { query: 'trip', question: 'when do we fly?' })).tool, 'drive_about');
+  assert.equal(validateMavaePlan(plan('preview_drive_note', { title: 'Pizza', body: 'Friday' })).tool, 'preview_drive_note');
+  assert.equal(validateMavaePlan(plan('preview_drive_playlist', { playlistName: 'Road trip' })).tool, 'preview_drive_playlist');
+  assert.throws(() => validateMavaePlan(plan('drive_delete', { path: '/a' })));
+  assert.throws(() => validateMavaePlan(plan('drive_play', { query: 'Up', path: '/x' })));
+  assert.throws(() => validateMavaePlan(plan('drive_search', { query: 'a', kind: 'everything' })));
+});

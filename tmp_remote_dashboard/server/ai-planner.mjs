@@ -14,6 +14,13 @@ const args = {
   preview_sleep_sounds: object({operation: enumeration(['start', 'stop', 'pause', 'resume'])}),
   preview_sound_layer: object({soundId: enumeration(soundIds), enabled: {type: 'boolean'},
     volume: integer(0, 100)}),
+  // The person's own Drive. The app runs these through the server, as the open profile.
+  drive_link: object({}),
+  drive_search: object({query: string(200), kind: enumeration(['any', 'video', 'audio', 'image', 'text', 'document', 'folder'])}),
+  drive_about: object({query: string(200), question: string(400)}),
+  drive_play: object({query: string(200)}),
+  preview_drive_note: object({title: string(120), body: string(4000)}),
+  preview_drive_playlist: object({playlistName: string(120)}),
 };
 const planFor = (kind, tool, argumentsSchema) => object({
   kind: {const: kind}, message: string(1500), tool: {const: tool}, arguments: argumentsSchema,
@@ -59,13 +66,18 @@ If Halloween might mean the seasonal theme rather than the franchise, clarify wh
 Use mediaType series for shows/series; all for unspecified movie/series searches.
 Use search_music for music queries and search_channels for channels.
 sleep_status reads the timer and sound status.
+The person's own Drive (their files; you can find, read, play and save, never delete or replace):
+drive_link starts linking their Drive. drive_search finds files by name. drive_about answers a question about a
+file (query is the file name, question is what they asked). drive_play plays a video, song or picture from Drive by name.
+preview_drive_note proposes saving a note (title and body) to Drive. preview_drive_playlist proposes saving the
+playlist they name from MILLITOP TV to Drive. Use the file name they said; never invent paths or links.
 All preview_* tools PROPOSE actions only. Their execution requires a separate app confirmation.
 preview_sleep_timer uses minutes. Convert hours to minutes, 1 to 720 inclusive.
 The viewing timer ends viewing and requests display-off while leaving sleep sounds unchanged.
 preview_sound_layer changes ONE supported sound, enabled state, and explicit volume 0 to 100.
 If a required setting is unspecified and cannot be inferred, ask one clear question.
 Never fabricate the user's current mix, timer, search history, media availability, or successful actions.
-Do not claim music playback, recording, web search, history access, or future scheduling is implemented.
+Do not claim music playback (other than Drive files), recording, web search, history access, or future scheduling is implemented.
 Requests for future clock times, recurrence, multiple operations, or multiple layer changes require clarification:
 explain this candidate supports one immediate proposal, not saved schedules or multi-step execution.
 For unsupported actions explain the limitation. Never translate them to a different supported action.

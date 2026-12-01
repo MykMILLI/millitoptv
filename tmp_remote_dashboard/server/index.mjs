@@ -19,6 +19,7 @@ import { registerAccountRoutes, serviceRoleKey } from './account-routes.mjs';
 import { registerPlaybackDiagnosticsRoutes } from './playback-diagnostics-routes.mjs';
 import { readBridgeKey, registerHubMavaeRoutes, sameKey as mavaeSameKey } from './hub-mavae-routes.mjs';
 import { registerMavaeVoiceRoutes } from './mavae-voice.mjs';
+import { DriveClient, DriveLinkStore, DrivePairings, DriveSealer, createDriveTools } from './mavae-drive.mjs';
 import { LessonNotifier, LessonStore, registerMavaeLessonRoutes } from './mavae-lessons.mjs';
 import { registerHomeAssistantRoutes } from './home-assistant.mjs';
 import { EarsTickets, attachEarsProxy, registerEarsRoutes } from './ears.mjs';
@@ -363,7 +364,23 @@ const mavaeLessons = registerMavaeLessonRoutes(app, {
   pool, store: mavaeLessonStore, notifier: mavaeLessonNotifier, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey
 });
 // Mavae for MILLITOP Home Hub (Home Hub's server calls this with a shared key).
-registerHubMavaeRoutes(app, { limiter: rateLimit, teach: mavaeLessons.hubTeach, lessonsFor: mavaeLessons.hubLessons });
+// Mavae in each person's own Drive. Off (with a warning) if its secret or table isn't set up.
+let mavaeDrive = null;
+try {
+  mavaeDrive = {
+    householdFor: query => mavaeLessonStore.householdFor(query),
+    tools: createDriveTools({
+      links: new DriveLinkStore(pool, new DriveSealer(loadAccountSecret())),
+      client: new DriveClient(),
+      pairings: new DrivePairings(),
+      // The journal is created further down; it is only used when someone asks for Drive.
+      journal: (householdId, events) => mavaeJournal.store.addHub(householdId, events)
+    })
+  };
+} catch (error) {
+  console.warn(`Mavae Drive is off: ${error.message}`);
+}
+registerHubMavaeRoutes(app, { limiter: rateLimit, teach: mavaeLessons.hubTeach, lessonsFor: mavaeLessons.hubLessons, drive: mavaeDrive });
 // Mavae's hands in the house (lights, TV, locks...) through Home Assistant.
 registerHomeAssistantRoutes(app, { limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey });
 // Mavae's ears: wake word, speech-to-text and voiceprints on the AI server.
@@ -437,7 +454,7 @@ registerTmdbDiscoveryRoutes(app,tmdbDiscovery);
 
 registerMessageRoutes(app, pool);
 registerUpdateRoutes(app, pool);
-registerAiRoutes(app, pool);
+registerAiRoutes(app, pool, { drive: mavaeDrive });
 registerListeningSessionRoutes(
   app,
   pool,
