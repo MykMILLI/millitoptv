@@ -57,6 +57,14 @@ All additive and presentation-only; nothing existing is modified or wired in yet
 - `lib/widgets/redesign/seasonal_banner.dart`: `SeasonalBanner` (Shuffle / Open collection / Change theme).
 - `lib/widgets/redesign/genre_shuffle_chips.dart`: `GenreShuffleChips`.
 - `test/redesign_catalog_widgets_test.dart`: unit + widget tests for the above (pure logic was cross-checked in Python only).
+Verified 2026-12-01 on the owner's PC: `flutter analyze` clean, full `flutter test` green (787 pass), redesign tests 13/13.
+
+## 4c. Evidence from real logs (owner's Windows PC, `%APPDATA%\com.millitop\millitop_tv\logs\millitop-*.log`, cache in `...\media_catalog_cache\profile-4.json`)
+- **Crash fixed:** 2026-11-29 Movies & Series "failed to start" / "catalog failed to load" with `Illegal percent encoding in URI` from `_managedPathToStreamUrl` (double decode: `Uri.pathSegments` is already decoded, then `Uri.decodeComponent` again). One SMB filename with `%` killed the WHOLE screen, including Jellyfin/Xtream. Moved to `lib/library/managed_stream_url.dart` (`managedPathToStreamUrl`, never throws), test `test/managed_stream_url_test.dart`.
+- Cache is per source and does work: two Xtream sources cached (~32k movies/8k series and ~20k movies/50k series), dashboard catalog 3,466 SMB items. Jellyfin cache key excludes the token (`JellyfinAccount.sources`), so it should cache too; no Jellyfin activity in this PC's logs (owner's Jellyfin timings come from another device).
+- Slowness even when cached: the single profile JSON is **~33 MB** and costs 0.47-1.15 s just to read/decode (`Catalog cache read`) before anything paints, plus building ~110k items. Candidate fixes: split cache per source file, paint first rows from a small "head" snapshot, lazy-decode big sources.
+- Owner on speed (2026-12-01): Jellyfin series slower than Jellyfin movies; SMB out of scope for the redesign (keep code). Owner's statements on Xtream vs Jellyfin conflict; awaiting clarification.
+
 Wiring plan (next): in `live_tv_media_screen.dart`'s `MediaLibraryShell` usage (~L7170) add the banner above `content` when `SeasonalThemes.active(DateTime.now())` is non-null and the user has not turned it off; feed `SourceStatusStrip` from per-source load state in `_loadCatalog` (~L1522); route `onShuffle` through `pickShuffle` using the profile's watched history.
 
 ## 5. Open questions for the owner
@@ -75,3 +83,4 @@ Branch `feat/mavae-drive` == local `master` (nothing pushed; the authoring sandb
 - 2026-12-01 22:05 Vinyl deck rule added (section 0). Music mockup now shows the spinning record + tonearm playhead + pane switcher; Player (music mode) and Phone mini-player rotate too. Next: Flutter shell.
 - 2026-12-01 22:15 Found that MediaLibraryShell and MediaCatalogCache already exist (section 2b). Plan changed: evolve them, and first measure why the owner sees reloads. No Flutter code written yet.
 - 2026-12-01 22:40 Added shuffle/seasonal/status widgets + tests (section 4b). Next: wire into MediaLibraryShell usage; confirm Jellyfin/M3U cache coverage.
+- 2026-12-01 23:05 (new session, Flutter available locally) Owner pushed master + feat/mavae-drive (`18f2086`). Read real app logs: fixed SMB `%` double-decode crash that broke all of Movies & Series (section 4c). Found the 33 MB single-file cache costs ~0.5-1.1 s per open. Next: split/stream the cache so first paint does not wait on the whole file, then wire the banner/status strip.

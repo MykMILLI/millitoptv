@@ -18,6 +18,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
+import '../library/managed_stream_url.dart';
 import '../services/watch_party/watch_party_service.dart';
 import '../services/playlist_hub.dart';
 import '../services/global_playlists.dart';
@@ -867,32 +868,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     }
   }
 
-  String _managedPathToStreamUrl(String value) {
-    final path = value.trim();
-    if (path.isEmpty) {
-      return path;
-    }
-    if (path.startsWith(r'\\')) {
-      return Uri.file(path, windows: true).toString();
-    }
-    final uri = Uri.tryParse(path);
-    if (uri != null && uri.hasScheme) {
-      if (uri.scheme.toLowerCase() == 'smb' &&
-          Platform.isWindows &&
-          uri.host.trim().isNotEmpty) {
-        final sharePath = uri.pathSegments
-            .where((item) => item.trim().isNotEmpty)
-            .map((item) => Uri.decodeComponent(item).trim())
-            .join(r'\');
-        if (sharePath.isNotEmpty) {
-          final uncPath = r'\\' + uri.host + r'\' + sharePath;
-          return Uri.file(uncPath, windows: true).toString();
-        }
-      }
-      return uri.toString();
-    }
-    return Uri.file(path, windows: true).toString();
-  }
+  String _managedPathToStreamUrl(String value) => managedPathToStreamUrl(value);
 
   List<String> _playbackUrlCandidates(String rawUrl) {
     final candidates = <String>[];
