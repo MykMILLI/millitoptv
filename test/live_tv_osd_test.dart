@@ -16,15 +16,17 @@ Widget _hostedOsd({
         child: SizedBox(
           width: width,
           height: height,
-          child: Stack(children: [
-            Positioned.fill(
-              child: AnimatedOpacity(
-                opacity: 1,
-                duration: const Duration(milliseconds: 200),
-                child: IgnorePointer(ignoring: false, child: osd),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: AnimatedOpacity(
+                  opacity: 1,
+                  duration: const Duration(milliseconds: 200),
+                  child: IgnorePointer(ignoring: false, child: osd),
+                ),
               ),
-            ),
-          ]),
+            ],
+          ),
         ),
       ),
     ),
@@ -52,6 +54,7 @@ LiveTvOsd _buildOsd({
   VoidCallback? onSplit,
   VoidCallback? onFullScreen,
   VoidCallback? onInteraction,
+  VoidCallback? onAudio,
 }) {
   final now = LiveTvProgram(
     title: 'Now Playing',
@@ -93,24 +96,101 @@ LiveTvOsd _buildOsd({
     onSplit: onSplit ?? () {},
     onFullScreen: onFullScreen ?? () {},
     onInteraction: onInteraction ?? () {},
+    onAudio: onAudio,
   );
 }
 
 void main() {
+  testWidgets('redesign layout: centred transport, zap and record below', (
+    tester,
+  ) async {
+    var audio = 0;
+    await tester.pumpWidget(
+      _hostedOsd(
+        width: 1280,
+        height: 720,
+        osd: _buildOsd(
+          hasEpg: true,
+          recording: false,
+          position: const Duration(seconds: 30),
+          duration: const Duration(minutes: 3),
+          onAudio: () => audio++,
+        ),
+      ),
+    );
+    final host = tester.getRect(find.byType(LiveTvOsd));
+    final pause = tester.getCenter(find.byIcon(Icons.pause));
+    expect((pause.dx - host.center.dx).abs(), lessThan(4));
+    expect(
+      tester.getCenter(find.byIcon(Icons.replay_10)).dx,
+      lessThan(pause.dx),
+    );
+    expect(
+      tester.getCenter(find.byIcon(Icons.forward_10)).dx,
+      greaterThan(pause.dx),
+    );
+    final goLive = tester.getRect(find.text('GO LIVE'));
+    for (final icon in [
+      Icons.fiber_manual_record,
+      Icons.keyboard_arrow_down,
+      Icons.keyboard_arrow_up,
+      Icons.calendar_view_day_outlined,
+      Icons.fullscreen,
+    ]) {
+      expect(
+        tester.getRect(find.byIcon(icon)).top,
+        greaterThan(goLive.bottom),
+        reason: '$icon sits on the bottom row, below the progress bar',
+      );
+    }
+    expect(find.text('CH'), findsOneWidget);
+    expect(find.textContaining('Next '), findsOneWidget);
+    expect(find.textContaining('Up Next Show'), findsOneWidget);
+    await tester.tap(find.byTooltip('Audio'));
+    expect(audio, 1);
+  });
+
+  testWidgets('Audio button is hidden when the player has no picker', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _hostedOsd(
+        osd: _buildOsd(
+          hasEpg: true,
+          recording: false,
+          position: Duration.zero,
+          duration: Duration.zero,
+        ),
+      ),
+    );
+    expect(find.byTooltip('Audio'), findsNothing);
+  });
+
   for (final width in [320.0, 360.0, 412.0, 1280.0, 1920.0]) {
-    testWidgets('overlay fits $width and preserves keyboard focus traversal', (tester) async {
+    testWidgets('overlay fits $width and preserves keyboard focus traversal', (
+      tester,
+    ) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = Size(width, 720);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(_hostedOsd(
-        width: width,
-        height: 260,
-        osd: _buildOsd(hasEpg: true, recording: false, position: const Duration(seconds: 30), duration: const Duration(minutes: 3)),
-      ));
+      await tester.pumpWidget(
+        _hostedOsd(
+          width: width,
+          height: 260,
+          osd: _buildOsd(
+            hasEpg: true,
+            recording: false,
+            position: const Duration(seconds: 30),
+            duration: const Duration(minutes: 3),
+          ),
+        ),
+      );
       expect(tester.takeException(), isNull);
-      expect(tester.getRect(find.text('Sample Channel')).right,
-        lessThanOrEqualTo(tester.getRect(find.byTooltip('Guide')).left));
+      expect(
+        tester.getRect(find.text('Sample Channel')).right,
+        lessThanOrEqualTo(tester.getRect(find.byTooltip('Guide')).left),
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       final first = FocusManager.instance.primaryFocus;

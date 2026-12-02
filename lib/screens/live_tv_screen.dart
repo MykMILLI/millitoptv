@@ -472,6 +472,56 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         activeRecordings.containsKey(_channelKey(channel));
   }
 
+  /// Lets the viewer choose the live channel's audio track (language, 5.1).
+  Future<void> _pickAudioTrack() async {
+    final current = player;
+    if (current == null) {
+      return;
+    }
+    final tracks = current.state.tracks.audio
+        .where((track) => track.id != 'auto' && track.id != 'no')
+        .toList();
+    if (tracks.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This channel has one audio track.')),
+      );
+      return;
+    }
+    final selectedTrack = current.state.track.audio;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const ListTile(title: Text('Audio')),
+            for (final (index, track) in tracks.indexed)
+              ListTile(
+                leading: Icon(
+                  track == selectedTrack
+                      ? Icons.check_circle
+                      : Icons.audiotrack_outlined,
+                ),
+                title: Text(() {
+                  final label = [track.title, track.language]
+                      .whereType<String>()
+                      .where((part) => part.trim().isNotEmpty)
+                      .join(' · ');
+                  return label.isEmpty ? 'Audio ${index + 1}' : label;
+                }()),
+                onTap: () async {
+                  await current.setAudioTrack(track);
+                  if (sheetContext.mounted) {
+                    Navigator.pop(sheetContext);
+                  }
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Player? _playerForPane(int pane) {
     switch (pane) {
       case 1:
@@ -655,7 +705,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         .take(40)
         .toList();
     for (var i = 0; i < pending.length; i += 4) {
-      if (!mounted || !liveTvGenerationMatches(generation, _epgLoadGeneration)) {
+      if (!mounted ||
+          !liveTvGenerationMatches(generation, _epgLoadGeneration)) {
         return;
       }
       await Future.wait(pending.skip(i).take(4).map(_loadXtreamFallbackEpg));
@@ -1755,7 +1806,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             opening ||
             reconnecting ||
             (openedAt != null &&
-                DateTime.now().difference(openedAt) < const Duration(seconds: 2))) {
+                DateTime.now().difference(openedAt) <
+                    const Duration(seconds: 2))) {
           return;
         }
         _setState(() {
@@ -4734,6 +4786,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                                       ),
                                                       onFullScreen:
                                                           _toggleFullScreenVideo,
+                                                      onAudio: () => unawaited(
+                                                        _pickAudioTrack(),
+                                                      ),
                                                     ),
                                                   ),
                                                 ),

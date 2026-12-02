@@ -40,6 +40,9 @@ class LiveTvOsd extends StatefulWidget {
   final VoidCallback onFullScreen;
   final VoidCallback onInteraction;
 
+  /// Audio track picker; the button is hidden when null.
+  final VoidCallback? onAudio;
+
   const LiveTvOsd({
     super.key,
     required this.channelName,
@@ -72,6 +75,7 @@ class LiveTvOsd extends StatefulWidget {
     required this.onSplit,
     required this.onFullScreen,
     required this.onInteraction,
+    this.onAudio,
   });
 
   @override
@@ -149,7 +153,6 @@ class _LiveTvOsdState extends State<LiveTvOsd> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.millitopTheme;
     return MouseRegion(
       onHover: (_) => widget.onInteraction(),
       child: Focus(
@@ -193,41 +196,13 @@ class _LiveTvOsdState extends State<LiveTvOsd> {
                 ),
                 Positioned(
                   left: 16,
-                  right: compact ? 120 : 210,
-                  top: 16,
-                  child: _buildChannelIdentity(context),
-                ),
-                Positioned(
                   right: 12,
                   top: 12,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!compact)
-                        Text(
-                          _clockText(DateTime.now()),
-                          style: const TextStyle(
-                            color: Color(0xD9FFFFFF),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      if (!compact) const SizedBox(width: 8),
-                      _OsdIconControl(
-                        tooltip: 'Guide',
-                        icon: Icons.calendar_view_day_outlined,
-                        accentColor: tokens.accentColor,
-                        onPressed: () => _perform(widget.onGuide),
-                      ),
-                      const SizedBox(width: 8),
-                      _OsdIconControl(
-                        tooltip: 'Stop & close',
-                        icon: Icons.close,
-                        accentColor: tokens.accentColor,
-                        onPressed: () => _perform(widget.onStop),
-                      ),
-                    ],
-                  ),
+                  child: _buildTopBar(context, compact: compact),
+                ),
+                Align(
+                  alignment: const Alignment(0, -0.05),
+                  child: _buildCenterCluster(context),
                 ),
                 Positioned(
                   left: 16,
@@ -237,10 +212,8 @@ class _LiveTvOsdState extends State<LiveTvOsd> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildProgramRow(context, compact: compact),
-                      const SizedBox(height: 10),
-                      _buildProgress(context),
-                      const SizedBox(height: 10),
+                      _buildProgressRow(context),
+                      const SizedBox(height: 8),
                       _buildControlBar(context, compact: compact),
                     ],
                   ),
@@ -250,6 +223,114 @@ class _LiveTvOsdState extends State<LiveTvOsd> {
           },
         ),
       ),
+    );
+  }
+
+  /// Channel, programme and "Next" on the left; clock and close on the right.
+  Widget _buildTopBar(BuildContext context, {required bool compact}) {
+    final tokens = context.millitopTheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: _buildChannelIdentity(context)),
+        if (!widget.hasEpg) ...[
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: () => _perform(widget.onGuide),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              foregroundColor: Colors.white,
+              backgroundColor: const Color(0x22FFFFFF),
+              shape: const StadiumBorder(),
+            ),
+            child: const Text(
+              'Match EPG',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+        if (!compact) ...[
+          const SizedBox(width: 12),
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              _clockText(DateTime.now()),
+              style: const TextStyle(
+                color: Color(0xD9FFFFFF),
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(width: 8),
+        _OsdIconControl(
+          tooltip: 'Stop & close',
+          icon: Icons.close,
+          accentColor: tokens.accentColor,
+          onPressed: () => _perform(widget.onStop),
+        ),
+      ],
+    );
+  }
+
+  /// Rewind, play/pause and fast-forward: the same centre cluster as the
+  /// Movies & Series player.
+  Widget _buildCenterCluster(BuildContext context) {
+    final tokens = context.millitopTheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_timeshiftAvailable) ...[
+          _OsdIconControl(
+            tooltip: 'Back 10 seconds',
+            icon: Icons.replay_10,
+            accentColor: tokens.accentColor,
+            onPressed: () => _perform(widget.onRewind),
+          ),
+          const SizedBox(width: 20),
+        ],
+        _PrimaryPlayPauseButton(
+          isPlaying: widget.isPlaying,
+          accentColor: tokens.accentColor,
+          onPressed: () => _perform(widget.onPlayPause),
+        ),
+        if (_timeshiftAvailable) ...[
+          const SizedBox(width: 20),
+          _OsdIconControl(
+            tooltip: 'Forward 10 seconds',
+            icon: Icons.forward_10,
+            accentColor: tokens.accentColor,
+            onPressed: () => _perform(widget.onForward),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// Progress through the programme or rewind window, with Go live beside it.
+  Widget _buildProgressRow(BuildContext context) {
+    final tokens = context.millitopTheme;
+    final liveEdge = _isLiveNow;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: _buildProgress(context)),
+        if (_timeshiftAvailable) ...[
+          const SizedBox(width: 12),
+          _OsdPillButton(
+            tooltip: 'Go live',
+            label: 'GO LIVE',
+            accentColor: tokens.accentColor,
+            foregroundColor: liveEdge ? const Color(0xFFE5383B) : Colors.white,
+            borderColor: liveEdge
+                ? const Color(0xFFE5383B)
+                : const Color(0x80FFFFFF),
+            onPressed: () => _perform(widget.onGoLive),
+          ),
+        ],
+      ],
     );
   }
 
@@ -287,6 +368,17 @@ class _LiveTvOsdState extends State<LiveTvOsd> {
                   color: Colors.white,
                   fontSize: 17,
                   fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                _programmeLine(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Color(0xBFFFFFFF),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
               const SizedBox(height: 6),
@@ -356,128 +448,18 @@ class _LiveTvOsdState extends State<LiveTvOsd> {
     );
   }
 
-  Widget _buildProgramRow(BuildContext context, {required bool compact}) {
-    if (!widget.hasEpg) {
-      return Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.channelName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                const Text(
-                  'No guide data for this channel',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Color(0xBFFFFFFF),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 10),
-          TextButton(
-            onPressed: () => _perform(widget.onGuide),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              foregroundColor: Colors.white,
-              backgroundColor: const Color(0x22FFFFFF),
-              shape: const StadiumBorder(),
-            ),
-            child: const Text(
-              'Match EPG',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      );
-    }
-
+  /// "Programme · 8:00 – 9:00 · Next 9:00 Show", or a no-guide note.
+  String _programmeLine() {
     final now = widget.nowProgram;
+    if (!widget.hasEpg || now == null) {
+      return 'No guide data for this channel';
+    }
     final next = widget.nextProgram;
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                now?.title ?? widget.channelName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                now == null
-                    ? 'No guide data for this channel'
-                    : '${_clockText(now.start)} – ${_clockText(now.end)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xBFFFFFFF),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (!compact) ...[
-          const SizedBox(width: 12),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 260),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                const Text(
-                  'Up next',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: Color(0xB3FFFFFF),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  next == null
-                      ? 'No upcoming program'
-                      : '${next.title} · ${_clockText(next.start)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.end,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
+    return [
+      now.title,
+      '${_clockText(now.start)} – ${_clockText(now.end)}',
+      if (next != null) 'Next ${_clockText(next.start)} ${next.title}',
+    ].join(' · ');
   }
 
   Widget _buildProgress(BuildContext context) {
@@ -596,167 +578,151 @@ class _LiveTvOsdState extends State<LiveTvOsd> {
     );
   }
 
+  /// Record and channel zap on the left; favourite, split, guide, audio and
+  /// full screen on the right. Scrolls sideways on narrow screens.
   Widget _buildControlBar(BuildContext context, {required bool compact}) {
-    final liveEdge = _isLiveNow;
     final splitTooltip = _splitLabel;
     final fullScreenTooltip = widget.isFullScreen
         ? 'Exit full screen'
         : 'Full screen';
     final tokens = context.millitopTheme;
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            decoration: BoxDecoration(
-              color: const Color(0x1AFFFFFF),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _OsdIconControl(
-                  tooltip: 'Channel down',
-                  icon: Icons.keyboard_arrow_down,
-                  accentColor: tokens.accentColor,
-                  onPressed: () => _perform(widget.onChannelDown),
-                ),
-                _verticalDivider(),
-                _OsdIconControl(
-                  tooltip: 'Channel up',
-                  icon: Icons.keyboard_arrow_up,
-                  accentColor: tokens.accentColor,
-                  onPressed: () => _perform(widget.onChannelUp),
-                ),
-              ],
+    final left = <Widget>[
+      if (widget.recording)
+        PulsingRecordButton(
+          key: const ValueKey('dvr-stop-recording'),
+          busy: widget.recordingBusy,
+          accentColor: tokens.accentColor,
+          onPressed: widget.recordingBusy
+              ? null
+              : () => _perform(widget.onRecord),
+        )
+      else if (widget.recordingBusy)
+        const SizedBox(
+          width: 46,
+          height: 46,
+          child: Padding(
+            padding: EdgeInsets.all(13),
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: Color(0xFFE5383B),
             ),
           ),
-          if (!compact) ...[
-            const SizedBox(width: 8),
-            _verticalDivider(),
-            const SizedBox(width: 8),
-            _OsdIconControl(
-              tooltip: widget.isFavorite ? 'Unfavorite' : 'Favorite',
-              icon: widget.isFavorite ? Icons.star : Icons.star_border,
-              iconColor: widget.isFavorite
-                  ? const Color(0xFFF5C518)
-                  : Colors.white,
-              accentColor: tokens.accentColor,
-              onPressed: () => _perform(widget.onFavorite),
+        )
+      else
+        PopupMenuButton<String>(
+          tooltip: 'Record options',
+          color: const Color(0xFF121721),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          onOpened: _startRecordMenuKeepAlive,
+          onCanceled: _stopRecordMenuKeepAlive,
+          onSelected: (value) {
+            _stopRecordMenuKeepAlive();
+            if (value == 'record_now') {
+              _perform(widget.onRecord);
+            } else if (value == 'schedule') {
+              _perform(widget.onSchedule);
+            }
+          },
+          itemBuilder: (context) => const [
+            PopupMenuItem<String>(
+              value: 'record_now',
+              child: Text('Record now'),
+            ),
+            PopupMenuItem<String>(
+              value: 'schedule',
+              child: Text('Schedule from guide…'),
             ),
           ],
-          const SizedBox(width: 14),
-          if (_timeshiftAvailable)
+          child: _OsdMenuTrigger(icon: Icons.fiber_manual_record),
+        ),
+      const SizedBox(width: 10),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        decoration: BoxDecoration(
+          color: const Color(0x1AFFFFFF),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
             _OsdIconControl(
-              tooltip: 'Back 10 seconds',
-              icon: Icons.replay_10,
+              tooltip: 'Channel down',
+              icon: Icons.keyboard_arrow_down,
               accentColor: tokens.accentColor,
-              onPressed: () => _perform(widget.onRewind),
+              onPressed: () => _perform(widget.onChannelDown),
             ),
-          const SizedBox(width: 8),
-          _PrimaryPlayPauseButton(
-            isPlaying: widget.isPlaying,
-            accentColor: tokens.accentColor,
-            onPressed: () => _perform(widget.onPlayPause),
-          ),
-          if (_timeshiftAvailable) ...[
-            const SizedBox(width: 8),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 2),
+              child: Text(
+                'CH',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.6,
+                ),
+              ),
+            ),
             _OsdIconControl(
-              tooltip: 'Forward 10 seconds',
-              icon: Icons.forward_10,
+              tooltip: 'Channel up',
+              icon: Icons.keyboard_arrow_up,
               accentColor: tokens.accentColor,
-              onPressed: () => _perform(widget.onForward),
-            ),
-            const SizedBox(width: 8),
-            _OsdPillButton(
-              tooltip: 'Go live',
-              label: 'GO LIVE',
-              accentColor: tokens.accentColor,
-              foregroundColor: liveEdge
-                  ? const Color(0xFFE5383B)
-                  : Colors.white,
-              borderColor: liveEdge
-                  ? const Color(0xFFE5383B)
-                  : const Color(0x80FFFFFF),
-              onPressed: () => _perform(widget.onGoLive),
+              onPressed: () => _perform(widget.onChannelUp),
             ),
           ],
-          const SizedBox(width: 14),
-          if (widget.recording)
-            PulsingRecordButton(
-              key: const ValueKey('dvr-stop-recording'),
-              busy: widget.recordingBusy,
-              accentColor: tokens.accentColor,
-              onPressed: widget.recordingBusy
-                  ? null
-                  : () => _perform(widget.onRecord),
-            )
-          else if (widget.recordingBusy)
-            const SizedBox(
-              width: 46,
-              height: 46,
-              child: Padding(
-                padding: EdgeInsets.all(13),
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  color: Color(0xFFE5383B),
-                ),
-              ),
-            )
-          else
-            PopupMenuButton<String>(
-              tooltip: 'Record options',
-              color: const Color(0xFF121721),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              onOpened: _startRecordMenuKeepAlive,
-              onCanceled: _stopRecordMenuKeepAlive,
-              onSelected: (value) {
-                _stopRecordMenuKeepAlive();
-                if (value == 'record_now') {
-                  _perform(widget.onRecord);
-                } else if (value == 'schedule') {
-                  _perform(widget.onSchedule);
-                }
-              },
-              itemBuilder: (context) => const [
-                PopupMenuItem<String>(
-                  value: 'record_now',
-                  child: Text('Record now'),
-                ),
-                PopupMenuItem<String>(
-                  value: 'schedule',
-                  child: Text('Schedule from guide…'),
-                ),
-              ],
-              child: _OsdMenuTrigger(icon: Icons.fiber_manual_record),
-            ),
-          const SizedBox(width: 8),
-          _OsdIconControl(
-            tooltip: splitTooltip,
-            icon: widget.screenCount == 1 ? Icons.view_week : Icons.grid_view,
-            accentColor: tokens.accentColor,
-            onPressed: () => _perform(widget.onSplit),
-          ),
-          const SizedBox(width: 8),
-          _OsdIconControl(
-            tooltip: fullScreenTooltip,
-            icon: widget.isFullScreen
-                ? Icons.fullscreen_exit
-                : Icons.fullscreen,
-            accentColor: tokens.accentColor,
-            onPressed: () => _perform(widget.onFullScreen),
-          ),
-        ],
+        ),
       ),
-    );
+    ];
+    final right = <Widget>[
+      _OsdIconControl(
+        tooltip: widget.isFavorite ? 'Unfavorite' : 'Favorite',
+        icon: widget.isFavorite ? Icons.star : Icons.star_border,
+        iconColor: widget.isFavorite ? const Color(0xFFF5C518) : Colors.white,
+        accentColor: tokens.accentColor,
+        onPressed: () => _perform(widget.onFavorite),
+      ),
+      const SizedBox(width: 8),
+      _OsdIconControl(
+        tooltip: splitTooltip,
+        icon: widget.screenCount == 1 ? Icons.view_week : Icons.grid_view,
+        accentColor: tokens.accentColor,
+        onPressed: () => _perform(widget.onSplit),
+      ),
+      const SizedBox(width: 8),
+      _OsdIconControl(
+        tooltip: 'Guide',
+        icon: Icons.calendar_view_day_outlined,
+        accentColor: tokens.accentColor,
+        onPressed: () => _perform(widget.onGuide),
+      ),
+      if (widget.onAudio != null) ...[
+        const SizedBox(width: 8),
+        _OsdIconControl(
+          tooltip: 'Audio',
+          icon: Icons.graphic_eq,
+          accentColor: tokens.accentColor,
+          onPressed: () => _perform(widget.onAudio!),
+        ),
+      ],
+      const SizedBox(width: 8),
+      _OsdIconControl(
+        tooltip: fullScreenTooltip,
+        icon: widget.isFullScreen ? Icons.fullscreen_exit : Icons.fullscreen,
+        accentColor: tokens.accentColor,
+        onPressed: () => _perform(widget.onFullScreen),
+      ),
+    ];
+    if (compact) {
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [...left, const SizedBox(width: 16), ...right]),
+      );
+    }
+    return Row(children: [...left, const Spacer(), ...right]);
   }
-
-  Widget _verticalDivider() =>
-      Container(width: 1, height: 24, color: const Color(0x4DFFFFFF));
 }
 
 class _OsdIconControl extends StatefulWidget {
