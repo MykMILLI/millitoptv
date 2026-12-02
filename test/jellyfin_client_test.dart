@@ -369,6 +369,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('media-home')), findsOneWidget);
+    expect(find.byKey(const ValueKey('media-home-hero-play')), findsOneWidget);
     expect(find.text('Continue Watching Movies'), findsOneWidget);
     expect(find.text('Next Up'), findsOneWidget);
     expect(find.text('Severance'), findsOneWidget);
@@ -384,7 +385,6 @@ void main() {
     );
     expect(find.text('Because you watched Movie 0'), findsOneWidget);
     expect(find.text('Movies (Jellyfin)'), findsWidgets);
-    expect(find.byKey(const ValueKey('media-home-hero-play')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('media-tab-movies')));
     await tester.pumpAndSettle();

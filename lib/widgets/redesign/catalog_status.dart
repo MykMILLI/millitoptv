@@ -53,9 +53,7 @@ class SourceStatusStrip extends StatelessWidget {
       spacing: 8,
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        for (final status in statuses) _pill(context, tokens, status),
-      ],
+      children: [for (final status in statuses) _pill(context, tokens, status)],
     );
   }
 
@@ -90,9 +88,13 @@ class SourceStatusStrip extends StatelessWidget {
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
           const SizedBox(width: 8),
-          Text(
-            '${status.name} · $label',
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+          Flexible(
+            child: Text(
+              '${status.name} · $label',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+            ),
           ),
         ],
       ),

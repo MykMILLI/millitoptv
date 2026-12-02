@@ -84,17 +84,21 @@ class MediaHomeView extends StatelessWidget {
   final MediaHomeHero? hero;
   final List<MediaHomeRow> rows;
   final Widget? emptyState;
+
+  /// Sections shown above the hero (seasonal banner, genre shuffle, ...).
+  final List<Widget> leading;
   const MediaHomeView({
     super.key,
     this.hero,
     required this.rows,
     this.emptyState,
+    this.leading = const [],
   });
 
   @override
   Widget build(BuildContext context) {
     final visibleRows = rows.where((row) => row.cards.isNotEmpty).toList();
-    if (hero == null && visibleRows.isEmpty) {
+    if (hero == null && visibleRows.isEmpty && leading.isEmpty) {
       return emptyState ??
           const Center(child: Text('Nothing to show yet. Add a source.'));
     }
@@ -102,6 +106,11 @@ class MediaHomeView extends StatelessWidget {
       key: const ValueKey('media-home'),
       padding: const EdgeInsets.only(bottom: 24),
       children: [
+        for (final section in leading)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: section,
+          ),
         if (hero != null) _HeroBanner(hero: hero!),
         for (final row in visibleRows) _HomeRow(row: row),
       ],

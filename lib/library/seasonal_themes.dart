@@ -47,7 +47,8 @@ class SeasonalThemes {
   static const christmas = SeasonalTheme(
     id: 'christmas',
     title: 'Christmas & Holiday',
-    blurb: 'Every holiday movie and special from all your sources, in one place.',
+    blurb:
+        'Every holiday movie and special from all your sources, in one place.',
     startMonth: 11,
     startDay: 15,
     endMonth: 1,
@@ -92,7 +93,43 @@ class SeasonalThemes {
     gradient: [Color(0xFF8F5A2A), Color(0xFF2A1608), Color(0xFF0A0A12)],
   );
 
-  static const defaults = <SeasonalTheme>[christmas, halloween, romance, summer];
+  static const thanksgiving = SeasonalTheme(
+    id: 'thanksgiving',
+    title: 'Thanksgiving',
+    blurb: 'Family favourites and feel-good movies for the long weekend.',
+    startMonth: 11,
+    startDay: 1,
+    endMonth: 11,
+    endDay: 30,
+    keywords: ['thanksgiving'],
+    gradient: [Color(0xFF8F5A2A), Color(0xFF4A2A10), Color(0xFF0A0A12)],
+  );
+
+  static const defaults = <SeasonalTheme>[
+    christmas,
+    halloween,
+    romance,
+    summer,
+  ];
+
+  /// Look (title, blurb, colours) for a collection id, with a neutral
+  /// fallback so any collection can be featured.
+  static SeasonalTheme lookFor(String id, {required String label}) {
+    for (final theme in [...defaults, thanksgiving]) {
+      if (theme.id == id) return theme;
+    }
+    return SeasonalTheme(
+      id: id,
+      title: label,
+      blurb: 'A themed collection from all your sources.',
+      startMonth: 1,
+      startDay: 1,
+      endMonth: 12,
+      endDay: 31,
+      keywords: const [],
+      gradient: const [Color(0xFF2A4D8F), Color(0xFF0E1B38)],
+    );
+  }
 
   /// The theme to feature on [now], or null when none applies.
   static SeasonalTheme? active(

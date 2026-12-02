@@ -22,74 +22,84 @@ class SeasonalBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(24),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 220),
-        alignment: Alignment.bottomLeft,
-        padding: const EdgeInsets.fromLTRB(40, 32, 40, 32),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: theme.gradient,
-          ),
-        ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'SEASONAL COLLECTION · PINNED FOR THIS TIME OF YEAR',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.6,
-                  color: Color(0xFFFFD5D9),
-                ),
+    return LayoutBuilder(
+      builder: (context, box) {
+        final narrow = box.maxWidth < 560;
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(narrow ? 18 : 24),
+          child: Container(
+            constraints: BoxConstraints(minHeight: narrow ? 180 : 220),
+            alignment: Alignment.bottomLeft,
+            padding: narrow
+                ? const EdgeInsets.all(20)
+                : const EdgeInsets.fromLTRB(40, 32, 40, 32),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: theme.gradient,
               ),
-              const SizedBox(height: 10),
-              Text(
-                theme.title,
-                style: const TextStyle(
-                  fontSize: 36,
-                  fontWeight: FontWeight.w800,
-                  height: 1.1,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                theme.blurb,
-                style: TextStyle(color: Colors.white.withAlpha(217)),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  FilledButton.icon(
-                    onPressed: onShuffle,
-                    icon: const Icon(Icons.shuffle_rounded),
-                    label: Text(shuffleLabel),
-                  ),
-                  OutlinedButton(
-                    onPressed: onOpen,
-                    child: const Text('Open collection'),
-                  ),
-                  if (onChangeTheme != null)
-                    OutlinedButton(
-                      onPressed: onChangeTheme,
-                      child: const Text('Change theme'),
+                  Text(
+                    narrow
+                        ? 'SEASONAL COLLECTION'
+                        : 'SEASONAL COLLECTION · PINNED FOR THIS TIME OF YEAR',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.6,
+                      color: Color(0xFFFFD5D9),
                     ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    theme.title,
+                    style: TextStyle(
+                      fontSize: narrow ? 26 : 36,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                      letterSpacing: -0.5,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    theme.blurb,
+                    style: TextStyle(color: Colors.white.withAlpha(217)),
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: onShuffle,
+                        icon: const Icon(Icons.shuffle_rounded),
+                        label: Text(narrow ? 'Shuffle' : shuffleLabel),
+                      ),
+                      OutlinedButton(
+                        onPressed: onOpen,
+                        child: Text(narrow ? 'Open' : 'Open collection'),
+                      ),
+                      if (onChangeTheme != null)
+                        OutlinedButton(
+                          onPressed: onChangeTheme,
+                          child: Text(narrow ? 'Theme' : 'Change theme'),
+                        ),
+                    ],
+                  ),
                 ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

@@ -19,6 +19,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 import '../library/managed_stream_url.dart';
+import '../library/seasonal_themes.dart';
+import '../widgets/redesign/catalog_status.dart';
+import '../widgets/redesign/genre_shuffle_chips.dart';
+import '../widgets/redesign/seasonal_banner.dart';
 import '../services/watch_party/watch_party_service.dart';
 import '../services/playlist_hub.dart';
 import '../services/global_playlists.dart';
@@ -434,6 +438,14 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
   bool managedCatalogFromCache = false;
   String? managedCatalogVersion;
   bool checkingForCatalogUpdates = false;
+
+  /// Per-source load state and freshness for the source status strip.
+  final Map<String, CatalogSourceState> sourceStates = {};
+  final Map<String, DateTime> sourceUpdatedAt = {};
+
+  /// Which seasonal collection Home features: 'auto' (by date), 'off', or a
+  /// collection id the user pinned.
+  String seasonalPreference = 'auto';
   late final JellyfinAccountStore jellyfinStore =
       widget.jellyfinStore ?? JellyfinAccountStore.instance();
   JellyfinAccount? jellyfinAccount;
@@ -1295,6 +1307,11 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         widget.profileId,
       );
       showAdult = await HomePreferences().showAdultContent(widget.profileId);
+      seasonalPreference =
+          (await SharedPreferences.getInstance()).getString(
+            _seasonalPreferenceKey,
+          ) ??
+          'auto';
       AppLog.event(
         'screen.view',
         props: {'screen': 'movies_series', 'adultVisible': showAdult},
@@ -1488,7 +1505,10 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
   /// usable immediately. Only sources that have never been loaded (or a
   /// manual reload via [forceRefresh]) block on the network; everything else
   /// is checked for changes in the background by [_checkCatalogForChanges].
-  Future<void> _loadCatalog({bool forceRefresh = false}) async {
+  Future<void> _loadCatalog({
+    bool forceRefresh = false,
+    Set<String> refreshSourceIds = const {},
+  }) async {
     if (!mounted) {
       return;
     }
@@ -1578,11 +1598,16 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           .where(
             (item) =>
                 !_isManagedSource(item) &&
-                (forceRefresh || cached[item.id] == null),
+                (forceRefresh ||
+                    refreshSourceIds.contains(item.id) ||
+                    cached[item.id] == null),
           )
           .toList();
       setState(() {
-        if (needsFetch.isNotEmpty) {
+        for (final item in needsFetch) {
+          sourceStates[item.id] = CatalogSourceState.updating;
+        }
+        if (needsFetch.isNotEmpty && refreshSourceIds.isEmpty) {
           loading = true;
         }
         catalogStepsTotal = needsFetch.length * 2;
@@ -1648,13 +1673,19 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
             entry?.series ?? const [],
           );
           enrichQueue[i] = entry == null ? null : _idsOf(entry);
+          sourceStates[activeSource.id] = CatalogSourceState.ready;
+          sourceUpdatedAt[activeSource.id] = entry?.savedAt ?? _now();
           scheduleTvProgress();
           return;
         }
-        if (entry != null && !forceRefresh) {
+        if (entry != null &&
+            !forceRefresh &&
+            !refreshSourceIds.contains(activeSource.id)) {
           moviesBySource[i] = entry.movies;
           seriesBySource[i] = entry.series;
           enrichQueue[i] = _idsOf(entry);
+          sourceStates[activeSource.id] = CatalogSourceState.ready;
+          sourceUpdatedAt[activeSource.id] = entry.savedAt;
           scheduleTvProgress();
           return;
         }
@@ -1725,6 +1756,13 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         enrichQueue[i] = entry == null ? null : _idsOf(entry);
         if (!failures.contains(activeSource.name)) {
           unsaved.add(i);
+          sourceStates[activeSource.id] = CatalogSourceState.ready;
+          sourceUpdatedAt[activeSource.id] = _now();
+        } else {
+          sourceStates[activeSource.id] = CatalogSourceState.unreachable;
+          if (entry != null) {
+            sourceUpdatedAt[activeSource.id] = entry.savedAt;
+          }
         }
         scheduleTvProgress();
       }
@@ -5314,7 +5352,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
   List<Widget> _tabChips() => [
     ChoiceChip(
       key: const ValueKey('media-tab-home'),
-      label: const Text('Home'),
+      label: const Text('For you'),
       selected: homeView,
       onSelected: (selected) {
         if (!selected) {
@@ -5455,6 +5493,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       subtitle: [
         ?yearText,
         if (item.series) 'Series',
+        if (item.genres.isNotEmpty) item.genres.first,
         if (copies > 1) '$copies sources',
       ].join(' · '),
       imageUrl: landscape
@@ -5850,32 +5889,281 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
   }
 
   Widget _homeHeader({required bool compact, required Size viewport}) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          ..._tabChips(),
-          SizedBox(
-            width: compact ? viewport.width - 24 : 360,
-            child: TextField(
-              controller: search,
-              focusNode: searchFocus,
-              decoration: InputDecoration(
-                hintText: _searchHintText,
-                isDense: true,
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.search),
-              ),
-            ),
+    final statuses = [
+      for (final item in _visibleSources)
+        if (sourceStates[item.id] case final state?)
+          CatalogSourceStatus(
+            id: item.id,
+            name: item.name,
+            state: state,
+            updatedAt: sourceUpdatedAt[item.id],
           ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ..._tabChips(),
+              SizedBox(
+                width: compact ? viewport.width - 32 : 360,
+                child: TextField(
+                  controller: search,
+                  focusNode: searchFocus,
+                  decoration: InputDecoration(
+                    hintText: _searchHintText,
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                ),
+              ),
+              _updatedChip(),
+            ],
+          ),
+          if (statuses.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 7, right: 10),
+                  child: Text(
+                    'Sources',
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                ),
+                Expanded(
+                  child: SourceStatusStrip(
+                    key: const ValueKey('media-source-status'),
+                    statuses: statuses,
+                    onRetry: (id) =>
+                        unawaited(_loadCatalog(refreshSourceIds: {id})),
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (error.isNotEmpty)
             Text(error, style: TextStyle(color: _LiveTvMediaPaint.warning)),
         ],
       ),
     );
+  }
+
+  /// "Updated N min ago" for the oldest visible source; tap to refresh.
+  Widget _updatedChip() {
+    DateTime? oldest;
+    for (final item in _visibleSources) {
+      final at = sourceUpdatedAt[item.id];
+      if (at != null && (oldest == null || at.isBefore(oldest))) {
+        oldest = at;
+      }
+    }
+    final busy = loading || checkingForCatalogUpdates;
+    return ActionChip(
+      key: const ValueKey('media-updated-chip'),
+      avatar: busy
+          ? const SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.refresh, size: 18),
+      label: Text(
+        busy && oldest == null
+            ? 'Updating...'
+            : formatUpdatedAgo(oldest?.toLocal(), _now()),
+      ),
+      tooltip: 'Check every source for new titles',
+      onPressed: busy
+          ? null
+          : () => unawaited(_loadCatalog(forceRefresh: true)),
+    );
+  }
+
+  /// The seasonal collection Home features, honouring the user's choice.
+  _SeasonalCollection? get _featuredCollection {
+    if (seasonalPreference == 'off') {
+      return null;
+    }
+    if (seasonalPreference != 'auto') {
+      final pinned = _seasonalCollections
+          .where((item) => item.id == seasonalPreference)
+          .firstOrNull;
+      if (pinned != null) {
+        return pinned;
+      }
+    }
+    return activeSeasonalCollections.firstOrNull;
+  }
+
+  List<LiveTvMediaItem>? _collectionItemsCache;
+  List<Object?>? _collectionItemsKey;
+
+  /// Every non-adult title in [collection], computed once per catalog.
+  List<LiveTvMediaItem> _collectionItems(_SeasonalCollection collection) {
+    final key = [movies, series, collection.id];
+    final previous = _collectionItemsKey;
+    if (_collectionItemsCache != null &&
+        previous != null &&
+        identical(previous[0], key[0]) &&
+        identical(previous[1], key[1]) &&
+        previous[2] == key[2]) {
+      return _collectionItemsCache!;
+    }
+    _collectionItemsKey = key;
+    return _collectionItemsCache = [
+      ...movies,
+      ...series,
+    ].where(collection.matches).toList();
+  }
+
+  List<String>? _topGenresCache;
+  List<LiveTvMediaItem>? _topGenresMovies;
+
+  /// The most common genres in the catalog, for "Shuffle by genre".
+  List<String> get _topGenres {
+    if (_topGenresCache != null && identical(_topGenresMovies, movies)) {
+      return _topGenresCache!;
+    }
+    final counts = <String, int>{};
+    final labels = <String, String>{};
+    for (final item in [...movies, ...series]) {
+      for (final genre in item.genres) {
+        final key = genre.trim().toLowerCase();
+        if (key.isEmpty) {
+          continue;
+        }
+        labels.putIfAbsent(key, () => genre.trim());
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+    }
+    final ranked = counts.keys.toList()
+      ..sort((a, b) => counts[b]!.compareTo(counts[a]!));
+    _topGenresMovies = movies;
+    return _topGenresCache = [for (final key in ranked.take(8)) labels[key]!];
+  }
+
+  /// Titles this profile has not started yet; everything when none are left.
+  List<LiveTvMediaItem> _unwatchedFirst(List<LiveTvMediaItem> items) {
+    final watched = {for (final entry in history) entry.mediaId};
+    final unwatched = items.where((item) => !watched.contains(item.id));
+    return unwatched.isEmpty ? items : unwatched.toList();
+  }
+
+  Future<void> _shuffleGenre(String genre) {
+    final lower = genre.toLowerCase();
+    final items = [...movies, ...series]
+        .where((item) => item.genres.any((g) => g.toLowerCase() == lower))
+        .toList();
+    AppLog.event('media.shuffle', props: {'scope': 'genre'});
+    return _shuffleCollectionItems(_unwatchedFirst(items), name: genre);
+  }
+
+  Future<void> _shuffleSeasonal(_SeasonalCollection collection) {
+    final items = _collectionItems(collection);
+    final moviesOnly = items.where((item) => !item.series).toList();
+    AppLog.event('media.shuffle', props: {'scope': 'seasonal'});
+    return _shuffleCollectionItems(
+      _unwatchedFirst(moviesOnly.isEmpty ? items : moviesOnly),
+      name: collection.label,
+    );
+  }
+
+  void _openSeasonal(_SeasonalCollection collection) {
+    setState(() {
+      homeView = false;
+      tab = _MediaTab.movies;
+      groupFilter = 'All';
+      activeCollectionId = collection.id;
+    });
+  }
+
+  String get _seasonalPreferenceKey =>
+      'media.seasonal_theme.${widget.profileId}';
+
+  Future<void> _chooseSeasonalTheme() async {
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Featured collection'),
+        children: [
+          for (final (value, label) in [
+            ('auto', 'Automatic (by time of year)'),
+            for (final item in _seasonalCollections) (item.id, item.label),
+            ('off', 'Don’t feature a collection'),
+          ])
+            ListTile(
+              key: ValueKey('seasonal-choice-$value'),
+              leading: Icon(
+                value == seasonalPreference
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+              ),
+              title: Text(label),
+              onTap: () => Navigator.of(dialogContext).pop(value),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) {
+      return;
+    }
+    setState(() => seasonalPreference = picked);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_seasonalPreferenceKey, picked);
+  }
+
+  /// Seasonal banner and genre shuffle shown at the top of Home.
+  List<Widget> _homeLeadingSections() {
+    final featured = _featuredCollection;
+    final genres = _topGenres;
+    return [
+      if (featured != null && _collectionItems(featured).isNotEmpty)
+        SeasonalBanner(
+          key: const ValueKey('media-seasonal-banner'),
+          theme: SeasonalThemes.lookFor(featured.id, label: featured.label),
+          shuffleLabel: 'Shuffle a ${featured.label.toLowerCase()} movie',
+          onShuffle: () => unawaited(_shuffleSeasonal(featured)),
+          onOpen: () => _openSeasonal(featured),
+          onChangeTheme: () => unawaited(_chooseSeasonalTheme()),
+        ),
+      if (genres.isNotEmpty)
+        Column(
+          key: const ValueKey('media-genre-shuffle'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Shuffle by genre',
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 10),
+            GenreShuffleChips(
+              genres: genres,
+              onShuffle: (genre) => unawaited(_shuffleGenre(genre)),
+            ),
+          ],
+        ),
+      if (featured == null && seasonalPreference == 'off')
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const ValueKey('media-seasonal-restore'),
+            onPressed: () => unawaited(_chooseSeasonalTheme()),
+            icon: const Icon(Icons.auto_awesome_outlined),
+            label: const Text('Feature a seasonal collection'),
+          ),
+        ),
+    ];
   }
 
   List<LiveTvMediaItem>? _datedCache;
@@ -5979,6 +6267,25 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         ],
       ),
     );
+
+    final featuredCollection = _featuredCollection;
+    if (featuredCollection != null) {
+      final seasonal = _collectionItems(featuredCollection);
+      rows.add(
+        MediaHomeRow(
+          title: SeasonalThemes.lookFor(
+            featuredCollection.id,
+            label: featuredCollection.label,
+          ).title,
+          actionLabel: 'See all',
+          onAction: () => _openSeasonal(featuredCollection),
+          cards: [
+            for (final item in _unwatchedFirst(seasonal).take(24))
+              _cardForItem(item),
+          ],
+        ),
+      );
+    }
 
     final counts = <String, int>{};
     for (final entry in mediaItemOrigins.entries) {
@@ -6207,6 +6514,15 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         );
       }
     }
+    final leading = _homeLeadingSections();
+    // The seasonal banner takes the generic "Featured" hero's place, as in
+    // the redesign; a Jellyfin resume hero stays.
+    if (resume.isEmpty &&
+        leading.any(
+          (section) => section.key == const ValueKey('media-seasonal-banner'),
+        )) {
+      hero = null;
+    }
     return RefreshIndicator(
       onRefresh: () async {
         await _loadJellyfinHome();
@@ -6214,6 +6530,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       child: MediaHomeView(
         hero: hero,
         rows: rows,
+        leading: leading,
         emptyState: loading
             ? const SizedBox.shrink()
             : Center(
