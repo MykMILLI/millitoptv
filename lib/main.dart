@@ -86,6 +86,9 @@ Future<void> main() async {
 
 Future<void> _main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // First, so Android Auto (which may start the app in the background with
+  // the phone locked) gets its media session as soon as possible.
+  unawaited(initializeAudioBackgroundService());
   final previousFlutterError = FlutterError.onError;
   FlutterError.onError = (details) {
     AppLog.error(
@@ -134,7 +137,6 @@ Future<void> _main() async {
   if (!kIsWeb) {
     unawaited(AppUpdates.instance.start());
   }
-  unawaited(initializeAudioBackgroundService());
   unawaited(DeepLinkService.instance.start());
   unawaited(PlatformShortcutsService.instance.start());
 

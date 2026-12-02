@@ -14,6 +14,7 @@ import 'global_playlists.dart';
 import 'tube_downloads.dart';
 import 'dart:convert';
 import 'dart:io';
+import '../car/car_refresh.dart';
 
 const int _maxSyncedAvatarBytes = 32 * 1024 * 1024;
 
@@ -381,6 +382,7 @@ class HomePreferences {
     )) {
       throw StateError('Could not save active profile.');
     }
+    notifyCarBrowseChanged();
   }
 
   Future<DateTime?> launcherPromptSnoozeUntil(int profile) async {

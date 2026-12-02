@@ -50,30 +50,83 @@ class MusicMiniPlayerService extends ChangeNotifier {
       this.loadedTrackId = loadedTrackId;
     }
     if (!identical(_player, player)) {
-      for (final sub in _subs) {
-        unawaited(sub.cancel());
-      }
-      _subs.clear();
-      _player = player;
-      _subs.add(
-        player.stream.playing.listen((value) {
-          _playing = value;
-          notifyListeners();
-        }),
-      );
-      _subs.add(
-        player.stream.completed.listen((done) {
-          if (done) {
-            unawaited(playNext());
-          }
-        }),
-      );
+      _attach(player, owned: false);
     }
     _queue = List<MusicTrack>.from(queue);
     _queueIndex = queueIndex.clamp(0, queue.isEmpty ? 0 : queue.length - 1);
     _librarySongs = List<MusicTrack>.from(librarySongs);
     _playing = playing;
     _config = config;
+    notifyListeners();
+  }
+
+  /// Whether this service created [player] itself (car playback with the
+  /// Music screen closed) rather than borrowing the Music screen's player.
+  bool _ownsPlayer = false;
+
+  void _attach(Player player, {required bool owned}) {
+    for (final sub in _subs) {
+      unawaited(sub.cancel());
+    }
+    _subs.clear();
+    final previous = _player;
+    if (_ownsPlayer && previous != null && !identical(previous, player)) {
+      // The Music screen took over; stop the car's own player.
+      unawaited(previous.dispose());
+    }
+    _player = player;
+    _ownsPlayer = owned;
+    _subs.add(
+      player.stream.playing.listen((value) {
+        _playing = value;
+        notifyListeners();
+      }),
+    );
+    _subs.add(
+      player.stream.completed.listen((done) {
+        if (done) {
+          unawaited(playNext());
+        }
+      }),
+    );
+  }
+
+  Duration get position => _player?.state.position ?? Duration.zero;
+  Duration get duration => _player?.state.duration ?? Duration.zero;
+  bool get buffering => _player?.state.buffering ?? false;
+
+  /// Starts [tracks] at [index] without the Music screen (Android Auto),
+  /// creating a player if none exists yet.
+  Future<void> playQueue(
+    List<MusicTrack> tracks,
+    int index,
+    MusicServerConfig config,
+  ) async {
+    if (tracks.isEmpty) {
+      return;
+    }
+    if (_player == null) {
+      MediaKit.ensureInitialized();
+      _attach(Player(), owned: true);
+    }
+    _config = config;
+    _queue = List<MusicTrack>.from(tracks);
+    _queueIndex = index.clamp(0, tracks.length - 1);
+    await playAt(_queueIndex);
+  }
+
+  Future<void> play() async => _player?.play();
+  Future<void> pause() async => _player?.pause();
+  Future<void> seek(Duration position) async => _player?.seek(position);
+
+  Future<void> stop() async {
+    final current = _player;
+    if (current != null) {
+      try {
+        await current.stop();
+      } catch (_) {}
+    }
+    _playing = false;
     notifyListeners();
   }
 

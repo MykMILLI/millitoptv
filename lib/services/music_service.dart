@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import '../car/car_refresh.dart';
 
 class MusicServerConfig {
   final String baseUrl;
@@ -1476,6 +1477,7 @@ class MusicService {
       key: '$_passwordKeyPrefix$profileId',
       value: value.password,
     );
+    notifyCarBrowseChanged();
   }
 
   Future<void> clearConfig(int profileId) async {
@@ -1484,6 +1486,7 @@ class MusicService {
       throw StateError('Could not clear music server settings.');
     }
     await _storage.delete(key: '$_passwordKeyPrefix$profileId');
+    notifyCarBrowseChanged();
   }
 
   Future<List<MusicStation>> stations(int profileId) async {
@@ -3435,6 +3438,30 @@ class NavidromeClient {
       } catch (_) {}
     }
     return values;
+  }
+
+  /// Playlist names only (one request), for menus such as Android Auto where
+  /// downloading every playlist up front would be too slow.
+  Future<List<({String id, String name, int songCount, String? coverArtId})>>
+  playlistSummaries() async {
+    final payload = await _get('getPlaylists.view');
+    final root = payload['playlists'];
+    final raw = root is Map ? root['playlist'] : null;
+    if (raw is! List) {
+      return const [];
+    }
+    return [
+      for (final entry in raw)
+        if (entry is Map &&
+            (entry['id']?.toString().trim() ?? '').isNotEmpty &&
+            (entry['name']?.toString().trim() ?? '').isNotEmpty)
+          (
+            id: entry['id'].toString().trim(),
+            name: entry['name'].toString().trim(),
+            songCount: int.tryParse(entry['songCount']?.toString() ?? '') ?? 0,
+            coverArtId: entry['coverArt']?.toString().trim(),
+          ),
+    ];
   }
 
   Future<List<MusicPlaylist>> playlists({int limit = 500}) async {

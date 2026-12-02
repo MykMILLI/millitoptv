@@ -779,6 +779,7 @@ class _MusicScreenState extends State<MusicScreen>
         _playPreviousTrackInQueue;
     AudioBackgroundService.instance.onPlayMediaIdRequested =
         _playFromAndroidAutoMediaId;
+    AudioBackgroundService.instance.onPlayQueueRequested = _playFromList;
     AudioBackgroundService.instance.onSeekRequested = (target) async {
       final activePlayer = player;
       if (activePlayer == null) {
@@ -813,6 +814,7 @@ class _MusicScreenState extends State<MusicScreen>
     AudioBackgroundService.instance.onSkipNextRequested = null;
     AudioBackgroundService.instance.onSkipPreviousRequested = null;
     AudioBackgroundService.instance.onPlayMediaIdRequested = null;
+    AudioBackgroundService.instance.onPlayQueueRequested = null;
     AudioBackgroundService.instance.onSeekRequested = null;
     WidgetsBinding.instance.removeObserver(this);
     query.removeListener(_onSearchChanged);
