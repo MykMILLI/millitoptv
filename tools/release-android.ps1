@@ -27,8 +27,16 @@ New-Item -ItemType Directory -Force -Path $out|Out-Null
 $receiptPath=Join-Path $out 'latest-android.json'
 
 function Invoke-Remote([string]$Script){
- ($Script -replace "`r",'')|& ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=20 $alias bash
- if($LASTEXITCODE -ne 0){throw "Remote step failed (exit $LASTEXITCODE)."}
+ # Windows PowerShell 5.1 mangles multi-line stdin to native commands, so ship a file.
+ $local=Join-Path $env:TEMP ('mtv-remote-'+[guid]::NewGuid().ToString('N')+'.sh')
+ $remote='/tmp/'+(Split-Path $local -Leaf)
+ [IO.File]::WriteAllText($local,($Script -replace "`r",''),(New-Object Text.UTF8Encoding($false)))
+ try{
+  & scp -oBatchMode=yes -oStrictHostKeyChecking=yes $local "${alias}:$remote"
+  if($LASTEXITCODE -ne 0){throw 'scp of remote step failed.'}
+  & ssh -oBatchMode=yes -oStrictHostKeyChecking=yes -oConnectTimeout=20 $alias "bash $remote; c=`$?; rm -f $remote; exit `$c"
+  if($LASTEXITCODE -ne 0){throw "Remote step failed (exit $LASTEXITCODE)."}
+ }finally{Remove-Item $local -ErrorAction SilentlyContinue}
 }
 function Assert-PublicFile([string]$Url,[string]$Sha256,[long]$Size){
  $tmp=Join-Path $env:TEMP ('mtv-verify-'+[guid]::NewGuid().ToString('N'))
