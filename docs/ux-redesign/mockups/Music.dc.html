@@ -51,6 +51,11 @@ svg{display:block}
 .q .tt b{display:block;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .q .tt span{font-size:13px;color:#A9BCD3}
 .q time{font-size:13px;color:#A9BCD3}
+.rec{border-radius:50%;background:repeating-radial-gradient(circle at 50% 50%,#0b0f1a 0,#0b0f1a 2px,#161d30 3px,#0b0f1a 4px);border:2px solid #2a3350;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+.lab{position:absolute;left:29%;top:29%;width:42%;height:42%;border-radius:50%;overflow:hidden}
+.hole{position:absolute;left:46.75%;top:46.75%;width:6.5%;height:6.5%;border-radius:50%;background:#EAF1FA;border:1.4px solid rgba(255,255,255,.4)}
+.shine{border-radius:50%;background:conic-gradient(from 20deg,rgba(255,255,255,0) 0,rgba(255,255,255,.09) 10%,rgba(255,255,255,0) 25%,rgba(255,255,255,0) 50%,rgba(255,255,255,.09) 60%,rgba(255,255,255,0) 75%);pointer-events:none}
+@keyframes spin{to{transform:rotate(360deg)}}
 </style>
 </helmet>
 <div class="app">
@@ -78,7 +83,12 @@ svg{display:block}
 
     <section style="display:flex;gap:40px;flex-wrap:wrap;align-items:stretch">
       <div style="flex:1 1 400px;max-width:560px;display:flex;flex-direction:column;gap:20px">
-        <div class="p2" style="aspect-ratio:1/1;border-radius:24px;width:100%;max-width:420px"></div>
+        <div class="tabs" style="max-width:100%;flex-wrap:wrap"><a href="#" class="tab on" style="padding:0 12px">Vinyl</a><a href="#" class="tab" style="padding:0 12px">Artwork</a><a href="#" class="tab" style="padding:0 12px">Lyrics</a><a href="#" class="tab" style="padding:0 12px">Visualizer</a><a href="#" class="tab" style="padding:0 12px">Vinyl+Vis</a><a href="#" class="tab" style="padding:0 12px">Art+Vis</a></div>
+        <div style="position:relative;width:420px;max-width:100%;aspect-ratio:1/1">
+          <div class="rec" style="position:absolute;left:7%;top:7%;width:86%;height:86%;{{ spinStyle }}"><div class="lab p2"></div><div class="hole"></div></div>
+          <div class="shine" style="position:absolute;left:7%;top:7%;width:86%;height:86%"></div>
+          <svg viewBox="0 0 137 199" aria-hidden="true" style="position:absolute;top:2%;right:14%;width:32.7%;height:47.3%;{{ armStyle }}"><circle cx="120" cy="16" r="14" fill="#2a3350" stroke="#6b7898" stroke-width="2"/><circle cx="120" cy="16" r="5" fill="#A9BCD3"/><path d="M120 16L46 156" stroke="#A9BCD3" stroke-width="6" stroke-linecap="round" fill="none"/><rect x="30" y="152" width="28" height="22" rx="4" transform="rotate(28 44 163)" fill="#EAF1FA"/></svg>
+        </div>
         <div style="display:flex;flex-direction:column;gap:4px">
           <span class="muted" style="font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase">Now playing</span>
           <h2 style="font-size:28px;font-weight:700;letter-spacing:-.01em">Track title</h2>
@@ -122,10 +132,16 @@ svg{display:block}
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":940}}'>
+<script type="text/x-dc" data-dc-script data-props='{"playing":{"editor":"boolean","default":true,"section":"Player"},"$preview":{"width":1440,"height":940}}'>
 class Component extends DCLogic {
 renderVals() {
-return {};
+const playing = this.props.playing ?? true;
+const progress = 0.36;
+const angle = playing ? -18 + 34 * progress : -28;
+return {
+spinStyle: playing ? 'animation: spin 5.2s linear infinite;' : '',
+armStyle: 'transform: rotate(' + angle + 'deg); transform-origin: 100% 0; transition: transform 0.14s ease-out;'
+};
 }
 }
 </script>

@@ -40,6 +40,10 @@ svg{display:block}
 .p2{background:linear-gradient(160deg,#7A3B6B,#1A1030)}
 .p3{background:linear-gradient(160deg,#1F7A6B,#0A2A2E)}
 .cap{font-size:13px;color:#A9BCD3;max-width:640px}
+.rec{border-radius:50%;background:repeating-radial-gradient(circle at 50% 50%,#0b0f1a 0,#0b0f1a 2px,#161d30 3px,#0b0f1a 4px);border:2px solid #2a3350;animation:spin 5.2s linear infinite}
+.lab{position:absolute;left:29%;top:29%;width:42%;height:42%;border-radius:50%;overflow:hidden}
+.hole{position:absolute;left:46.75%;top:46.75%;width:6.5%;height:6.5%;border-radius:50%;background:#EAF1FA}
+@keyframes spin{to{transform:rotate(360deg)}}
 .two{display:flex;gap:32px;flex-wrap:wrap}
 .two > div{flex:1 1 560px;min-width:0;display:flex;flex-direction:column;gap:12px}
 .tag{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:6px;background:rgba(8,17,31,.7);border:1px solid rgba(255,255,255,.25);font-size:12px;font-weight:600}
@@ -99,7 +103,7 @@ svg{display:block}
       <div class="screen" style="height:440px;background:#101D31">
         <div class="top"><a href="#" class="ib" aria-label="Back"><svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></a><div style="flex:1;min-width:0"><p class="muted" style="font-size:13px;font-weight:600">Playing from playlist</p><p style="font-size:16px;font-weight:700">Playlist name</p></div><a href="#" class="ib" aria-label="Queue"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6h12M4 12h12M4 18h8M18 15v6M21 18h-6"/></svg></a></div>
         <div style="display:flex;align-items:center;gap:28px;padding:0 24px;flex-wrap:wrap">
-          <div class="p2" style="width:180px;height:180px;border-radius:16px;flex:0 0 180px"></div>
+          <div style="position:relative;width:200px;height:200px;flex:0 0 200px"><div class="rec" style="position:absolute;left:7%;top:7%;width:86%;height:86%"><div class="lab p2"></div><div class="hole"></div></div><svg viewBox="0 0 137 199" aria-hidden="true" style="position:absolute;top:2%;right:14%;width:32.7%;height:47.3%;transform:rotate(-5.8deg);transform-origin:100% 0"><circle cx="120" cy="16" r="14" fill="#2a3350" stroke="#6b7898" stroke-width="2"/><circle cx="120" cy="16" r="5" fill="#A9BCD3"/><path d="M120 16L46 156" stroke="#A9BCD3" stroke-width="6" stroke-linecap="round" fill="none"/><rect x="30" y="152" width="28" height="22" rx="4" transform="rotate(28 44 163)" fill="#EAF1FA"/></svg></div>
           <div style="min-width:0"><h2 style="font-size:26px;font-weight:700;letter-spacing:-.01em">Track title</h2><p class="muted">Artist · Album</p></div>
         </div>
         <div class="bot">
