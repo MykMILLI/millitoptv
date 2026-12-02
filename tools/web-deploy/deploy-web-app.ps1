@@ -52,7 +52,7 @@ foreach ($f in $managed + $optional) {
   $kind = if ($optional -contains $f) { 'optional' } else { 'managed' }
   Write-Lf "$stage\$kind\$f" (Read-Utf8 (Join-Path $dash $f))
   $repoPath = "tmp_remote_dashboard/$f"
-  $refs = @($BaseRef) + @(git log -n 60 --format=%H -- $repoPath)
+  $refs = @($BaseRef) + @(git log --all -n 60 --format=%H -- $repoPath)
   $seen = @{}
   $i = 0
   foreach ($ref in $refs) {
