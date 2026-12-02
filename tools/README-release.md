@@ -48,7 +48,7 @@ which runs:
 local journals), builds the universal APK with the existing development key and refuses to
 publish if the signer differs from `androidSignerSha256` in `release.config.json` (the
 certificate existing installs were signed with). Published files are immutable: an existing
-file with different contents stops the run. Its receipt is `.release\android\latest-android.json`.
+file with different contents stops the run. It also registers the APK (`android-universal`) and source ZIP (`source`) in the dashboard release registry, paused and with the paired Windows build's notes; that registry feeds the Releases panel's "Latest Android APK" card and Android deployments (Quick downloads alone does not). Backfill a published build with `.\tools\release-android.ps1 -RegisterOnly -Build <n>`. Its receipt is `.release\android\latest-android.json`.
 
 ## Dashboard credential setup (explicit, once)
 From the project root:

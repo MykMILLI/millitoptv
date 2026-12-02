@@ -2,7 +2,8 @@ param(
  [string]$Version='',
  [int]$Build=0,
  [switch]$SkipBuild,
- [switch]$VerifyDashboard
+ [switch]$VerifyDashboard,
+ [switch]$RegisterOnly
 )
 # Android half of the paired release (see tools/README-release.md):
 #   1. reserves the same version/build the Windows pipeline (release.cmd) will use next,
@@ -48,9 +49,55 @@ function Assert-PublicFile([string]$Url,[string]$Sha256,[long]$Size){
  }finally{Remove-Item $tmp -ErrorAction SilentlyContinue}
 }
 
+function Connect-Dashboard(){
+ $credential=Import-Clixml -LiteralPath (Get-ReleaseCredentialPath $origin)
+ try{return Connect-ReleaseDashboard $origin $credential}finally{$credential=$null}
+}
+
+# Registers the APK and source ZIP in the dashboard's release registry (the
+# Releases panel's "Latest Android APK" card and Android deployments read it).
+# Rows are created paused and never assigned; existing rows must match exactly.
+function Register-AndroidBuild([string]$Version,[int]$Build){
+ $tag=($Version -replace '\.','-')+"-build-$Build"
+ $list=(Get-Content (Join-Path $project 'tmp_remote_dashboard\web\standalone-downloads.json') -Raw -Encoding UTF8|ConvertFrom-Json).downloads
+ $apk=$list|Where-Object{$_.id -eq "android-development-$tag"}|Select-Object -First 1
+ $src=$list|Where-Object{$_.id -eq "source-release-$tag"}|Select-Object -First 1
+ if(-not $apk -or -not $src){throw "$Version+$Build is not in Quick downloads yet; publish it before registering."}
+ $session=Connect-Dashboard
+ $rows=@(Get-RegisteredReleases $origin $session.Token)
+ $windows=$rows|Where-Object{$_.version -ceq $Version -and [int]$_.build -eq $Build -and $_.platform -eq 'windows-x64'}|Select-Object -First 1
+ # Same notes as the paired Windows build; before Windows registers, the notes it will use.
+ $notes=if($windows){[string]$windows.notes}else{[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'release-notes.md')).Replace("`r`n","`n").Trim()}
+ foreach($item in @(@{platform='android-universal';entry=$apk},@{platform='source';entry=$src})){
+  $meta=[ordered]@{version=$Version;build=$Build;notes=$notes;installerUrl=$origin+[string]$item.entry.url;
+   sha256=[string]$item.entry.sha256;sizeBytes=[long]$item.entry.sizeBytes;platform=$item.platform}
+  $same={param($r) $r.version -ceq $Version -and [int]$r.build -eq $Build -and $r.platform -eq $item.platform}
+  if(@($rows|Where-Object{& $same $_}).Count -eq 0){
+   $null=Invoke-ReleaseApi $origin 'POST' '/api/admin/releases' $session.Token $meta
+   $rows=@(Get-RegisteredReleases $origin $session.Token)
+  }
+  $match=@($rows|Where-Object{& $same $_})
+  if($match.Count -ne 1){throw "Could not confirm the $($item.platform) registration for $Version+$Build."}
+  Assert-ReleaseMatch $match[0] $meta
+  Write-Host "REGISTERED $($item.platform) $Version+$Build (id $($match[0].id), enabled=$($match[0].enabled))" -ForegroundColor Green
+ }
+ $session=$null
+}
+
+if($RegisterOnly){
+ if($Build -le 0){throw 'Use -RegisterOnly with -Build (and -Version if not the configured one).'}
+ if(-not $Version){$Version=[string]$config.version}
+ Register-AndroidBuild $Version $Build
+ return
+}
+
 if($VerifyDashboard){
  if(-not(Test-Path $receiptPath)){throw 'No Android release receipt yet.'}
  $receipt=Read-ReleaseJson $receiptPath
+ $session=Connect-Dashboard
+ $registered=@(Get-RegisteredReleases $origin $session.Token|Where-Object{$_.version -ceq [string]$receipt.version -and [int]$_.build -eq [int]$receipt.build -and $_.platform -eq 'android-universal'})
+ $session=$null
+ if($registered.Count -ne 1){throw "Android $($receipt.version)+$($receipt.build) is not in the dashboard's release registry (Latest Android APK). Run: tools\release-android.ps1 -RegisterOnly -Build $($receipt.build)"}
  $html=(Invoke-WebRequest -Uri "$origin/" -UseBasicParsing -TimeoutSec 60).Content
  $scripts=[regex]::Matches($html,'src="(/assets/[^"]+\.js)"')|ForEach-Object{$_.Groups[1].Value}
  $found=$false
@@ -184,6 +231,9 @@ echo 'Quick downloads list updated'
 "@
 & scp -oBatchMode=yes -oStrictHostKeyChecking=yes "${alias}:millitop-tv-dashboard/web/standalone-downloads.json" (Join-Path $project 'tmp_remote_dashboard\web\standalone-downloads.json')
 if($LASTEXITCODE -ne 0){throw 'Could not copy the updated Quick downloads list back.'}
+
+# 6. Release registry: the Releases panel's "Latest Android APK" and Android deployments.
+Register-AndroidBuild $Version $Build
 
 $receipt=[ordered]@{version=$Version;build=$Build;apkName=$apkName;apkUrl="$origin/downloads/$apkName";apkSha256=$sha;apkBytes=$size;signerSha256=$signer;
  sourceName=$sourceName;sourceUrl="$origin/downloads/$sourceName";sourceSha256=[string]$source.sha256;sourceBytes=[long]$source.sizeBytes;dashboardVerified=$false}
