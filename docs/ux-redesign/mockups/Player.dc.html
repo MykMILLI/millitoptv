@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>One player layer</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A1426;color:#EAF1FA;font-family:Inter,system-ui,sans-serif;font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+h1,h2,h3,p{margin:0}
+a{color:inherit;text-decoration:none}
+svg{display:block}
+.ic{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.wrap{max-width:1360px;margin:0 auto;padding:48px 40px 64px;display:flex;flex-direction:column;gap:40px}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#6EEDE0}
+.muted{color:#A9BCD3}
+.screen{position:relative;border-radius:20px;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;border:1px solid rgba(255,255,255,.08)}
+.shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,17,31,.75) 0%,rgba(8,17,31,0) 30%,rgba(8,17,31,0) 55%,rgba(8,17,31,.92) 100%)}
+.top,.bot{position:relative;padding:20px 24px}
+.top{display:flex;align-items:center;gap:16px}
+.bot{display:flex;flex-direction:column;gap:12px}
+.ib{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:#EAF1FA;background:rgba(8,17,31,.55);flex:0 0 44px}
+.ib.big{width:64px;height:64px;flex-basis:64px;background:#6EEDE0;color:#08161C}
+.ib.ring{outline:2px solid #6EEDE0;outline-offset:3px}
+.row{display:flex;align-items:center;gap:8px}
+.scrub{height:6px;border-radius:3px;background:rgba(255,255,255,.25);position:relative}
+.scrub i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#6EEDE0}
+.scrub b{position:absolute;top:0;bottom:0;border-radius:3px;background:rgba(255,255,255,.22)}
+.knob{position:absolute;top:-4px;width:14px;height:14px;border-radius:50%;background:#EAF1FA}
+.tm{font-size:13px;font-weight:500;color:#EAF1FA;min-width:52px}
+.live{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:6px;background:#FF5A6A;color:#1A0A0D;font-size:12px;font-weight:700;letter-spacing:.06em}
+.gl{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.35);font-size:13px;font-weight:600;background:rgba(8,17,31,.55)}
+.p1{background:linear-gradient(160deg,#2A4D8F,#0E1B38)}
+.p2{background:linear-gradient(160deg,#7A3B6B,#1A1030)}
+.p3{background:linear-gradient(160deg,#1F7A6B,#0A2A2E)}
+.cap{font-size:13px;color:#A9BCD3;max-width:640px}
+.two{display:flex;gap:32px;flex-wrap:wrap}
+.two > div{flex:1 1 560px;min-width:0;display:flex;flex-direction:column;gap:12px}
+.tag{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:6px;background:rgba(8,17,31,.7);border:1px solid rgba(255,255,255,.25);font-size:12px;font-weight:600}
+</style>
+</helmet>
+<div class="wrap">
+  <header style="display:flex;flex-direction:column;gap:10px">
+    <span class="eyebrow">Shared by Live TV, Movies &amp; Series and Music</span>
+    <h1 style="font-size:36px;font-weight:800;letter-spacing:-.02em">One player layer</h1>
+    <p class="muted" style="max-width:760px;font-size:16px">Same controls, same positions, same focus ring. Only the scrubber changes meaning: a movie has a timeline, live has a rewind window, music has the track.</p>
+  </header>
+
+  <section style="display:flex;flex-direction:column;gap:12px">
+    <span class="eyebrow">Movies &amp; Series</span>
+    <div class="screen p1" style="height:600px">
+      <div class="shade"></div>
+      <div class="top"><a href="#" class="ib" aria-label="Back"><svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></a><div style="flex:1"><p style="font-size:20px;font-weight:700">Series title</p><p class="muted" style="font-size:14px">Season 2 · Episode 4 · Episode title</p></div><span class="tag">4K</span><span class="tag">5.1</span><a href="#" class="ib" aria-label="Cast"><svg class="ic" viewBox="0 0 24 24"><path d="M3 18a3 3 0 0 1 3 3M3 14a7 7 0 0 1 7 7M3 10a11 11 0 0 1 11 11M3 6h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-3"/></svg></a></div>
+      <div style="position:relative;display:flex;justify-content:center;align-items:center;gap:32px">
+        <a href="#" class="ib" aria-label="Back 10 seconds"><svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg></a>
+        <a href="#" class="ib big ring" aria-label="Pause"><svg class="ic" viewBox="0 0 24 24" style="width:30px;height:30px"><path d="M8 5v14M16 5v14"/></svg></a>
+        <a href="#" class="ib" aria-label="Forward 10 seconds"><svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg></a>
+      </div>
+      <div class="bot">
+        <div class="scrub"><b style="left:0;width:72%"></b><i style="width:58%"></i><span class="knob" style="left:calc(58% - 7px)"></span></div>
+        <div class="row"><span class="tm">31:42</span><span class="muted tm" style="text-align:right;margin-left:0">52:00</span><span style="flex:1"></span>
+          <a href="#" class="gl">Next episode</a>
+          <a href="#" class="gl">Audio · English 5.1</a><a href="#" class="gl">Subtitles · Off</a><a href="#" class="gl">Quality · Auto</a>
+          <a href="#" class="ib" aria-label="Picture in picture"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1"/></svg></a>
+          <a href="#" class="ib" aria-label="Full screen"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></a>
+        </div>
+      </div>
+    </div>
+    <p class="cap">Resume is automatic from the saved position. If the stream fails, the same error card from the Foundations board appears over the picture with Try again and Choose another source.</p>
+  </section>
+
+  <section class="two">
+    <div>
+      <span class="eyebrow">Live TV</span>
+      <div class="screen p3" style="height:440px">
+        <div class="shade"></div>
+        <div class="top"><a href="#" class="ib" aria-label="Back"><svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></a><div style="flex:1;min-width:0"><p style="font-size:18px;font-weight:700">101 · Channel name</p><p class="muted" style="font-size:14px">Programme title · 8:00 – 9:00 PM · Next 9:00 PM</p></div><span class="live">LIVE</span></div>
+        <div style="position:relative;display:flex;justify-content:center;align-items:center;gap:28px">
+          <a href="#" class="ib" aria-label="Rewind"><svg class="ic" viewBox="0 0 24 24"><path d="M11 6L4 12l7 6zM20 6l-7 6 7 6z"/></svg></a>
+          <a href="#" class="ib big" aria-label="Pause"><svg class="ic" viewBox="0 0 24 24" style="width:30px;height:30px"><path d="M8 5v14M16 5v14"/></svg></a>
+          <a href="#" class="ib" aria-label="Fast forward"><svg class="ic" viewBox="0 0 24 24"><path d="M13 6l7 6-7 6zM4 6l7 6-7 6z"/></svg></a>
+        </div>
+        <div class="bot">
+          <div style="display:flex;align-items:center;gap:12px"><span class="tm muted">-24:10</span><div class="scrub" style="flex:1"><b style="left:0;width:100%"></b><i style="width:76%"></i><span class="knob" style="left:calc(76% - 7px)"></span></div><a href="#" class="gl" style="border-color:#FF5A6A;color:#FF5A6A">Go live</a></div>
+          <div class="row"><a href="#" class="gl" style="border-color:#FF5A6A;color:#FFD5D9"><svg width="12" height="12" viewBox="0 0 12 12"><circle cx="6" cy="6" r="6" fill="#FF5A6A"/></svg>Record</a><span class="gl" style="padding:0;gap:0;height:44px"><a href="#" class="ib" aria-label="Channel down" style="background:transparent"><svg class="ic" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></a><b style="font-size:12px;letter-spacing:.08em">CH</b><a href="#" class="ib" aria-label="Channel up" style="background:transparent"><svg class="ic" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></a></span><span style="flex:1"></span><a href="#" class="gl">Guide</a><a href="#" class="gl">Audio</a><a href="#" class="ib" aria-label="Full screen"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></a></div>
+        </div>
+      </div>
+      <p class="cap">Rewind and fast-forward move through the buffered window; Go live jumps back to the edge. Record (DVR) and channel up/down sit on the bottom row, so the centre cluster is identical to Movies &amp; Series.</p>
+    </div>
+
+    <div>
+      <span class="eyebrow">Music</span>
+      <div class="screen" style="height:440px;background:#101D31">
+        <div class="top"><a href="#" class="ib" aria-label="Back"><svg class="ic" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></a><div style="flex:1;min-width:0"><p class="muted" style="font-size:13px;font-weight:600">Playing from playlist</p><p style="font-size:16px;font-weight:700">Playlist name</p></div><a href="#" class="ib" aria-label="Queue"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6h12M4 12h12M4 18h8M18 15v6M21 18h-6"/></svg></a></div>
+        <div style="display:flex;align-items:center;gap:28px;padding:0 24px;flex-wrap:wrap">
+          <div class="p2" style="width:180px;height:180px;border-radius:16px;flex:0 0 180px"></div>
+          <div style="min-width:0"><h2 style="font-size:26px;font-weight:700;letter-spacing:-.01em">Track title</h2><p class="muted">Artist · Album</p></div>
+        </div>
+        <div class="bot">
+          <div class="scrub"><i style="width:36%"></i><span class="knob" style="left:calc(36% - 7px)"></span></div>
+          <div class="row"><span class="tm muted">1:24</span><span style="flex:1"></span><span class="tm muted" style="text-align:right">3:52</span></div>
+          <div class="row" style="justify-content:center;gap:20px">
+            <a href="#" class="ib" aria-label="Shuffle"><svg class="ic" viewBox="0 0 24 24"><path d="M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4"/></svg></a>
+            <a href="#" class="ib" aria-label="Previous"><svg class="ic" viewBox="0 0 24 24"><path d="M6 5v14M19 5L9 12l10 7z"/></svg></a>
+            <a href="#" class="ib big" aria-label="Pause"><svg class="ic" viewBox="0 0 24 24" style="width:30px;height:30px"><path d="M8 5v14M16 5v14"/></svg></a>
+            <a href="#" class="ib" aria-label="Next"><svg class="ic" viewBox="0 0 24 24"><path d="M18 5v14M5 5l10 7-10 7z"/></svg></a>
+            <a href="#" class="ib" aria-label="Repeat"><svg class="ic" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg></a>
+          </div>
+        </div>
+      </div>
+      <p class="cap">Leaving the page keeps music playing in the mini-player docked at the bottom of every screen, with the same transport buttons.</p>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1300}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

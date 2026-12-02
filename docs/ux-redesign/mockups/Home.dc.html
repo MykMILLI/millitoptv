@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Home, unchanged</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A1426;color:#EAF1FA;font-family:Inter,system-ui,sans-serif;font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+h1,h2,h3,p{margin:0}
+a{color:inherit;text-decoration:none}
+svg{display:block}
+.ic{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.app{display:flex;flex-wrap:wrap;min-height:1000px}
+.side{flex:0 0 280px;padding:24px 16px 20px;background:#0C1A2E;border-right:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column}
+.logo{display:flex;align-items:center;gap:12px;padding:0 8px 20px}
+.logo i{width:46px;height:46px;border-radius:13px;background:linear-gradient(135deg,#fff,#E9E4FF);display:grid;place-items:center;color:#0C1A2E;font-style:normal;font-weight:800;font-size:20px}
+.logo b{font-size:20px;font-weight:700}
+.who{display:flex;align-items:center;gap:12px;padding:0 8px 18px}
+.av{border-radius:50%;background:#6EEDE0;color:#fff;display:grid;place-items:center;font-weight:700}
+.it{display:flex;align-items:center;gap:14px;height:58px;padding:0 16px;border-radius:16px;margin:3px 0;color:rgba(255,255,255,.84);font-size:19px;font-weight:500}
+.it.sm{height:48px;font-size:16px}
+.it.sm svg{width:22px;height:22px}
+.it svg{color:#A9BCD3;width:26px;height:26px}
+.more{font-size:13px;letter-spacing:.1em;font-weight:700;color:#A9BCD3;padding:18px 16px 6px}
+.main{flex:999 1 560px;min-width:0;padding:28px 40px 40px;display:flex;flex-direction:column}
+.muted{color:#A9BCD3}
+.wb{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.grad{background:linear-gradient(90deg,#89C3E4,#6EEDE0,#58A8F6);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+.pill{height:84px;border-radius:42px;display:flex;align-items:center}
+.sr{flex:1 1 360px;background:rgba(0,0,0,.35);border:1px solid rgba(110,237,224,.6);padding:0 28px;gap:16px;color:rgba(255,255,255,.85);font-size:22px;font-weight:500}
+.ask{background:linear-gradient(90deg,#89C3E4,#6EEDE0);padding:0 32px 0 12px;gap:14px;font-size:22px;font-weight:700;color:#fff}
+.ask i{width:60px;height:60px;border-radius:50%;background:rgba(255,255,255,.18);display:grid;place-items:center}
+.sec h2{font-size:28px;font-weight:700;margin-bottom:12px}
+.cards{display:flex;gap:22px;overflow:hidden;padding:4px}
+.card{flex:0 0 300px;background:#101D31;border:1px solid rgba(255,255,255,.08);border-radius:16px;overflow:hidden}
+.card .im{height:168px;position:relative}
+.card .bd{padding:12px 14px 14px}
+.badge{position:absolute;left:10px;top:10px;height:24px;padding:0 10px;border-radius:6px;font-size:12px;font-weight:700;color:#fff;display:inline-flex;align-items:center}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px}
+.tile{height:124px;border-radius:12px;background:#152742;border:3px solid rgba(255,255,255,.14);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:19px;font-weight:600}
+.tile svg{width:32px;height:32px}
+.p1{background:linear-gradient(160deg,#2A4D8F,#0E1B38)}
+.p2{background:linear-gradient(160deg,#7A3B6B,#1A1030)}
+.p3{background:linear-gradient(160deg,#1F7A6B,#0A2A2E)}
+.p4{background:linear-gradient(160deg,#8F5A2A,#2A1608)}
+.p5{background:linear-gradient(160deg,#3B4E7A,#101830)}
+.bar{position:absolute;left:12px;right:12px;bottom:10px;height:4px;border-radius:2px;background:rgba(255,255,255,.28)}
+.bar i{display:block;height:4px;border-radius:2px;background:#6EEDE0}
+</style>
+</helmet>
+<div class="app">
+  <nav class="side" aria-label="Main">
+    <div class="logo"><i>M</i><b>MILLITOP TV</b></div>
+    <div class="who"><span class="av" style="width:40px;height:40px">N</span><span style="font-size:17px;font-weight:500">Profile name</span></div>
+    <a href="#" class="it"><svg viewBox="0 0 24 24" class="ic"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Search</a>
+    <a href="#" class="it"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Live TV</a>
+    <a href="#" class="it"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Movies &amp; Series</a>
+    <a href="#" class="it"><svg viewBox="0 0 24 24" class="ic"><path d="M4 12v0M8 8v8M12 4v16M16 8v8M20 12v0"/></svg>Music</a>
+    <p class="more">MORE</p>
+    <a href="#" class="it sm"><svg viewBox="0 0 24 24" class="ic"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>Go to Home Hub</a>
+    <a href="#" class="it sm"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17v.5"/></svg>Get help</a>
+    <div style="flex:1"></div>
+    <div style="height:1px;background:rgba(255,255,255,.08);margin:12px 0"></div>
+    <a href="#" class="it sm"><svg viewBox="0 0 24 24" class="ic"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/></svg>Themes</a>
+    <a href="#" class="it sm"><svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</a>
+  </nav>
+
+  <div class="main">
+    <header class="wb">
+      <span class="av" style="width:52px;height:52px;font-size:22px">N</span>
+      <div style="flex:1 1 280px;min-width:0"><p style="font-size:28px;font-weight:600">Good evening, Name</p><p class="muted" style="font-size:16px">Rotating welcome message</p></div>
+      <div style="display:flex;align-items:center;gap:10px;padding:6px 14px"><svg viewBox="0 0 24 24" class="ic" style="width:28px;height:28px;color:#A9BCD3"><path d="M7 18a4 4 0 0 1-.5-8A5.5 5.5 0 0 1 17 8.5 4.8 4.8 0 0 1 17 18z"/></svg><div style="text-align:right"><p style="font-size:24px;font-weight:700;line-height:1.1">Weather</p><p class="muted" style="font-size:15px">Set up</p></div></div>
+      <div style="text-align:right"><p style="font-size:34px;font-weight:700;line-height:1.1">8:37 PM</p><p class="muted" style="font-size:15px">Tuesday, December 1</p></div>
+    </header>
+
+    <section style="margin:30px auto 34px;width:100%;max-width:1040px;display:flex;flex-direction:column;gap:26px">
+      <h1 class="grad" style="font-size:56px;line-height:1.15;font-weight:800;letter-spacing:-.5px;text-align:center">What do you want to play?</h1>
+      <div style="display:flex;gap:18px;flex-wrap:wrap">
+        <div class="pill sr"><svg viewBox="0 0 24 24" class="ic" style="width:32px;height:32px;color:#fff"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Search shows, movies, channels, music…</div>
+        <div class="pill ask"><i><svg viewBox="0 0 24 24" class="ic" style="width:30px;height:30px;color:#fff"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></i>Ask Mavae</div>
+      </div>
+      <p class="muted" style="text-align:center;font-size:15px">Try asking Mavae: “Is the Browns game on tonight?” · “Play something funny” · “Continue The Bear”</p>
+    </section>
+
+    <section class="sec" style="margin-bottom:28px">
+      <h2>Continue watching</h2>
+      <div class="cards">
+        <div class="card"><div class="im p1"><span class="badge" style="background:#7C3AED">Show</span><div class="bar"><i style="width:58%"></i></div></div><div class="bd"><p style="font-weight:600">Series title</p><p class="muted" style="font-size:14px">S2 · E4 · 32 min left</p></div></div>
+        <div class="card"><div class="im p4"><span class="badge" style="background:#2563EB">Movie</span><div class="bar"><i style="width:21%"></i></div></div><div class="bd"><p style="font-weight:600">Movie title</p><p class="muted" style="font-size:14px">1 h 38 min left</p></div></div>
+        <div class="card"><div class="im p3"><span class="badge" style="background:#7C3AED">Show</span><div class="bar"><i style="width:84%"></i></div></div><div class="bd"><p style="font-weight:600">Series title</p><p class="muted" style="font-size:14px">S1 · E9 · 8 min left</p></div></div>
+      </div>
+    </section>
+
+    <section class="sec" style="margin-bottom:28px">
+      <h2>Picked for you</h2>
+      <div class="cards">
+        <div class="card"><div class="im p2"><span class="badge" style="background:#2563EB">Movie</span></div><div class="bd"><p style="font-weight:600">Title name</p><p class="muted" style="font-size:14px">Year · Genre</p></div></div>
+        <div class="card"><div class="im p5"><span class="badge" style="background:#7C3AED">Show</span></div><div class="bd"><p style="font-weight:600">Title name</p><p class="muted" style="font-size:14px">Year · Genre</p></div></div>
+        <div class="card"><div class="im p4"><span class="badge" style="background:#2563EB">Movie</span></div><div class="bd"><p style="font-weight:600">Title name</p><p class="muted" style="font-size:14px">Year · Genre</p></div></div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <h2>Your apps</h2>
+      <div class="tiles">
+        <a href="#" class="tile"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Live TV</a>
+        <a href="#" class="tile"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Movies &amp; Series</a>
+        <a href="#" class="tile"><svg viewBox="0 0 24 24" class="ic"><path d="M4 12v0M8 8v8M12 4v16M16 8v8M20 12v0"/></svg>Music</a>
+        <a href="#" class="tile"><svg viewBox="0 0 24 24" class="ic"><rect x="3" y="6" width="18" height="12" rx="4"/><path d="M10 9.5v5l4.5-2.5z"/></svg>YouTube</a>
+        <a href="#" class="tile"><svg viewBox="0 0 24 24" class="ic"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Podcasts</a>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

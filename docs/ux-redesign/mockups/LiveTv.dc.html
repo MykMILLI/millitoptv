@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Live TV guide</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A1426;color:#EAF1FA;font-family:Inter,system-ui,sans-serif;font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+h1,h2,h3,p{margin:0}
+a{color:inherit;text-decoration:none}
+svg{display:block}
+.ic{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.app{display:flex;flex-wrap:wrap;min-height:980px}
+.rail{flex:0 0 280px;padding:24px 16px 20px;background:#0C1A2E;border-right:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;gap:0}
+.brand{display:flex;align-items:center;gap:12px;padding:0 8px 20px;font-weight:700;font-size:20px}
+.mark{width:46px;height:46px;border-radius:13px;background:linear-gradient(135deg,#fff,#E9E4FF);color:#0C1A2E;display:grid;place-items:center;font-weight:800;font-size:20px}
+.who{display:flex;align-items:center;gap:12px;padding:0 8px 18px}
+.nav{display:flex;align-items:center;gap:14px;height:58px;padding:0 16px;border-radius:16px;margin:3px 0;color:rgba(255,255,255,.84);font-size:19px;font-weight:500}
+.nav svg{color:#A9BCD3;width:26px;height:26px}
+.nav.sm{height:48px;font-size:16px}
+.nav.sm svg{width:22px;height:22px}
+.nav.on{background:linear-gradient(90deg,rgba(110,237,224,.63),rgba(110,237,224,.27));color:#fff;font-weight:700}
+.nav.on svg{color:#fff}
+.more{font-size:13px;letter-spacing:.1em;font-weight:700;color:#A9BCD3;padding:18px 16px 6px;margin:0}
+.main{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;padding:24px 40px 32px;gap:24px}
+.muted{color:#A9BCD3}
+.btn{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-radius:10px;font-weight:600;font-size:15px;border:1px solid transparent}
+.btn.pri{background:#6EEDE0;color:#08161C}
+.btn.sec{background:#152742;border-color:rgba(255,255,255,.12);color:#EAF1FA}
+.chip{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border-radius:999px;background:#101D31;border:1px solid rgba(255,255,255,.08);color:#A9BCD3;font-size:14px;font-weight:500}
+.chip.on{background:#6EEDE0;color:#08161C;border-color:#6EEDE0}
+.live{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:6px;background:#FF5A6A;color:#1A0A0D;font-size:12px;font-weight:700;letter-spacing:.06em}
+.p1{background:linear-gradient(160deg,#2A4D8F,#0E1B38)}
+.p3{background:linear-gradient(160deg,#1F7A6B,#0A2A2E)}
+.p4{background:linear-gradient(160deg,#8F5A2A,#2A1608)}
+.p5{background:linear-gradient(160deg,#3B4E7A,#101830)}
+.egrid{display:grid;grid-template-columns:200px repeat(6,minmax(0,1fr));gap:6px;align-items:stretch}
+.chn{display:flex;align-items:center;gap:10px;height:56px;padding:0 12px;border-radius:10px;background:#101D31;font-weight:600;font-size:14px}
+.chn i{font-style:normal;color:#A9BCD3;font-weight:500;font-size:13px;width:28px}
+.pg{height:56px;padding:8px 12px;border-radius:10px;background:#101D31;border:1px solid rgba(255,255,255,.06);overflow:hidden;display:flex;flex-direction:column;justify-content:center}
+.pg b{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pg span{font-size:12px;color:#A9BCD3;white-space:nowrap}
+.pg.now{background:#152742;border-color:rgba(110,237,224,.4)}
+.pg.sel{outline:2px solid #6EEDE0;outline-offset:2px;background:#152742}
+.hd{font-size:13px;font-weight:600;color:#A9BCD3;padding:0 4px}
+</style>
+</helmet>
+<div class="app">
+  <nav class="rail" aria-label="Main">
+    <div class="brand"><span class="mark">M</span><b>MILLITOP TV</b></div>
+    <div class="who"><span style="width:40px;height:40px;border-radius:50%;background:#6EEDE0;color:#fff;display:grid;place-items:center;font-weight:700">N</span><span style="font-size:17px;font-weight:500">Profile name</span></div>
+    <a href="#" class="nav"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Search</a>
+    <a href="#" class="nav on"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Live TV</a>
+    <a href="#" class="nav"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Movies &amp; Series</a>
+    <a href="#" class="nav"><svg class="ic" viewBox="0 0 24 24"><path d="M4 12v0M8 8v8M12 4v16M16 8v8M20 12v0"/></svg>Music</a>
+    <p class="more">MORE</p>
+    <a href="#" class="nav sm"><svg class="ic" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>Go to Home Hub</a>
+    <a href="#" class="nav sm"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17v.5"/></svg>Get help</a>
+    <div style="flex:1"></div>
+    <div style="height:1px;background:rgba(255,255,255,.08);margin:12px 0"></div>
+    <a href="#" class="nav sm"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/></svg>Themes</a>
+    <a href="#" class="nav sm"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</a>
+  </nav>
+
+  <div class="main">
+    <header style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;position:relative;z-index:5">
+      <h1 style="font-size:28px;font-weight:700;letter-spacing:-.01em">Live TV</h1>
+      <div style="position:relative;flex:1 1 360px;max-width:520px">
+        <label style="height:48px;border-radius:12px;background:#101D31;border:1px solid #6EEDE0;display:flex;align-items:center;gap:10px;padding:0 14px"><svg class="ic" viewBox="0 0 24 24" style="color:#A9BCD3"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span style="flex:1;font-size:16px">sp<span style="border-left:2px solid #6EEDE0;margin-left:1px"></span></span><span class="muted" style="font-size:13px">Channels, categories, programmes</span></label>
+        <div style="position:absolute;left:0;right:0;top:56px;background:#101D31;border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:8px;box-shadow:0 24px 48px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:2px">
+          <p class="hd" style="padding:8px 10px 4px;text-transform:uppercase;letter-spacing:.1em;font-size:12px">Categories</p>
+          <a href="#" class="chn" style="background:rgba(110,237,224,.12);height:44px"><b style="font-weight:700"><span style="color:#6EEDE0">Sp</span>orts</b><span class="muted" style="margin-left:auto;font-size:13px;font-weight:500">Open category</span></a>
+          <a href="#" class="chn" style="background:transparent;height:44px"><b style="font-weight:600"><span style="color:#6EEDE0">Sp</span>orts news</b></a>
+          <p class="hd" style="padding:10px 10px 4px;text-transform:uppercase;letter-spacing:.1em;font-size:12px">Channels</p>
+          <a href="#" class="chn" style="background:transparent;height:44px"><i>102</i><b style="font-weight:600">Channel name</b><span class="live" style="margin-left:auto">LIVE</span></a>
+          <a href="#" class="chn" style="background:transparent;height:44px"><i>118</i><b style="font-weight:600">Channel name</b></a>
+          <p class="hd" style="padding:10px 10px 4px;text-transform:uppercase;letter-spacing:.1em;font-size:12px">On now and later</p>
+          <a href="#" class="chn" style="background:transparent;height:44px"><b style="font-weight:600">Programme title</b><span class="muted" style="margin-left:auto;font-size:13px;font-weight:500">102 · until 9:00 PM</span></a>
+          <p class="muted" style="font-size:12px;padding:8px 10px 4px">Up and down to move · Enter to open · Esc to close</p>
+        </div>
+      </div>
+    </header>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:-8px">
+      <span class="chip on">All</span><span class="chip">Favourites</span><span class="chip">News</span><span class="chip">Sports</span><span class="chip">Movies</span><span class="chip">Kids</span>
+      <a href="#" class="chip" style="color:#EAF1FA;border-color:rgba(255,255,255,.2)"><svg class="ic" viewBox="0 0 24 24" style="width:16px;height:16px"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>All categories</a>
+    </div>
+
+    <section style="display:flex;gap:24px;flex-wrap:wrap">
+      <div class="p3" style="flex:1 1 520px;max-width:760px;aspect-ratio:16/9;border-radius:20px;position:relative;overflow:hidden">
+        <span class="live" style="position:absolute;left:16px;top:16px">LIVE</span>
+        <div style="position:absolute;left:0;right:0;bottom:0;padding:16px;background:linear-gradient(0deg,rgba(8,17,31,.9),rgba(8,17,31,0));display:flex;align-items:center;gap:12px">
+          <span style="width:40px;height:40px;border-radius:50%;background:#6EEDE0;color:#08161C;display:grid;place-items:center"><svg class="ic" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></span>
+          <div style="flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.25)"><div style="width:62%;height:6px;border-radius:3px;background:#6EEDE0"></div></div>
+          <span style="font-size:13px;font-weight:500">8:00 – 9:00 PM</span>
+        </div>
+      </div>
+      <div style="flex:1 1 280px;display:flex;flex-direction:column;gap:12px;justify-content:center">
+        <span class="muted" style="font-size:13px;font-weight:600">101 · Channel name</span>
+        <h2 style="font-size:28px;font-weight:700;letter-spacing:-.01em;line-height:1.15">Programme title</h2>
+        <p class="muted">Episode or description from the guide data, two lines at most.</p>
+        <p style="font-size:14px"><span class="muted">Up next </span>Programme title · 9:00 PM</p>
+        <div style="display:flex;gap:12px;margin-top:8px;flex-wrap:wrap"><a href="#" class="btn pri">Watch full screen</a><a href="#" class="btn sec">Favourite</a><a href="#" class="btn sec">Record</a></div>
+      </div>
+    </section>
+
+    <section style="display:flex;flex-direction:column;gap:6px;position:relative">
+      <div class="egrid" style="margin-bottom:4px">
+        <span class="hd">Today</span><span class="hd">7:30 PM</span><span class="hd">8:00 PM</span><span class="hd">8:30 PM</span><span class="hd">9:00 PM</span><span class="hd">9:30 PM</span><span class="hd">10:00 PM</span>
+      </div>
+      <div class="egrid"><div class="chn"><i>101</i>Channel name</div><div class="pg now" style="grid-column:span 2"><b>Programme title</b><span>7:30 – 8:30 PM</span></div><div class="pg" style="grid-column:span 2"><b>Programme title</b><span>8:30 – 9:30 PM</span></div><div class="pg" style="grid-column:span 2"><b>Programme title</b><span>9:30 – 10:30 PM</span></div></div>
+      <div class="egrid"><div class="chn" style="outline:2px solid #6EEDE0;outline-offset:2px"><i>102</i>Channel name<span class="live" style="margin-left:auto">LIVE</span></div><div class="pg sel" style="grid-column:span 3"><b>Programme title</b><span>7:30 – 9:00 PM</span></div><div class="pg" style="grid-column:span 3"><b>Programme title</b><span>9:00 – 10:30 PM</span></div></div>
+      <div class="egrid"><div class="chn"><i>103</i>Channel name</div><div class="pg now"><b>Programme title</b><span>7:30 – 8:00 PM</span></div><div class="pg" style="grid-column:span 2"><b>Programme title</b><span>8:00 – 9:00 PM</span></div><div class="pg" style="grid-column:span 3"><b>Programme title</b><span>9:00 – 10:30 PM</span></div></div>
+      <div class="egrid"><div class="chn"><i>104</i>Channel name</div><div class="pg now" style="grid-column:span 4"><b>Programme title</b><span>7:30 – 9:30 PM</span></div><div class="pg" style="grid-column:span 2"><b>Programme title</b><span>9:30 – 10:30 PM</span></div></div>
+      <div class="egrid"><div class="chn"><i>105</i>Channel name</div><div class="pg now" style="grid-column:span 3"><b>Programme title</b><span>7:30 – 9:00 PM</span></div><div class="pg" style="grid-column:span 3"><b>Programme title</b><span>9:00 – 10:30 PM</span></div></div>
+      <div class="egrid"><div class="chn"><i>106</i>Channel name</div><div class="pg now" style="grid-column:span 2"><b>Programme title</b><span>7:30 – 8:30 PM</span></div><div class="pg" style="grid-column:span 1"><b>Programme</b><span>8:30 PM</span></div><div class="pg" style="grid-column:span 3"><b>Programme title</b><span>9:00 – 10:30 PM</span></div></div>
+      <div style="position:absolute;top:0;bottom:0;left:calc(206px + (100% - 206px) * 0.17);width:2px;background:#FF5A6A;opacity:.9"></div>
+    </section>
+    <p class="muted" style="font-size:13px">Selecting a programme previews it above without leaving the guide. Enter, or the full-screen button, opens the player. Channel up and down work in both places.</p>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":980}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

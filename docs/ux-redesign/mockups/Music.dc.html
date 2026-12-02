@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Music</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A1426;color:#EAF1FA;font-family:Inter,system-ui,sans-serif;font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+h1,h2,h3,p{margin:0}
+a{color:inherit;text-decoration:none}
+svg{display:block}
+.ic{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.app{display:flex;flex-wrap:wrap;min-height:940px}
+.rail{flex:0 0 280px;padding:24px 16px 20px;background:#0C1A2E;border-right:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;gap:0}
+.brand{display:flex;align-items:center;gap:12px;padding:0 8px 20px;font-weight:700;font-size:20px}
+.mark{width:46px;height:46px;border-radius:13px;background:linear-gradient(135deg,#fff,#E9E4FF);color:#0C1A2E;display:grid;place-items:center;font-weight:800;font-size:20px}
+.who{display:flex;align-items:center;gap:12px;padding:0 8px 18px}
+.nav{display:flex;align-items:center;gap:14px;height:58px;padding:0 16px;border-radius:16px;margin:3px 0;color:rgba(255,255,255,.84);font-size:19px;font-weight:500}
+.nav svg{color:#A9BCD3;width:26px;height:26px}
+.nav.sm{height:48px;font-size:16px}
+.nav.sm svg{width:22px;height:22px}
+.nav.on{background:linear-gradient(90deg,rgba(110,237,224,.63),rgba(110,237,224,.27));color:#fff;font-weight:700}
+.nav.on svg{color:#fff}
+.more{font-size:13px;letter-spacing:.1em;font-weight:700;color:#A9BCD3;padding:18px 16px 6px;margin:0}
+.main{flex:999 1 560px;min-width:0;display:flex;flex-direction:column;padding:24px 40px 32px;gap:28px}
+.muted{color:#A9BCD3}
+.tabs{display:flex;gap:4px;padding:4px;background:#101D31;border:1px solid rgba(255,255,255,.08);border-radius:12px;width:fit-content}
+.tab{height:36px;padding:0 18px;border-radius:9px;display:inline-flex;align-items:center;font-weight:600;font-size:14px;color:#A9BCD3}
+.tab.on{background:#152742;color:#EAF1FA}
+.btn{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-radius:10px;font-weight:600;font-size:15px;border:1px solid transparent}
+.btn.sec{background:#152742;border-color:rgba(255,255,255,.12);color:#EAF1FA}
+.ctl{width:44px;height:44px;display:grid;place-items:center;color:#A9BCD3;border-radius:50%}
+.p1{background:linear-gradient(160deg,#2A4D8F,#0E1B38)}
+.p2{background:linear-gradient(160deg,#7A3B6B,#1A1030)}
+.p3{background:linear-gradient(160deg,#1F7A6B,#0A2A2E)}
+.p4{background:linear-gradient(160deg,#8F5A2A,#2A1608)}
+.p5{background:linear-gradient(160deg,#3B4E7A,#101830)}
+.p6{background:linear-gradient(160deg,#6B2A3B,#1E0A12)}
+.q{display:flex;align-items:center;gap:12px;height:60px;padding:0 12px;border-radius:12px}
+.q.on{background:rgba(110,237,224,.12)}
+.q .a{width:40px;height:40px;border-radius:8px;flex:0 0 40px}
+.q .n{width:20px;font-size:13px;color:#A9BCD3;text-align:center;font-weight:600}
+.q .tt{flex:1;min-width:0}
+.q .tt b{display:block;font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.q .tt span{font-size:13px;color:#A9BCD3}
+.q time{font-size:13px;color:#A9BCD3}
+</style>
+</helmet>
+<div class="app">
+  <nav class="rail" aria-label="Main">
+    <div class="brand"><span class="mark">M</span><b>MILLITOP TV</b></div>
+    <div class="who"><span style="width:40px;height:40px;border-radius:50%;background:#6EEDE0;color:#fff;display:grid;place-items:center;font-weight:700">N</span><span style="font-size:17px;font-weight:500">Profile name</span></div>
+    <a href="#" class="nav"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Search</a>
+    <a href="#" class="nav"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Live TV</a>
+    <a href="#" class="nav"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Movies &amp; Series</a>
+    <a href="#" class="nav on"><svg class="ic" viewBox="0 0 24 24"><path d="M4 12v0M8 8v8M12 4v16M16 8v8M20 12v0"/></svg>Music</a>
+    <p class="more">MORE</p>
+    <a href="#" class="nav sm"><svg class="ic" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/></svg>Go to Home Hub</a>
+    <a href="#" class="nav sm"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 17v.5"/></svg>Get help</a>
+    <div style="flex:1"></div>
+    <div style="height:1px;background:rgba(255,255,255,.08);margin:12px 0"></div>
+    <a href="#" class="nav sm"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/></svg>Themes</a>
+    <a href="#" class="nav sm"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>Settings</a>
+  </nav>
+
+  <div class="main">
+    <header style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+      <h1 style="font-size:28px;font-weight:700;letter-spacing:-.01em">Music</h1>
+      <div class="tabs"><a href="#" class="tab on">Listen now</a><a href="#" class="tab">Library</a><a href="#" class="tab">Playlists</a><a href="#" class="tab">Podcasts</a></div>
+    </header>
+
+    <section style="display:flex;gap:40px;flex-wrap:wrap;align-items:stretch">
+      <div style="flex:1 1 400px;max-width:560px;display:flex;flex-direction:column;gap:20px">
+        <div class="p2" style="aspect-ratio:1/1;border-radius:24px;width:100%;max-width:420px"></div>
+        <div style="display:flex;flex-direction:column;gap:4px">
+          <span class="muted" style="font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase">Now playing</span>
+          <h2 style="font-size:28px;font-weight:700;letter-spacing:-.01em">Track title</h2>
+          <p class="muted">Artist · Album</p>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;max-width:420px">
+          <div style="height:6px;border-radius:3px;background:rgba(255,255,255,.18)"><div style="width:36%;height:6px;border-radius:3px;background:#6EEDE0;position:relative"><span style="position:absolute;right:-7px;top:-4px;width:14px;height:14px;border-radius:50%;background:#EAF1FA"></span></div></div>
+          <div style="display:flex;justify-content:space-between;font-size:13px" class="muted"><span>1:24</span><span>3:52</span></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:4px;max-width:420px;justify-content:space-between">
+          <a href="#" class="ctl" aria-label="Shuffle"><svg class="ic" viewBox="0 0 24 24"><path d="M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3"/></svg></a>
+          <a href="#" class="ctl" aria-label="Previous"><svg class="ic" viewBox="0 0 24 24"><path d="M6 5v14M19 5L9 12l10 7z"/></svg></a>
+          <a href="#" aria-label="Pause" style="width:60px;height:60px;border-radius:50%;background:#6EEDE0;color:#08161C;display:grid;place-items:center;outline:2px solid #6EEDE0;outline-offset:3px"><svg class="ic" viewBox="0 0 24 24" style="width:26px;height:26px"><path d="M8 5v14M16 5v14"/></svg></a>
+          <a href="#" class="ctl" aria-label="Next"><svg class="ic" viewBox="0 0 24 24"><path d="M18 5v14M5 5l10 7-10 7z"/></svg></a>
+          <a href="#" class="ctl" aria-label="Repeat"><svg class="ic" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3"/></svg></a>
+        </div>
+      </div>
+
+      <div style="flex:1 1 380px;min-width:0;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;align-items:center;justify-content:space-between"><h2 style="font-size:20px;font-weight:700">Up next</h2><a href="#" class="btn sec" style="height:36px;padding:0 14px;font-size:14px">Save as playlist</a></div>
+        <div class="q on"><span class="n"><svg class="ic" viewBox="0 0 24 24" style="width:16px;height:16px;color:#6EEDE0"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg></span><div class="a p2"></div><div class="tt"><b>Track title</b><span>Artist</span></div><time>3:52</time></div>
+        <div class="q"><span class="n">2</span><div class="a p5"></div><div class="tt"><b>Track title</b><span>Artist</span></div><time>4:10</time></div>
+        <div class="q"><span class="n">3</span><div class="a p3"></div><div class="tt"><b>Track title</b><span>Artist</span></div><time>2:58</time></div>
+        <div class="q"><span class="n">4</span><div class="a p4"></div><div class="tt"><b>Track title</b><span>Artist</span></div><time>3:33</time></div>
+        <div class="q"><span class="n">5</span><div class="a p6"></div><div class="tt"><b>Track title</b><span>Artist</span></div><time>5:01</time></div>
+        <div class="q"><span class="n">6</span><div class="a p1"></div><div class="tt"><b>Track title</b><span>Artist</span></div><time>3:19</time></div>
+      </div>
+    </section>
+
+    <section style="display:flex;flex-direction:column;gap:12px">
+      <h2 style="font-size:20px;font-weight:700">Recently played</h2>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px">
+        <a href="#" style="display:flex;flex-direction:column;gap:8px"><div class="p5" style="aspect-ratio:1/1;border-radius:14px"></div><div><p style="font-weight:600;font-size:14px">Album or playlist</p><p class="muted" style="font-size:13px">Artist</p></div></a>
+        <a href="#" style="display:flex;flex-direction:column;gap:8px"><div class="p3" style="aspect-ratio:1/1;border-radius:14px"></div><div><p style="font-weight:600;font-size:14px">Album or playlist</p><p class="muted" style="font-size:13px">Artist</p></div></a>
+        <a href="#" style="display:flex;flex-direction:column;gap:8px"><div class="p4" style="aspect-ratio:1/1;border-radius:14px"></div><div><p style="font-weight:600;font-size:14px">Album or playlist</p><p class="muted" style="font-size:13px">Artist</p></div></a>
+        <a href="#" style="display:flex;flex-direction:column;gap:8px"><div class="p6" style="aspect-ratio:1/1;border-radius:14px"></div><div><p style="font-weight:600;font-size:14px">Album or playlist</p><p class="muted" style="font-size:13px">Artist</p></div></a>
+        <a href="#" style="display:flex;flex-direction:column;gap:8px"><div class="p1" style="aspect-ratio:1/1;border-radius:14px"></div><div><p style="font-weight:600;font-size:14px">Album or playlist</p><p class="muted" style="font-size:13px">Artist</p></div></a>
+        <a href="#" style="display:flex;flex-direction:column;gap:8px"><div class="p2" style="aspect-ratio:1/1;border-radius:14px"></div><div><p style="font-weight:600;font-size:14px">Album or playlist</p><p class="muted" style="font-size:13px">Artist</p></div></a>
+      </div>
+    </section>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":940}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Foundations</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0A1426;color:#EAF1FA;font-family:Inter,system-ui,sans-serif;font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+h1,h2,h3,p{margin:0}
+a{color:inherit;text-decoration:none}
+svg{display:block}
+.wrap{max-width:1280px;margin:0 auto;padding:64px 48px 80px;display:flex;flex-direction:column;gap:64px}
+.eyebrow{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:#6EEDE0}
+.sec{display:flex;flex-direction:column;gap:24px}
+.muted{color:#A9BCD3}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.card{background:#101D31;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:24px;display:flex;flex-direction:column;gap:8px}
+.sw{height:72px;border-radius:12px;border:1px solid rgba(255,255,255,.12)}
+.btn{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 20px;border-radius:10px;font-weight:600;font-size:15px;border:1px solid transparent}
+.btn.pri{background:#6EEDE0;color:#08161C}
+.btn.sec{background:#152742;border-color:rgba(255,255,255,.12);color:#EAF1FA}
+.btn.gh{color:#A9BCD3}
+.chip{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:999px;background:#101D31;border:1px solid rgba(255,255,255,.08);color:#A9BCD3;font-size:14px;font-weight:500}
+.chip.on{background:#6EEDE0;color:#08161C;border-color:#6EEDE0}
+.live{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:6px;background:#FF5A6A;color:#1A0A0D;font-size:12px;font-weight:700;letter-spacing:.06em}
+.focus{outline:2px solid #6EEDE0;outline-offset:3px}
+.skel{background:linear-gradient(90deg,#152742,#1d3358,#152742);border-radius:8px}
+.ic{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.state{background:#101D31;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:24px;min-height:220px;display:flex;flex-direction:column;gap:12px;align-items:flex-start;justify-content:center}
+.state .ico{width:44px;height:44px;border-radius:12px;background:#152742;color:#6EEDE0;display:grid;place-items:center}
+</style>
+</helmet>
+<div class="wrap">
+  <header class="sec" style="gap:16px">
+    <span class="eyebrow">MILLITOP design system · mockup v1</span>
+    <h1 style="font-size:48px;line-height:1.1;font-weight:800;letter-spacing:-.02em;max-width:900px">One product, three sections, one set of rules.</h1>
+    <p class="muted" style="font-size:18px;max-width:760px">Live TV, Movies &amp; Series and Music share a single shell, a single player layer, one focus model and one set of states. Desktop and phone are shown here; the same tokens carry to every screen size.</p>
+  </header>
+
+  <section class="sec">
+    <span class="eyebrow">Principles</span>
+    <div class="grid4">
+      <div class="card"><h3 style="font-size:18px">One shell</h3><p class="muted" style="font-size:14px">Home, Live TV, Movies &amp; Series, Music, Search. The same five destinations on every device, and Back always returns to where you came from.</p></div>
+      <div class="card"><h3 style="font-size:18px">One player</h3><p class="muted" style="font-size:14px">Live, on-demand and music share one control layer: resume, audio and subtitles, errors, and a mini-player that follows you.</p></div>
+      <div class="card"><h3 style="font-size:18px">One focus model</h3><p class="muted" style="font-size:14px">Every control works with mouse, touch and keyboard, and shows the same visible focus ring.</p></div>
+      <div class="card"><h3 style="font-size:18px">One set of states</h3><p class="muted" style="font-size:14px">Loading, empty, error and offline look and read the same in every section.</p></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <span class="eyebrow">Color</span>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px">
+      <div><div class="sw" style="background:#08111F"></div><p style="font-weight:600;margin-top:8px">Rail</p><p class="muted" style="font-size:13px">#08111F</p></div>
+      <div><div class="sw" style="background:#0A1426"></div><p style="font-weight:600;margin-top:8px">Background</p><p class="muted" style="font-size:13px">#0A1426</p></div>
+      <div><div class="sw" style="background:#101D31"></div><p style="font-weight:600;margin-top:8px">Surface</p><p class="muted" style="font-size:13px">#101D31</p></div>
+      <div><div class="sw" style="background:#152742"></div><p style="font-weight:600;margin-top:8px">Raised</p><p class="muted" style="font-size:13px">#152742</p></div>
+      <div><div class="sw" style="background:#6EEDE0"></div><p style="font-weight:600;margin-top:8px">Accent</p><p class="muted" style="font-size:13px">#6EEDE0</p></div>
+      <div><div class="sw" style="background:#FF5A6A"></div><p style="font-weight:600;margin-top:8px">Live</p><p class="muted" style="font-size:13px">#FF5A6A</p></div>
+      <div><div class="sw" style="background:#EAF1FA"></div><p style="font-weight:600;margin-top:8px">Text</p><p class="muted" style="font-size:13px">#EAF1FA</p></div>
+      <div><div class="sw" style="background:#A9BCD3"></div><p style="font-weight:600;margin-top:8px">Muted text</p><p class="muted" style="font-size:13px">#A9BCD3</p></div>
+    </div>
+    <p class="muted" style="font-size:14px;max-width:760px">The accent is the only colour that means “selected or primary”. Red is reserved for Live. Sections are told apart by icon and title, never by their own colour, so the three feel like one app.</p>
+  </section>
+
+  <section class="sec">
+    <span class="eyebrow">Type · Inter</span>
+    <div style="display:flex;flex-direction:column;gap:0;border-top:1px solid rgba(255,255,255,.08)">
+      <div style="display:flex;align-items:baseline;gap:24px;padding:16px 0;border-bottom:1px solid rgba(255,255,255,.08);flex-wrap:wrap"><span class="muted" style="width:150px;font-size:13px">Display · 40/48 · 800</span><span style="font-size:40px;font-weight:800;letter-spacing:-.02em">Tonight on MILLITOP</span></div>
+      <div style="display:flex;align-items:baseline;gap:24px;padding:16px 0;border-bottom:1px solid rgba(255,255,255,.08);flex-wrap:wrap"><span class="muted" style="width:150px;font-size:13px">Title · 28/34 · 700</span><span style="font-size:28px;font-weight:700">Movies &amp; Series</span></div>
+      <div style="display:flex;align-items:baseline;gap:24px;padding:16px 0;border-bottom:1px solid rgba(255,255,255,.08);flex-wrap:wrap"><span class="muted" style="width:150px;font-size:13px">Section · 20/26 · 700</span><span style="font-size:20px;font-weight:700">Continue watching</span></div>
+      <div style="display:flex;align-items:baseline;gap:24px;padding:16px 0;border-bottom:1px solid rgba(255,255,255,.08);flex-wrap:wrap"><span class="muted" style="width:150px;font-size:13px">Body · 15/22 · 400</span><span style="font-size:15px">Season 2, episode 4 · 32 minutes left</span></div>
+      <div style="display:flex;align-items:baseline;gap:24px;padding:16px 0;border-bottom:1px solid rgba(255,255,255,.08);flex-wrap:wrap"><span class="muted" style="width:150px;font-size:13px">Caption · 13/18 · 500</span><span class="muted" style="font-size:13px;font-weight:500">Channel 101 · 8:00 PM</span></div>
+      <div style="display:flex;align-items:baseline;gap:24px;padding:16px 0;border-bottom:1px solid rgba(255,255,255,.08);flex-wrap:wrap"><span class="muted" style="width:150px;font-size:13px">Label · 12 · 700 caps</span><span class="eyebrow">Live now</span></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <span class="eyebrow">Space, shape and focus</span>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px">
+      <div class="card">
+        <h3 style="font-size:16px">Spacing · 4-point scale</h3>
+        <div style="display:flex;align-items:flex-end;gap:12px;margin-top:8px;flex-wrap:wrap">
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center"><div style="width:4px;height:4px;background:#6EEDE0"></div><span class="muted" style="font-size:12px">4</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center"><div style="width:8px;height:8px;background:#6EEDE0"></div><span class="muted" style="font-size:12px">8</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center"><div style="width:12px;height:12px;background:#6EEDE0"></div><span class="muted" style="font-size:12px">12</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center"><div style="width:16px;height:16px;background:#6EEDE0"></div><span class="muted" style="font-size:12px">16</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center"><div style="width:24px;height:24px;background:#6EEDE0"></div><span class="muted" style="font-size:12px">24</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center"><div style="width:32px;height:32px;background:#6EEDE0"></div><span class="muted" style="font-size:12px">32</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;align-items:center"><div style="width:48px;height:48px;background:#6EEDE0"></div><span class="muted" style="font-size:12px">48</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3 style="font-size:16px">Radius</h3>
+        <div style="display:flex;gap:16px;margin-top:8px;flex-wrap:wrap">
+          <div style="display:flex;flex-direction:column;gap:6px"><div style="width:64px;height:48px;background:#152742;border:1px solid rgba(255,255,255,.2);border-radius:10px"></div><span class="muted" style="font-size:12px">10 control</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px"><div style="width:64px;height:48px;background:#152742;border:1px solid rgba(255,255,255,.2);border-radius:14px"></div><span class="muted" style="font-size:12px">14 card</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px"><div style="width:64px;height:48px;background:#152742;border:1px solid rgba(255,255,255,.2);border-radius:24px"></div><span class="muted" style="font-size:12px">24 panel</span></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3 style="font-size:16px">Focus ring</h3>
+        <p class="muted" style="font-size:14px">2 px accent, 3 px offset. Same ring for keyboard, remote and switch access.</p>
+        <div style="display:flex;gap:16px;margin-top:8px;padding:6px"><a href="#" class="btn sec focus">Play</a><a href="#" class="btn sec">Details</a></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <span class="eyebrow">Core components</span>
+    <div class="card" style="gap:24px">
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+        <a href="#" class="btn pri"><svg class="ic" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>Play</a>
+        <a href="#" class="btn sec">Add to list</a>
+        <a href="#" class="btn gh">More like this</a>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <span class="chip on">All</span><span class="chip">Movies</span><span class="chip">Series</span><span class="chip">Recently added</span><span class="live"><svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="#1A0A0D"/></svg>LIVE</span>
+      </div>
+      <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+        <div style="flex:1 1 280px;height:6px;border-radius:3px;background:rgba(255,255,255,.14)"><div style="width:58%;height:6px;border-radius:3px;background:#6EEDE0"></div></div>
+        <span class="muted" style="font-size:13px">32 min left</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <span class="eyebrow">States · identical in every section</span>
+    <div class="grid4">
+      <div class="state">
+        <div class="skel" style="width:100%;height:96px"></div>
+        <div class="skel" style="width:70%;height:14px"></div>
+        <div class="skel" style="width:45%;height:14px"></div>
+        <p class="muted" style="font-size:13px">Loading: skeleton in the final layout, never a lone spinner.</p>
+      </div>
+      <div class="state">
+        <div class="ico"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 9v6M9 12h6"/></svg></div>
+        <h3 style="font-size:17px">Nothing here yet</h3>
+        <p class="muted" style="font-size:14px">One sentence on why, and one action to fix it.</p>
+        <a href="#" class="btn sec">Browse titles</a>
+      </div>
+      <div class="state">
+        <div class="ico" style="color:#FF5A6A"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg></div>
+        <h3 style="font-size:17px">Couldn’t load channels</h3>
+        <p class="muted" style="font-size:14px">Says what failed and what happens next.</p>
+        <a href="#" class="btn pri">Try again</a>
+      </div>
+      <div class="state">
+        <div class="ico"><svg class="ic" viewBox="0 0 24 24"><path d="M3 9a14 14 0 0 1 18 0M6 13a9 9 0 0 1 12 0M9.5 17a4 4 0 0 1 5 0M12 20.5v.5"/><path d="M4 4l16 16"/></svg></div>
+        <h3 style="font-size:17px">You’re offline</h3>
+        <p class="muted" style="font-size:14px">Saved music and downloads stay available.</p>
+        <a href="#" class="btn sec">Open downloads</a>
+      </div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1620}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
