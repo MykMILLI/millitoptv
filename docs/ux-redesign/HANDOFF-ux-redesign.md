@@ -49,6 +49,16 @@ All desktop boards use the **original sidebar** (280px, light logo tile, accent-
 4. Split the 12.8k-line `live_tv_media_screen.dart` incrementally (Movies & Series out first), behind the new shell, keeping tests green.
 5. Only then polish per-platform (desktop keyboard/mouse, phone touch).
 
+## 4b. Flutter code added so far (UNCOMPILED: run `flutter analyze` and `flutter test test/redesign_catalog_widgets_test.dart`)
+All additive and presentation-only; nothing existing is modified or wired in yet.
+- `lib/library/shuffle_pick.dart`: `pickShuffle<T>()` prefers unwatched, avoids repeating `exclude`, falls back to watched.
+- `lib/library/seasonal_themes.dart`: `SeasonalTheme` / `SeasonalThemes.active(now)` (Christmas 11/15-1/5, Halloween Oct, Romance 2/1-2/14, Summer 6/1-8/31: **placeholder ranges**), keyword matcher.
+- `lib/widgets/redesign/catalog_status.dart`: `CatalogSourceStatus`, `SourceStatusStrip` (Ready / Updating / Can't reach + Retry), `formatUpdatedAgo()`.
+- `lib/widgets/redesign/seasonal_banner.dart`: `SeasonalBanner` (Shuffle / Open collection / Change theme).
+- `lib/widgets/redesign/genre_shuffle_chips.dart`: `GenreShuffleChips`.
+- `test/redesign_catalog_widgets_test.dart`: unit + widget tests for the above (pure logic was cross-checked in Python only).
+Wiring plan (next): in `live_tv_media_screen.dart`'s `MediaLibraryShell` usage (~L7170) add the banner above `content` when `SeasonalThemes.active(DateTime.now())` is non-null and the user has not turned it off; feed `SourceStatusStrip` from per-source load state in `_loadCatalog` (~L1522); route `onShuffle` through `pickShuffle` using the profile's watched history.
+
 ## 5. Open questions for the owner
 - Confirm which of the three library screens / two Live TV screens are live vs legacy.
 - Music tab split; season date ranges; whether shuffle should exclude watched titles by default (assumed yes).
@@ -64,3 +74,4 @@ Branch `feat/mavae-drive` == local `master` (nothing pushed; the authoring sandb
 - 2026-12-01 21:40 Title detail enriched (metadata panel, collections, ratings, More like this). Next: Music review, then begin the shared shell in Flutter (section 4, step 1).
 - 2026-12-01 22:05 Vinyl deck rule added (section 0). Music mockup now shows the spinning record + tonearm playhead + pane switcher; Player (music mode) and Phone mini-player rotate too. Next: Flutter shell.
 - 2026-12-01 22:15 Found that MediaLibraryShell and MediaCatalogCache already exist (section 2b). Plan changed: evolve them, and first measure why the owner sees reloads. No Flutter code written yet.
+- 2026-12-01 22:40 Added shuffle/seasonal/status widgets + tests (section 4b). Next: wire into MediaLibraryShell usage; confirm Jellyfin/M3U cache coverage.
