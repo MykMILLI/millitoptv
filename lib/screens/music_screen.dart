@@ -7453,18 +7453,58 @@ class _MusicScreenState extends State<MusicScreen>
             if (homeSectionOrder.contains('recents')) ...[
               const SizedBox(height: 12),
               const Text(
-                'Keep listening',
+                'Recently played',
                 style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
               if (recent.isEmpty)
                 const Text('Nothing in recently played yet.')
               else
-                for (var i = 0; i < recent.length && i < 10; i++)
-                  _trackTile(
-                    recent[i],
-                    onTap: () => unawaited(_playFromList(recent, i)),
+                SizedBox(
+                  key: const ValueKey('music-recently-played'),
+                  height: compact ? 210 : 240,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: recent.length.clamp(0, 16),
+                    separatorBuilder: (_, __) => const SizedBox(width: 12),
+                    itemBuilder: (context, index) {
+                      final item = recent[index];
+                      return SizedBox(
+                        width: compact ? 150 : 180,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => unawaited(_playFromList(recent, index)),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              AspectRatio(
+                                aspectRatio: 1,
+                                child: _coverArt(item, radius: 12),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                item.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                item.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: _MusicPaint.onSurface70,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
                   ),
+                ),
             ],
           ],
         );
@@ -7518,7 +7558,7 @@ class _MusicScreenState extends State<MusicScreen>
             onTap: () => unawaited(_exitToAppHome()),
           ),
           const SizedBox(height: 8),
-          navItem('Home', Icons.home_outlined, _MusicSection.home),
+          navItem('Listen now', Icons.play_circle_outline, _MusicSection.home),
           navItem('Discover', Icons.explore_outlined, _MusicSection.songs),
           navItem('Radio', Icons.radio_outlined, _MusicSection.radio),
           const SizedBox(height: 12),
@@ -8223,8 +8263,8 @@ class _MusicScreenState extends State<MusicScreen>
                       },
                       items: const [
                         BottomNavigationBarItem(
-                          icon: Icon(Icons.home),
-                          label: 'Home',
+                          icon: Icon(Icons.play_circle_outline),
+                          label: 'Listen now',
                         ),
                         BottomNavigationBarItem(
                           icon: Icon(Icons.explore_outlined),
