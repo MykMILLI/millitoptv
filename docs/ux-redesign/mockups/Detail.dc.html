@@ -83,9 +83,21 @@ svg{display:block}
     </section>
 
     <div style="padding:8px 40px 40px;display:flex;flex-direction:column;gap:28px">
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:32px;align-items:start">
-        <p class="muted" style="font-size:16px;max-width:620px;grid-column:span 2">Synopsis comes from the library metadata. It is capped at three lines here, with a “More” link that opens the full text.</p>
-        <div style="display:flex;flex-direction:column;gap:6px;font-size:14px"><p><span class="muted">Genres </span>Genre · Genre</p><p><span class="muted">Cast </span>Name · Name · Name</p><p><span class="muted">Source </span>Library name</p></div>
+      <div style="display:flex;gap:40px;flex-wrap:wrap;align-items:flex-start">
+        <div style="flex:1 1 420px;display:flex;flex-direction:column;gap:16px;min-width:0">
+          <p class="muted" style="font-size:16px;max-width:620px">Synopsis comes from the library metadata. It is capped at three lines here, with a “More” link that opens the full text.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="muted" style="font-size:13px;font-weight:600">In collections</span><a href="#" class="chip" style="color:#EAF1FA">Christmas &amp; Holiday</a><a href="#" class="chip" style="color:#EAF1FA">Family night</a></div>
+          <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center"><span class="muted" style="font-size:13px;font-weight:600">Ratings</span><span class="meta">Score · Source</span><span class="meta">Score · Source</span></div>
+        </div>
+        <div style="flex:1 1 380px;min-width:0;display:grid;grid-template-columns:120px 1fr;gap:10px 16px;font-size:14px;background:#101D31;border:1px solid rgba(255,255,255,.08);border-radius:16px;padding:20px">
+          <span class="muted">Director</span><span>Name</span>
+          <span class="muted">Cast</span><span>Name · Name · Name · <a href="#" style="color:#6EEDE0;font-weight:600">All cast</a></span>
+          <span class="muted">Genres</span><span>Genre · Genre · Genre</span>
+          <span class="muted">Audio</span><span>English 5.1 · Language</span>
+          <span class="muted">Subtitles</span><span>English · Language · Language</span>
+          <span class="muted">Quality</span><span>4K · HDR · Codec · File size</span>
+          <span class="muted">Source</span><span>Library name · Added on date</span>
+        </div>
       </div>
 
       <section style="display:flex;flex-direction:column;gap:16px">
@@ -99,6 +111,18 @@ svg{display:block}
           <a href="#" class="ep"><span class="num">3</span><div class="th p2"><div class="bar"><i style="width:100%"></i></div></div><div style="flex:1;min-width:0"><p style="font-weight:600">Episode title</p><p class="muted" style="font-size:13px">46 min · Watched</p></div></a>
           <a href="#" class="ep" style="border-color:#6EEDE0"><span class="num" style="color:#6EEDE0">4</span><div class="th p4"><div class="bar"><i style="width:58%"></i></div></div><div style="flex:1;min-width:0"><p style="font-weight:600">Episode title</p><p class="muted" style="font-size:13px">52 min · 32 min left</p></div><span class="btn sec" style="height:40px">Resume</span></a>
           <a href="#" class="ep"><span class="num">5</span><div class="th p6"></div><div style="flex:1;min-width:0"><p style="font-weight:600">Episode title</p><p class="muted" style="font-size:13px">49 min</p></div></a>
+        </div>
+      </section>
+
+      <section style="display:flex;flex-direction:column;gap:12px">
+        <div style="display:flex;align-items:baseline;justify-content:space-between"><h2 style="font-size:20px;font-weight:700">More like this</h2><a href="#" style="font-size:14px;color:#6EEDE0;font-weight:600">See all</a></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:16px">
+          <a href="#"><div class="p2" style="aspect-ratio:2/3;border-radius:14px"></div><p style="font-weight:600;font-size:14px;margin-top:8px">Title name</p><p class="muted" style="font-size:13px;font-weight:500">Year · PG · 1h 38m</p></a>
+          <a href="#"><div class="p3" style="aspect-ratio:2/3;border-radius:14px"></div><p style="font-weight:600;font-size:14px;margin-top:8px">Title name</p><p class="muted" style="font-size:13px;font-weight:500">Year · PG · 1h 45m</p></a>
+          <a href="#"><div class="p1" style="aspect-ratio:2/3;border-radius:14px"></div><p style="font-weight:600;font-size:14px;margin-top:8px">Title name</p><p class="muted" style="font-size:13px;font-weight:500">Year · G · 1h 30m</p></a>
+          <a href="#"><div class="p4" style="aspect-ratio:2/3;border-radius:14px"></div><p style="font-weight:600;font-size:14px;margin-top:8px">Title name</p><p class="muted" style="font-size:13px;font-weight:500">Year · PG-13 · 1h 52m</p></a>
+          <a href="#"><div class="p6" style="aspect-ratio:2/3;border-radius:14px"></div><p style="font-weight:600;font-size:14px;margin-top:8px">Title name</p><p class="muted" style="font-size:13px;font-weight:500">Year · PG · 1h 41m</p></a>
+          <a href="#"><div class="p5" style="aspect-ratio:2/3;border-radius:14px"></div><p style="font-weight:600;font-size:14px;margin-top:8px">Title name</p><p class="muted" style="font-size:13px;font-weight:500">Year · PG · 1h 36m</p></a>
         </div>
       </section>
     </div>

@@ -29,7 +29,7 @@ Mockups are static HTML "Design Component" boards in `docs/ux-redesign/mockups/`
 2. `Home`: the ORIGINAL design reproduced (do not redesign).
 3. `Browse`: Movies & Series landing: scoped search, "Updated N min ago" refresh, tabs (For you / Movies / Series / Collections / My list), **per-source status pills** (Ready / Updating / Can't reach + Retry), pinned **seasonal banner** with "Shuffle a holiday movie", **Shuffle by genre** chips, Continue watching, rows with metadata (year · rating · runtime · source tag), and a row showing skeletons for a still-updating source while cached titles remain visible.
 4. `Collections`: shuffle result card (unwatched only, Play / Shuffle again), seasonal themes with an auto-feature toggle (date ranges are placeholders: Christmas Nov-early Jan, Halloween Oct, Romance Feb, Summer Jun-Aug), genre shuffle tiles, "New collection".
-5. `Detail`: title detail (hero, resume, episodes). Metadata still thin; no "More like this" yet (TODO).
+5. `Detail`: title detail: hero + resume, collections chips, ratings, full metadata panel (director, cast, audio, subtitles, quality, source), episodes, "More like this".
 6. `LiveTv`: preview player + guide (EPG grid, now-line) + search with grouped results (Categories / Channels / On now) + category chips + "All categories".
 7. `Music`: now playing, queue, recently played, tabs (Listen now / Library / Playlists / Podcasts: owner has not confirmed this split).
 8. `Player`: ONE control layer for movie / live / music. Live: RW and FF flank pause; bottom row = Record (DVR), CH down/up, Guide, Audio, fullscreen; Go live pill on the buffered window.
@@ -55,3 +55,4 @@ Branch `feat/mavae-drive` == local `master` (nothing pushed; the authoring sandb
 - 2026-12-01 20:30 owner pivoted from Mavae/Drive to Live TV / Movies & Series / Music UX. Audit done, design-system mockup built (9 boards), Home kept original at owner's request.
 - 2026-12-01 21:12 Live TV search added (desktop + phone). 21:25 Live player reworked (RW/FF, bottom-row zap + Record). Movies & Series rebuilt with seasonal/shuffle/source status; Collections board added; sidebar unified to the original.
 - 2026-12-01 21:30 this handoff written; mockups copied into `docs/ux-redesign/mockups/`. Next: Title detail metadata + "More like this", then Music review, then start the shared shell in Flutter.
+- 2026-12-01 21:40 Title detail enriched (metadata panel, collections, ratings, More like this). Next: Music review, then begin the shared shell in Flutter (section 4, step 1).
