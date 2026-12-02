@@ -31,6 +31,8 @@
 
   <title>millitop_tv</title>
   <link rel="manifest" href="manifest.json">
+  <!-- Must load before media_kit injects hls.js (see the file). -->
+  <script src="hls_lifecycle.js"></script>
 </head>
 <body>
   <!--

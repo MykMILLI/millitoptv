@@ -19,6 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 import '../library/managed_stream_url.dart';
+import '../services/web_play_errors.dart';
 import '../library/seasonal_themes.dart';
 import '../widgets/redesign/catalog_status.dart';
 import '../widgets/redesign/genre_shuffle_chips.dart';
@@ -8048,6 +8049,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   bool attemptedRecovery = false;
   int? resumePositionMs;
   bool showingResumePrompt = false;
+
+  /// Web only: where playback starts, decided before opening (see _initialize).
+  int? _webStartMs;
   bool creditsVisible = false;
   bool playNextPromptVisible = false;
   bool playNextPromptDismissed = false;
@@ -8533,7 +8537,20 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       if (remoteResume > 0) {
         resumePositionMs = remoteResume;
       }
-      final needsResumeChoice = _needsResumeChoice();
+      var needsResumeChoice = _needsResumeChoice();
+      if (kIsWeb && needsResumeChoice) {
+        // Browsers only start playback in direct response to a tap. Ask
+        // Resume/Restart before opening, then open playing right away and
+        // jump to the saved point once loaded, instead of opening paused and
+        // calling play() long after the tap (which browsers block).
+        _webStartMs ??= await _askResumeChoice(resumePositionMs!) == 'restart'
+            ? 0
+            : resumePositionMs;
+        if (!mounted) {
+          return;
+        }
+        needsResumeChoice = false;
+      }
       MediaKit.ensureInitialized();
       final created = Player(
         configuration: playerConfigurationFor(widget.playbackPerformance),
@@ -8668,6 +8685,29 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       );
       subscriptions.add(
         created.stream.error.listen((message) {
+          if (kIsWeb) {
+            switch (classifyWebPlayError(message)) {
+              case WebPlayError.interrupted:
+                // A seek or new load cut a play() short; nothing failed.
+                return;
+              case WebPlayError.needsUserGesture:
+                // Retrying can't help: the browser waits for a tap on play.
+                AppLog.info(
+                  LogCategory.playback,
+                  'Browser blocked autoplay for "${_activeMedia.title}"',
+                );
+                if (mounted) {
+                  setState(() {
+                    playing = false;
+                    statusMessage = 'Press play to start.';
+                    controlsVisible = true;
+                  });
+                }
+                return;
+              case WebPlayError.failure:
+                break;
+            }
+          }
           AppLog.error(
             LogCategory.playback,
             'Player error during "${_activeMedia.title}"',
@@ -8717,6 +8757,15 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         compatibleMode: forceCompatiblePlayback,
         playImmediately: !needsResumeChoice,
       );
+      final webStart = _webStartMs ?? 0;
+      if (kIsWeb && webStart > 0) {
+        unawaited(() async {
+          await _waitUntilLoaded(created);
+          if (mounted && identical(player ?? created, created)) {
+            await created.seek(Duration(milliseconds: webStart));
+          }
+        }());
+      }
       compatibilityProfileApplied = forceCompatiblePlayback;
       unawaited(_loadJellyfinNextEpisode());
       if (forceCompatiblePlayback) {
@@ -9644,6 +9693,36 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     return true;
   }
 
+  /// 'resume', 'restart', or null when dismissed.
+  Future<String?> _askResumeChoice(int resumeMs) async {
+    showingResumePrompt = true;
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Resume playback'),
+          content: Text(
+            'Resume from ${_clockText(Duration(milliseconds: resumeMs))} or restart from beginning?',
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('player-resume-restart'),
+              onPressed: () => Navigator.pop(context, 'restart'),
+              child: const Text('Restart'),
+            ),
+            FilledButton(
+              key: const ValueKey('player-resume-resume'),
+              onPressed: () => Navigator.pop(context, 'resume'),
+              child: const Text('Resume'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      showingResumePrompt = false;
+    }
+  }
+
   Future<bool> _offerResumeIfAvailable({
     bool startAfterDecision = false,
   }) async {
@@ -9658,27 +9737,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       return false;
     }
     final resumeMs = resumePositionMs!;
-    showingResumePrompt = true;
-    final action = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Resume playback'),
-        content: Text(
-          'Resume from ${_clockText(Duration(milliseconds: resumeMs))} or restart from beginning?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'restart'),
-            child: const Text('Restart'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, 'resume'),
-            child: const Text('Resume'),
-          ),
-        ],
-      ),
-    );
-    showingResumePrompt = false;
+    final action = await _askResumeChoice(resumeMs);
     if (!mounted || action == null) {
       return false;
     }
