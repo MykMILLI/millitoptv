@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
+import 'dart:io'
+    hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
 import 'package:millitop_tv/services/io_compat.dart';
 import 'dart:math';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -714,15 +715,38 @@ class JellyfinApi {
     return const [];
   }
 
-  /// Every movie and series in a library, paged so huge libraries load.
+  /// Every movie and series in a library.
+  ///
+  /// Each item type is queried on its own: on the owner's server (12.1) a
+  /// combined `Movie,Series` query cost ~16 s per page versus ~1 s for a
+  /// single type. After the first page reports the total, the remaining pages
+  /// are fetched [parallelPages] at a time.
   Future<List<JellyfinEntry>> libraryItems(
     String userId,
     JellyfinLibrary library, {
     int pageSize = 500,
+    int parallelPages = 4,
   }) async {
-    final entries = <JellyfinEntry>[];
-    var start = 0;
-    while (true) {
+    final types = switch (library.collectionType) {
+      'movies' => const ['Movie'],
+      'tvshows' => const ['Series'],
+      _ => const ['Movie', 'Series'],
+    };
+    final byType = await Future.wait([
+      for (final type in types)
+        _libraryItemsOfType(userId, library, type, pageSize, parallelPages),
+    ]);
+    return [for (final list in byType) ...list];
+  }
+
+  Future<List<JellyfinEntry>> _libraryItemsOfType(
+    String userId,
+    JellyfinLibrary library,
+    String type,
+    int pageSize,
+    int parallelPages,
+  ) async {
+    Future<(List<Map>, int?)> page(int start) async {
       final result = await _request(
         'GET',
         '/Items',
@@ -730,7 +754,7 @@ class JellyfinApi {
           'userId': userId,
           'ParentId': library.id,
           'Recursive': 'true',
-          'IncludeItemTypes': 'Movie,Series',
+          'IncludeItemTypes': type,
           'Fields': _itemFields,
           'EnableImageTypes': 'Primary,Backdrop,Thumb',
           'SortBy': 'SortName',
@@ -738,17 +762,37 @@ class JellyfinApi {
           'Limit': '$pageSize',
         },
       );
-      final page = _items(result);
-      entries.addAll(page.map((item) => entry(item, group: library.name)));
       final total = result is Map
           ? int.tryParse(result['TotalRecordCount']?.toString() ?? '')
           : null;
-      start += page.length;
-      if (page.length < pageSize || (total != null && start >= total)) {
-        break;
+      return (_items(result), total);
+    }
+
+    final raw = <Map>[];
+    var (items, total) = await page(0);
+    raw.addAll(items);
+    if (total != null) {
+      final starts = [
+        for (var start = items.length; start < total; start += pageSize) start,
+      ];
+      if (items.length < pageSize) {
+        starts.clear();
+      }
+      for (var i = 0; i < starts.length; i += parallelPages) {
+        final batch = starts.skip(i).take(parallelPages);
+        final pages = await Future.wait(batch.map(page));
+        for (final (pageItems, _) in pages) {
+          raw.addAll(pageItems);
+        }
+      }
+    } else {
+      // No total from the server: walk pages until a short one comes back.
+      while (items.length == pageSize) {
+        (items, _) = await page(raw.length);
+        raw.addAll(items);
       }
     }
-    return entries;
+    return [for (final item in raw) entry(item, group: library.name)];
   }
 
   Future<List<JellyfinEntry>> resume(
@@ -845,7 +889,8 @@ class JellyfinApi {
           'ParentId': seriesId,
           'Recursive': 'true',
           'IncludeItemTypes': 'Episode',
-          'Fields': '$_itemFields,ParentIndexNumber,IndexNumber,SeriesName,SeriesId,RunTimeTicks,OfficialRating',
+          'Fields':
+              '$_itemFields,ParentIndexNumber,IndexNumber,SeriesName,SeriesId,RunTimeTicks,OfficialRating',
           'EnableImageTypes': 'Primary,Backdrop,Thumb',
           'SortBy': 'ParentIndexNumber,IndexNumber,SortName',
           'SortOrder': 'Ascending',
@@ -895,7 +940,8 @@ class JellyfinApi {
         'userId': userId,
         'StartItemId': itemId,
         'Limit': '2',
-        'Fields': '$_itemFields,ParentIndexNumber,IndexNumber,SeriesName,SeriesId,RunTimeTicks',
+        'Fields':
+            '$_itemFields,ParentIndexNumber,IndexNumber,SeriesName,SeriesId,RunTimeTicks',
         'EnableImageTypes': 'Primary,Backdrop,Thumb',
       },
     );
@@ -970,7 +1016,10 @@ class JellyfinApi {
             {'api_key': accessToken},
           ).toString(),
           title:
-              (stream['DisplayTitle'] ?? stream['Title'] ?? language ?? 'Subtitles')
+              (stream['DisplayTitle'] ??
+                      stream['Title'] ??
+                      language ??
+                      'Subtitles')
                   .toString(),
           language: language,
           isDefault: stream['IsDefault'] == true,

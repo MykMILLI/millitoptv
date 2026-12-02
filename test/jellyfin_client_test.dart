@@ -22,6 +22,7 @@ class _Call {
 class _FakeJellyfin {
   final calls = <_Call>[];
   int totalItems = 3;
+  int totalSeries = 0;
   bool legacyOnly = false;
   bool quickConnectApproved = false;
 
@@ -86,6 +87,16 @@ class _FakeJellyfin {
       case '/Items':
         final start = int.parse(uri.queryParameters['StartIndex'] ?? '0');
         final limit = int.parse(uri.queryParameters['Limit'] ?? '100');
+        final types = uri.queryParameters['IncludeItemTypes'];
+        if (types == 'Series') {
+          final end = (start + limit).clamp(0, totalSeries);
+          return json({
+            'TotalRecordCount': totalSeries,
+            'Items': [
+              for (var i = start; i < end; i++) _item(100 + i, type: 'Series'),
+            ],
+          });
+        }
         final end = (start + limit).clamp(0, totalItems);
         return json({
           'TotalRecordCount': totalItems,
@@ -228,6 +239,51 @@ void main() {
     expect(first.progress, closeTo(0.5, 0.001));
     expect(entries[2].userData.played, isTrue);
   });
+
+  test(
+    'each item type is queried on its own (combined query is ~16x slower)',
+    () async {
+      final server = _FakeJellyfin()
+        ..totalItems = 7
+        ..totalSeries = 3;
+      final mixed = await _api(server).libraryItems(
+        'u1',
+        const JellyfinLibrary(
+          id: 'rec',
+          name: 'Recordings',
+          collectionType: '',
+        ),
+        pageSize: 2,
+      );
+      final itemCalls = server.calls.where((call) => call.uri.path == '/Items');
+      expect(
+        itemCalls.map((call) => call.uri.queryParameters['IncludeItemTypes']),
+        everyElement(isIn(['Movie', 'Series'])),
+      );
+      expect(mixed.where((entry) => entry.isSeries), hasLength(3));
+      expect(mixed.where((entry) => !entry.isSeries), hasLength(7));
+      expect(
+        mixed.map((entry) => entry.itemId).toSet(),
+        hasLength(10),
+        reason: 'parallel pages must not drop or repeat items',
+      );
+
+      server.calls.clear();
+      final shows = await _api(server).libraryItems(
+        'u1',
+        const JellyfinLibrary(
+          id: 'tv',
+          name: 'Shows',
+          collectionType: 'tvshows',
+        ),
+      );
+      expect(shows, hasLength(3));
+      expect(
+        server.calls.single.uri.queryParameters['IncludeItemTypes'],
+        'Series',
+      );
+    },
+  );
 
   test('falls back to pre-10.9 endpoints on 404', () async {
     final server = _FakeJellyfin()..legacyOnly = true;
