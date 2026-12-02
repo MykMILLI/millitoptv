@@ -115,10 +115,27 @@ class _MediaPlayerChromeState extends State<MediaPlayerChrome> {
     widget.panel == panel ? PlayerSidePanel.none : panel,
   );
 
+  Widget _shade({required bool top, required double height}) => IgnorePointer(
+    child: Align(
+      alignment: top ? Alignment.topCenter : Alignment.bottomCenter,
+      child: Container(
+        height: height,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: top
+                ? const [Color(0xBF000000), Color(0x00000000)]
+                : const [Color(0x00000000), Color(0xE6000000)],
+          ),
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final wide = box.maxWidth >= 1150;
       final compact = box.maxWidth < 600;
       final show = widget.visible || widget.panel != PlayerSidePanel.none;
       final max = widget.duration.inMilliseconds > 0
@@ -127,7 +144,11 @@ class _MediaPlayerChromeState extends State<MediaPlayerChrome> {
       final pos = (_scrub ?? widget.position.inMilliseconds.toDouble())
           .clamp(0.0, max)
           .toDouble();
-      final playback = Row(
+      final hasEpisodes = widget.episodesPanel != null;
+
+      // Centre cluster: the same position for movies, series and live TV.
+      final transport = Row(
+        key: const ValueKey('player-transport'),
         mainAxisSize: MainAxisSize.min,
         children: [
           if (widget.onPreviousQueueItem != null)
@@ -136,41 +157,39 @@ class _MediaPlayerChromeState extends State<MediaPlayerChrome> {
               Icons.skip_previous,
               widget.onPreviousQueueItem,
             ),
-          if (widget.queuePositionLabel?.trim().isNotEmpty == true)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(widget.queuePositionLabel!.trim()),
-            ),
-          if (widget.onNextQueueItem != null)
-            _button('Next queue item', Icons.skip_next, widget.onNextQueueItem),
-          if (widget.episodesPanel != null)
+          if (hasEpisodes)
             _button(
               'Previous episode',
               Icons.skip_previous,
               widget.onPreviousEpisode,
             ),
-          _button(
-            'Seek backward ${widget.seekIntervalSeconds}s',
-            Icons.replay,
-            widget.onSeekBack,
+          SizedBox(width: compact ? 4 : 16),
+          IconButton(
+            tooltip: 'Seek backward ${widget.seekIntervalSeconds}s',
+            iconSize: compact ? 32 : 40,
+            onPressed: widget.onSeekBack,
+            icon: const Icon(Icons.replay),
           ),
+          SizedBox(width: compact ? 8 : 24),
           IconButton.filled(
             tooltip: widget.playing ? 'Pause' : 'Play',
-            iconSize: 32,
+            iconSize: compact ? 40 : 52,
+            padding: EdgeInsets.all(compact ? 12 : 16),
             onPressed: widget.onPlayPause,
             icon: Icon(widget.playing ? Icons.pause : Icons.play_arrow),
           ),
-          _button(
-            'Seek forward ${widget.seekIntervalSeconds}s',
-            Icons.forward,
-            widget.onSeekForward,
+          SizedBox(width: compact ? 8 : 24),
+          IconButton(
+            tooltip: 'Seek forward ${widget.seekIntervalSeconds}s',
+            iconSize: compact ? 32 : 40,
+            onPressed: widget.onSeekForward,
+            icon: const Icon(Icons.forward),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Text('${widget.seekIntervalSeconds}s'),
-          ),
-          if (widget.episodesPanel != null)
+          SizedBox(width: compact ? 4 : 16),
+          if (hasEpisodes)
             _button('Next episode', Icons.skip_next, widget.onNextEpisode),
+          if (widget.onNextQueueItem != null)
+            _button('Next queue item', Icons.skip_next, widget.onNextQueueItem),
         ],
       );
       final volume = Row(
@@ -193,148 +212,190 @@ class _MediaPlayerChromeState extends State<MediaPlayerChrome> {
               onChanged: widget.onVolumeChanged,
             ),
           ),
+          if (widget.queuePositionLabel?.trim().isNotEmpty == true)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text(widget.queuePositionLabel!.trim()),
+            ),
         ],
       );
-      final options = Wrap(
-        alignment: WrapAlignment.end,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          if (widget.episodesPanel != null)
-            TextButton.icon(
-              onPressed: () => _toggle(PlayerSidePanel.episodes),
-              style: TextButton.styleFrom(
-                foregroundColor: widget.panel == PlayerSidePanel.episodes
-                    ? Theme.of(context).colorScheme.primary
-                    : null,
-              ),
-              icon: const Icon(Icons.video_library_outlined),
-              label: const Text('Episodes'),
-            ),
+      final options = <Widget>[
+        if (hasEpisodes)
           TextButton.icon(
-            onPressed: () => _toggle(PlayerSidePanel.queue),
+            onPressed: () => _toggle(PlayerSidePanel.episodes),
             style: TextButton.styleFrom(
-              foregroundColor: widget.panel == PlayerSidePanel.queue
+              foregroundColor: widget.panel == PlayerSidePanel.episodes
                   ? Theme.of(context).colorScheme.primary
+                  : Colors.white,
+            ),
+            icon: const Icon(Icons.video_library_outlined),
+            label: const Text('Episodes'),
+          ),
+        TextButton.icon(
+          onPressed: () => _toggle(PlayerSidePanel.queue),
+          style: TextButton.styleFrom(
+            foregroundColor: widget.panel == PlayerSidePanel.queue
+                ? Theme.of(context).colorScheme.primary
+                : Colors.white,
+          ),
+          icon: const Icon(Icons.playlist_play),
+          label: const Text('Queue'),
+        ),
+        if (widget.onToggleFavorite != null)
+          _button(
+            widget.favoriteActive ? 'Remove favorite' : 'Add favorite',
+            widget.favoriteActive ? Icons.favorite : Icons.favorite_border,
+            widget.onToggleFavorite,
+          ),
+        if (widget.onAddToPlaylist != null)
+          _button(
+            'Add to playlist',
+            Icons.playlist_add,
+            widget.onAddToPlaylist,
+          ),
+        _button('Subtitles', Icons.closed_caption_outlined, widget.onSubtitles),
+        TextButton(
+          onPressed: widget.onSpeed,
+          style: TextButton.styleFrom(foregroundColor: Colors.white),
+          child: Text('${widget.speed.toStringAsFixed(2)}×'),
+        ),
+        _button(
+          'Playback settings',
+          Icons.settings_outlined,
+          widget.onSettings,
+        ),
+        if (widget.onPipHome != null)
+          _button(
+            'PiP and Home',
+            Icons.picture_in_picture_alt_outlined,
+            widget.onPipHome,
+          ),
+        _button(
+          widget.fullscreen ? 'Exit fullscreen' : 'Fullscreen',
+          widget.fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
+          widget.onFullscreen,
+        ),
+      ];
+      final scrubber = Row(
+        children: [
+          Text(_time(Duration(milliseconds: pos.round()))),
+          Expanded(
+            child: Slider(
+              value: pos,
+              max: max,
+              onChangeStart: widget.duration > Duration.zero
+                  ? (v) => setState(() => _scrub = v)
+                  : null,
+              onChanged: widget.duration > Duration.zero
+                  ? (v) => setState(() => _scrub = v)
+                  : null,
+              onChangeEnd: widget.duration > Duration.zero
+                  ? (v) {
+                      widget.onSeek(Duration(milliseconds: v.round()));
+                      setState(() => _scrub = null);
+                    }
                   : null,
             ),
-            icon: const Icon(Icons.playlist_play),
-            label: const Text('Queue'),
           ),
-          if (widget.onToggleFavorite != null)
-            _button(
-              widget.favoriteActive ? 'Remove favorite' : 'Add favorite',
-              widget.favoriteActive ? Icons.favorite : Icons.favorite_border,
-              widget.onToggleFavorite,
-            ),
-          if (widget.onAddToPlaylist != null)
-            _button(
-              'Add to playlist',
-              Icons.playlist_add,
-              widget.onAddToPlaylist,
-            ),
-          _button(
-            'Subtitles',
-            Icons.closed_caption_outlined,
-            widget.onSubtitles,
-          ),
-          TextButton(
-            onPressed: widget.onSpeed,
-            child: Text('${widget.speed.toStringAsFixed(2)}×'),
-          ),
-          _button(
-            'Playback settings',
-            Icons.settings_outlined,
-            widget.onSettings,
-          ),
-          _button(
-            widget.fullscreen ? 'Exit fullscreen' : 'Fullscreen',
-            widget.fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
-            widget.onFullscreen,
-          ),
+          Text(_time(widget.duration)),
         ],
       );
-      final controls = Material(
-        color: Theme.of(context).colorScheme.surface.withAlpha(240),
-        borderRadius: BorderRadius.circular(18),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Text(_time(Duration(milliseconds: pos.round()))),
-                  Expanded(
-                    child: Slider(
-                      value: pos,
-                      max: max,
-                      onChangeStart: widget.duration > Duration.zero
-                          ? (v) => setState(() => _scrub = v)
-                          : null,
-                      onChanged: widget.duration > Duration.zero
-                          ? (v) => setState(() => _scrub = v)
-                          : null,
-                      onChangeEnd: widget.duration > Duration.zero
-                          ? (v) {
-                              widget.onSeek(Duration(milliseconds: v.round()));
-                              setState(() => _scrub = null);
-                            }
-                          : null,
-                    ),
+      final bottom = Column(
+        key: const ValueKey('player-bottom-bar'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          scrubber,
+          if (compact)
+            Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [volume, ...options],
+            )
+          else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                volume,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: options,
                   ),
-                  Text(_time(widget.duration)),
-                ],
-              ),
-              if (wide)
-                SizedBox(
-                  height: 72,
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final sideWidth = (constraints.maxWidth * 0.28).clamp(
-                        220.0,
-                        360.0,
-                      );
-                      return Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Positioned(
-                            left: 0,
-                            width: sideWidth,
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: volume,
-                            ),
-                          ),
-                          Center(child: playback),
-                          Positioned(
-                            right: 0,
-                            width: sideWidth,
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: options,
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                )
-              else ...[
-                Center(child: playback),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  children: [volume, options],
                 ),
               ],
-            ],
-          ),
-        ),
+            ),
+        ],
       );
       final panel = widget.panel == PlayerSidePanel.episodes
           ? widget.episodesPanel
           : widget.queuePanel;
+      final top = Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _button('Back', Icons.arrow_back, widget.onBack),
+          if (widget.poster != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 4, right: 12),
+              child: SizedBox(
+                width: compact ? 48 : 64,
+                height: compact ? 72 : 96,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: widget.poster!,
+                ),
+              ),
+            ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  widget.metadata,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xD9FFFFFF)),
+                ),
+              ],
+            ),
+          ),
+          _button(
+            'Movie or episode description',
+            Icons.info_outline,
+            widget.onDescription,
+          ),
+          if (widget.onSleepTimer != null)
+            _button(
+              widget.sleepTimerActive ? 'Sleep timer running' : 'Sleep timer',
+              widget.sleepTimerActive
+                  ? Icons.timer_outlined
+                  : Icons.nightlight_round_outlined,
+              widget.onSleepTimer,
+            ),
+          if (widget.onWatchParty != null ||
+              WatchPartyService.instance.hasLocalPlayback ||
+              WatchPartyService.instance.active)
+            _button(
+              WatchPartyService.instance.active
+                  ? 'Watch party'
+                  : 'Start a watch party',
+              WatchPartyService.instance.active
+                  ? Icons.groups
+                  : Icons.groups_outlined,
+              widget.onWatchParty ?? () => showStartWatchParty(context),
+            ),
+        ],
+      );
       return Stack(
         children: [
           Positioned.fill(child: widget.video),
@@ -346,138 +407,85 @@ class _MediaPlayerChromeState extends State<MediaPlayerChrome> {
                 child: const SizedBox.expand(),
               ),
             ),
-          if (show)
+          if (show) ...[
+            _shade(top: true, height: box.maxHeight * .3),
+            _shade(top: false, height: box.maxHeight * .5),
             Positioned.fill(
-              child: SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.all(compact ? 8 : 24),
-                  child: Column(
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+              child: IconTheme.merge(
+                data: const IconThemeData(color: Colors.white),
+                child: DefaultTextStyle.merge(
+                  style: const TextStyle(color: Colors.white),
+                  child: SafeArea(
+                    child: Padding(
+                      padding: EdgeInsets.all(compact ? 8 : 24),
+                      child: Column(
                         children: [
-                          _button('Back', Icons.arrow_back, widget.onBack),
-                          if (widget.onSleepTimer != null)
-                            _button(
-                              widget.sleepTimerActive
-                                  ? 'Sleep timer running'
-                                  : 'Sleep timer',
-                              widget.sleepTimerActive
-                                  ? Icons.timer_outlined
-                                  : Icons.nightlight_round_outlined,
-                              widget.onSleepTimer,
-                            ),
-                          if (widget.onWatchParty != null ||
-                              WatchPartyService.instance.hasLocalPlayback ||
-                              WatchPartyService.instance.active)
-                            _button(
-                              WatchPartyService.instance.active
-                                  ? 'Watch party'
-                                  : 'Start a watch party',
-                              WatchPartyService.instance.active
-                                  ? Icons.groups
-                                  : Icons.groups_outlined,
-                              widget.onWatchParty ??
-                                  () => showStartWatchParty(context),
-                            ),
-                          if (widget.onPipHome != null)
-                            _button(
-                              'PiP and Home',
-                              Icons.picture_in_picture_alt_outlined,
-                              widget.onPipHome,
-                            ),
-                          if (widget.poster != null)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 12),
-                              child: SizedBox(
-                                width: compact ? 60 : 84,
-                                height: compact ? 90 : 126,
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(6),
-                                  child: widget.poster!,
-                                ),
-                              ),
-                            ),
+                          top,
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            child: Stack(
                               children: [
-                                Text(
-                                  widget.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.titleLarge,
+                                Center(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: transport,
+                                  ),
                                 ),
-                                Text(
-                                  widget.metadata,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                                if (widget.panel != PlayerSidePanel.none &&
+                                    panel != null)
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: SizedBox(
+                                      width: box.maxWidth < 440
+                                          ? box.maxWidth
+                                          : 360,
+                                      child: Material(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.surface.withAlpha(245),
+                                        borderRadius: BorderRadius.circular(16),
+                                        clipBehavior: Clip.antiAlias,
+                                        child: Column(
+                                          children: [
+                                            ListTile(
+                                              title: Text(
+                                                widget.panel ==
+                                                        PlayerSidePanel.episodes
+                                                    ? 'Episodes'
+                                                    : 'Movie Queue',
+                                              ),
+                                              trailing: _button(
+                                                'Close panel',
+                                                Icons.close,
+                                                () => widget.onPanelChanged(
+                                                  PlayerSidePanel.none,
+                                                ),
+                                              ),
+                                            ),
+                                            Expanded(child: panel),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                               ],
                             ),
                           ),
-                          _button(
-                            'Movie or episode description',
-                            Icons.info_outline,
-                            widget.onDescription,
+                          // At short heights the bar scrolls rather than
+                          // overflowing vertically.
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: box.maxHeight * .42,
+                            ),
+                            child: SingleChildScrollView(child: bottom),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      Expanded(
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child:
-                              widget.panel == PlayerSidePanel.none ||
-                                  panel == null
-                              ? const SizedBox.shrink()
-                              : SizedBox(
-                                  width: box.maxWidth < 440
-                                      ? box.maxWidth
-                                      : 360,
-                                  child: Material(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.surface.withAlpha(245),
-                                    borderRadius: BorderRadius.circular(16),
-                                    clipBehavior: Clip.antiAlias,
-                                    child: Column(
-                                      children: [
-                                        ListTile(
-                                          title: Text(
-                                            widget.panel ==
-                                                    PlayerSidePanel.episodes
-                                                ? 'Episodes'
-                                                : 'Movie Queue',
-                                          ),
-                                          trailing: _button(
-                                            'Close panel',
-                                            Icons.close,
-                                            () => widget.onPanelChanged(
-                                              PlayerSidePanel.none,
-                                            ),
-                                          ),
-                                        ),
-                                        Expanded(child: panel),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      // At short heights the chrome scrolls rather than overflowing vertically.
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: box.maxHeight * .48,
-                        ),
-                        child: SingleChildScrollView(child: controls),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
             ),
+          ],
         ],
       );
     },
