@@ -1875,13 +1875,13 @@ class _LauncherState extends State<Launcher>
               'sidebar-page-0',
               'sidebar-live-tv',
               'sidebar-movies',
-              'sidebar-search',
+              'sidebar-music',
             ]),
             menu: [
               MobileMenuSection(
                 'Watch & listen',
                 pick([
-                  'sidebar-music',
+                  'sidebar-search',
                   'sidebar-page-5',
                   'sidebar-page-1',
                   'sidebar-page-2',
@@ -2273,6 +2273,98 @@ class _LauncherState extends State<Launcher>
     final cover = mini.coverArtUrl(active);
     final searchText = musicMiniSearch.text.trim();
     final results = mini.searchSongs(searchText);
+    final phone =
+        !AndroidTvPlatform.instance.isTv &&
+        launcherLayoutFor(MediaQuery.sizeOf(context)) == LauncherLayout.phone;
+    if (phone) {
+      // Docked above the bottom tabs on phones, as in the redesign.
+      return Positioned(
+        left: 8,
+        right: 8,
+        bottom: 72 + MediaQuery.paddingOf(context).bottom,
+        child: Material(
+          key: const ValueKey('music-mini-docked'),
+          color: context.millitopTheme.panelColor,
+          elevation: 8,
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => unawaited(_openMusicFromMiniPlayer()),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 6, 4, 6),
+              child: Row(
+                children: [
+                  RotationTransition(
+                    turns: musicMiniSpinController,
+                    child: ClipOval(
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        color: const Color(0xFF141414),
+                        child: cover == null
+                            ? const Icon(Icons.album, color: Colors.white70)
+                            : Image.network(
+                                cover,
+                                fit: BoxFit.cover,
+                                gaplessPlayback: true,
+                                errorBuilder: (_, __, ___) => const Icon(
+                                  Icons.album,
+                                  color: Colors.white70,
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          active.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        Text(
+                          active.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: mini.playing ? 'Pause' : 'Play',
+                    onPressed: () => unawaited(
+                      MusicMiniPlayerService.instance.togglePlayPause(),
+                    ),
+                    icon: Icon(mini.playing ? Icons.pause : Icons.play_arrow),
+                  ),
+                  IconButton(
+                    tooltip: 'Next track',
+                    onPressed: () =>
+                        unawaited(MusicMiniPlayerService.instance.playNext()),
+                    icon: const Icon(Icons.skip_next),
+                  ),
+                  IconButton(
+                    tooltip: 'Close mini player',
+                    onPressed: () =>
+                        unawaited(MusicMiniPlayerService.instance.closeMini()),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Positioned(
       right: 18,
       bottom: 110,

@@ -67,6 +67,32 @@ void main() {
     });
   }
 
+  testWidgets('phone tabs are Home, Live TV, Movies, Music and More', (
+    tester,
+  ) async {
+    await _pump(tester, const Size(412, 915));
+    final nav = find.byKey(const ValueKey('mobile-bottom-nav'));
+    final labels = tester
+        .widgetList<NavigationDestination>(
+          find.descendant(of: nav, matching: find.byType(NavigationDestination)),
+        )
+        .map((d) => d.label)
+        .toList();
+    expect(labels.first, 'Home');
+    expect(labels.last, 'More');
+    expect(labels, containsAllInOrder(['Live TV', 'Movies']));
+    expect(labels, isNot(contains('Search')));
+    await tester.tap(find.byKey(const ValueKey('mobile-nav-more')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('mobile-more-sheet')),
+        matching: find.byKey(const ValueKey('sidebar-search')),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('More holds everything that is not a main tab', (tester) async {
     await _pump(tester, const Size(412, 915));
     await tester.tap(find.byKey(const ValueKey('mobile-nav-more')));
