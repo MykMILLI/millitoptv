@@ -29,6 +29,7 @@ import '../services/sleep_mode.dart';
 import '../services/viewing_sessions.dart';
 import '../theme/millitop_visual_theme.dart';
 import '../widgets/live_tv_osd.dart';
+import '../widgets/redesign/live_tv_browse.dart';
 import 'sleep_mode_panel.dart';
 
 enum _ChannelFilterMode { all, us, favorites, recent }
@@ -429,6 +430,107 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       return;
     }
     _focusChannelByOffset(8 * pages);
+  }
+
+  /// All / Favourites / Continue watching / US, then the most used categories.
+  Widget _buildQuickFilters() {
+    final categories = groupOptions.where((item) => item != 'All').toList();
+    return LiveTvQuickFilters(
+      modes: const [
+        ('all', 'All'),
+        ('favorites', 'Favourites'),
+        ('recent', 'Continue watching'),
+        ('us', 'US focus'),
+      ],
+      selectedMode: filterMode.name,
+      categories: categories.take(8).toList(),
+      selectedCategory: groupOptions.contains(selectedGroup)
+          ? selectedGroup
+          : 'All',
+      onMode: (id) {
+        final mode = _ChannelFilterMode.values.byName(id);
+        _setState(() {
+          filterMode = mode;
+          selectedGroup = 'All';
+          selectedGroupByScope[_sourceId()] = 'All';
+          if (mode == _ChannelFilterMode.us) {
+            preferUsChannelView = true;
+          }
+        });
+        _recomputeChannelViews();
+        unawaited(_scheduleProfileSync());
+      },
+      onCategory: _selectCategory,
+      onAllCategories: () async {
+        final picked = await showLiveTvCategoryPicker(
+          context,
+          categories: groupOptions,
+          selected: selectedGroup,
+        );
+        if (picked != null && mounted) {
+          _selectCategory(picked);
+        }
+      },
+    );
+  }
+
+  void _selectCategory(String group) {
+    _setState(() {
+      selectedGroup = group;
+      selectedGroupByScope[_sourceId()] = group;
+    });
+    _pinCategorySelection(group);
+    _recomputeChannelViews();
+    unawaited(_scheduleProfileSync());
+  }
+
+  /// Grouped results for the search box: matching categories, the first
+  /// matching channels, and programmes on now whose title matches.
+  Widget _buildSearchResults() {
+    final query = search.text.trim().toLowerCase();
+    final categories = groupOptions
+        .where((item) => item != 'All' && item.toLowerCase().contains(query))
+        .take(6)
+        .toList();
+    final channelHits = visibleChannels.take(5).toList();
+    final programmeChannels = <LiveTvChannel>[];
+    final programmes = <LiveTvSearchHit>[];
+    String clock(DateTime value) =>
+        TimeOfDay.fromDateTime(value.toLocal()).format(context);
+    for (final channel in visibleChannels) {
+      if (programmes.length >= 5) {
+        break;
+      }
+      final now = _currentProgram(channel);
+      if (now != null && now.title.toLowerCase().contains(query)) {
+        programmeChannels.add(channel);
+        programmes.add(
+          LiveTvSearchHit(
+            title: now.title,
+            detail: '${channel.title} · until ${clock(now.end)}',
+          ),
+        );
+      }
+    }
+    return LiveTvSearchResults(
+      categories: categories,
+      channelCount: visibleChannels.length,
+      channels: [
+        for (final channel in channelHits)
+          LiveTvSearchHit(
+            title: channel.title,
+            detail: _currentProgram(channel)?.title ?? channel.group,
+            live: true,
+          ),
+      ],
+      onNow: programmes,
+      onCategory: (index) {
+        search.clear();
+        _selectCategory(categories[index]);
+      },
+      onChannel: (index) => unawaited(_open(channelHits[index])),
+      onProgramme: (index) => unawaited(_open(programmeChannels[index])),
+    );
   }
 
   void _pinCategorySelection(String group) {
@@ -4069,7 +4171,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       const Text(
-                                        'Channel discovery',
+                                        'Live TV',
                                         style: TextStyle(
                                           fontSize: 22,
                                           fontWeight: FontWeight.w700,
@@ -4156,7 +4258,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                               controller: search,
                                               focusNode: searchFocusNode,
                                               decoration: InputDecoration(
-                                                labelText: 'Search channels',
+                                                labelText:
+                                                    'Channels, categories, programmes',
                                                 border: OutlineInputBorder(),
                                                 prefixIcon: const Icon(
                                                   Icons.search,
@@ -4187,6 +4290,15 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                           ),
                                         ],
                                       ),
+                                      if (search.text.trim().isNotEmpty)
+                                        ConstrainedBox(
+                                          constraints: BoxConstraints(
+                                            maxHeight: viewport.height * .45,
+                                          ),
+                                          child: SingleChildScrollView(
+                                            child: _buildSearchResults(),
+                                          ),
+                                        ),
                                     ],
                                   ),
                                 ),
@@ -4200,124 +4312,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                   ),
                                   child: Column(
                                     children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            flex: 2,
-                                            child:
-                                                DropdownButtonFormField<
-                                                  _ChannelFilterMode
-                                                >(
-                                                  isExpanded: true,
-                                                  initialValue: filterMode,
-                                                  decoration:
-                                                      const InputDecoration(
-                                                        labelText:
-                                                            'Channel Filter',
-                                                        border:
-                                                            OutlineInputBorder(),
-                                                      ),
-                                                  items: const [
-                                                    DropdownMenuItem(
-                                                      value: _ChannelFilterMode
-                                                          .all,
-                                                      child: Text(
-                                                        'All Channels',
-                                                      ),
-                                                    ),
-                                                    DropdownMenuItem(
-                                                      value:
-                                                          _ChannelFilterMode.us,
-                                                      child: Text(
-                                                        'US Focus (Cross-source)',
-                                                      ),
-                                                    ),
-                                                    DropdownMenuItem(
-                                                      value: _ChannelFilterMode
-                                                          .favorites,
-                                                      child: Text('Favorites'),
-                                                    ),
-                                                    DropdownMenuItem(
-                                                      value: _ChannelFilterMode
-                                                          .recent,
-                                                      child: Text(
-                                                        'Continue Watching',
-                                                      ),
-                                                    ),
-                                                  ],
-                                                  onChanged: (value) {
-                                                    if (value == null) {
-                                                      return;
-                                                    }
-                                                    _setState(() {
-                                                      filterMode = value;
-                                                      if (value ==
-                                                          _ChannelFilterMode
-                                                              .us) {
-                                                        preferUsChannelView =
-                                                            true;
-                                                      }
-                                                    });
-                                                    _recomputeChannelViews();
-                                                    unawaited(
-                                                      _scheduleProfileSync(),
-                                                    );
-                                                  },
-                                                ),
-                                          ),
-                                          const SizedBox(width: 12),
-                                          Expanded(
-                                            flex: 3,
-                                            child: DropdownButtonFormField<String>(
-                                              isExpanded: true,
-                                              key: ValueKey(
-                                                'group-$selectedGroup-${groupOptions.length}',
-                                              ),
-                                              initialValue:
-                                                  groupOptions.contains(
-                                                    selectedGroup,
-                                                  )
-                                                  ? selectedGroup
-                                                  : groupOptions.first,
-                                              decoration: const InputDecoration(
-                                                labelText: 'Category',
-                                                border: OutlineInputBorder(),
-                                              ),
-                                              items: groupOptions
-                                                  .map(
-                                                    (group) =>
-                                                        DropdownMenuItem<
-                                                          String
-                                                        >(
-                                                          value: group,
-                                                          child: Text(
-                                                            group,
-                                                            overflow:
-                                                                TextOverflow
-                                                                    .ellipsis,
-                                                          ),
-                                                        ),
-                                                  )
-                                                  .toList(),
-                                              onChanged: (value) {
-                                                if (value == null) {
-                                                  return;
-                                                }
-                                                _setState(() {
-                                                  selectedGroup = value;
-                                                  selectedGroupByScope[_sourceId()] =
-                                                      value;
-                                                });
-                                                _pinCategorySelection(value);
-                                                _recomputeChannelViews();
-                                                unawaited(
-                                                  _scheduleProfileSync(),
-                                                );
-                                              },
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                      _buildQuickFilters(),
                                       const SizedBox(height: 8),
                                       Row(
                                         children: [
