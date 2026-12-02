@@ -1246,24 +1246,17 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     bool forceRefresh = false,
   }) async {
     final watch = Stopwatch()..start();
-    final List<List<LiveTvSource>> result;
-    if (AndroidTvPlatform.instance.isTv) {
-      result = await Future.wait([
-        _configuredSources(),
-        _managedSources(widget.profileId, preferCache: !forceRefresh),
-        _jellyfinSources(),
-      ]);
-      AppLog.event(
-        'tv.catalog.discovery',
-        props: {'ms': watch.elapsedMilliseconds},
-      );
-    } else {
-      result = [
-        await _configuredSources(),
-        await _managedSources(widget.profileId, preferCache: !forceRefresh),
-        await _jellyfinSources(),
-      ];
-    }
+    final result = await Future.wait([
+      _configuredSources(),
+      _managedSources(widget.profileId, preferCache: !forceRefresh),
+      _jellyfinSources(),
+    ]);
+    AppLog.event(
+      AndroidTvPlatform.instance.isTv
+          ? 'tv.catalog.discovery'
+          : 'catalog.discovery',
+      props: {'ms': watch.elapsedMilliseconds},
+    );
     return result;
   }
 
@@ -1505,12 +1498,10 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     Timer? tvPublishTimer;
     bool tvFirstPublished = false;
     void recordFirstAvailable() {
-      if (tvMode &&
-          !tvFirstPublished &&
-          (movies.isNotEmpty || series.isNotEmpty)) {
+      if (!tvFirstPublished && (movies.isNotEmpty || series.isNotEmpty)) {
         tvFirstPublished = true;
         AppLog.event(
-          'tv.catalog.first_available',
+          tvMode ? 'tv.catalog.first_available' : 'catalog.first_available',
           props: {
             'ms': openWatch.elapsedMilliseconds,
             'movies': movies.length,
@@ -1618,8 +1609,10 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       final failures = <String>[];
       Object? firstFailure;
       StackTrace? firstFailureStack;
+      // Show each source as soon as it is ready so one slow or uncached
+      // source (for example a large Jellyfin library) never blocks the rest.
       void scheduleTvProgress() {
-        if (!tvMode || tvPublishTimer != null) {
+        if (tvPublishTimer != null) {
           return;
         }
         tvPublishTimer = Timer(const Duration(milliseconds: 80), () {
@@ -8427,24 +8420,75 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   }
 
   static const _languageNames = {
-    'en': 'English', 'eng': 'English', 'es': 'Spanish', 'spa': 'Spanish',
-    'fr': 'French', 'fra': 'French', 'fre': 'French', 'de': 'German',
-    'ger': 'German', 'deu': 'German', 'it': 'Italian', 'ita': 'Italian',
-    'pt': 'Portuguese', 'por': 'Portuguese', 'pt-br': 'Portuguese (Brazil)',
-    'ru': 'Russian', 'rus': 'Russian', 'ar': 'Arabic', 'ara': 'Arabic',
-    'zh': 'Chinese', 'chi': 'Chinese', 'zho': 'Chinese', 'ja': 'Japanese',
-    'jpn': 'Japanese', 'ko': 'Korean', 'kor': 'Korean', 'hi': 'Hindi',
-    'hin': 'Hindi', 'nl': 'Dutch', 'dut': 'Dutch', 'nld': 'Dutch',
-    'pl': 'Polish', 'pol': 'Polish', 'tr': 'Turkish', 'tur': 'Turkish',
-    'sv': 'Swedish', 'swe': 'Swedish', 'no': 'Norwegian', 'nor': 'Norwegian',
-    'nob': 'Norwegian', 'da': 'Danish', 'dan': 'Danish', 'fi': 'Finnish',
-    'fin': 'Finnish', 'el': 'Greek', 'gre': 'Greek', 'ell': 'Greek',
-    'he': 'Hebrew', 'heb': 'Hebrew', 'vi': 'Vietnamese', 'vie': 'Vietnamese',
-    'th': 'Thai', 'tha': 'Thai', 'id': 'Indonesian', 'ind': 'Indonesian',
-    'ro': 'Romanian', 'rum': 'Romanian', 'ron': 'Romanian', 'hu': 'Hungarian',
-    'hun': 'Hungarian', 'cs': 'Czech', 'cze': 'Czech', 'ces': 'Czech',
-    'uk': 'Ukrainian', 'ukr': 'Ukrainian', 'tl': 'Filipino', 'fil': 'Filipino',
-    'ht': 'Haitian Creole', 'hat': 'Haitian Creole',
+    'en': 'English',
+    'eng': 'English',
+    'es': 'Spanish',
+    'spa': 'Spanish',
+    'fr': 'French',
+    'fra': 'French',
+    'fre': 'French',
+    'de': 'German',
+    'ger': 'German',
+    'deu': 'German',
+    'it': 'Italian',
+    'ita': 'Italian',
+    'pt': 'Portuguese',
+    'por': 'Portuguese',
+    'pt-br': 'Portuguese (Brazil)',
+    'ru': 'Russian',
+    'rus': 'Russian',
+    'ar': 'Arabic',
+    'ara': 'Arabic',
+    'zh': 'Chinese',
+    'chi': 'Chinese',
+    'zho': 'Chinese',
+    'ja': 'Japanese',
+    'jpn': 'Japanese',
+    'ko': 'Korean',
+    'kor': 'Korean',
+    'hi': 'Hindi',
+    'hin': 'Hindi',
+    'nl': 'Dutch',
+    'dut': 'Dutch',
+    'nld': 'Dutch',
+    'pl': 'Polish',
+    'pol': 'Polish',
+    'tr': 'Turkish',
+    'tur': 'Turkish',
+    'sv': 'Swedish',
+    'swe': 'Swedish',
+    'no': 'Norwegian',
+    'nor': 'Norwegian',
+    'nob': 'Norwegian',
+    'da': 'Danish',
+    'dan': 'Danish',
+    'fi': 'Finnish',
+    'fin': 'Finnish',
+    'el': 'Greek',
+    'gre': 'Greek',
+    'ell': 'Greek',
+    'he': 'Hebrew',
+    'heb': 'Hebrew',
+    'vi': 'Vietnamese',
+    'vie': 'Vietnamese',
+    'th': 'Thai',
+    'tha': 'Thai',
+    'id': 'Indonesian',
+    'ind': 'Indonesian',
+    'ro': 'Romanian',
+    'rum': 'Romanian',
+    'ron': 'Romanian',
+    'hu': 'Hungarian',
+    'hun': 'Hungarian',
+    'cs': 'Czech',
+    'cze': 'Czech',
+    'ces': 'Czech',
+    'uk': 'Ukrainian',
+    'ukr': 'Ukrainian',
+    'tl': 'Filipino',
+    'fil': 'Filipino',
+    'ht': 'Haitian Creole',
+    'hat': 'Haitian Creole',
   };
 
   String _langLabel(String? value) {
@@ -8452,7 +8496,8 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     if (code.isEmpty || code == 'und' || code == 'unknown' || code == 'mis') {
       return 'Unknown';
     }
-    final known = _languageNames[code] ??
+    final known =
+        _languageNames[code] ??
         _languageNames[code.split(RegExp(r'[-_]')).first];
     if (known != null) return known;
     // Some files already spell it out ("English", "english (sdh)").
@@ -9268,7 +9313,10 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       return;
     }
     jellyfin = widget.jellyfinFor?.call(nextStream);
-    await current.open(Media(WebProxy.instance.media(jellyfin?.playUrl ?? nextStream)), play: true);
+    await current.open(
+      Media(WebProxy.instance.media(jellyfin?.playUrl ?? nextStream)),
+      play: true,
+    );
     unawaited(_addJellyfinSubtitles(current, jellyfin));
     resumePositionMs = 0;
     nextEpisodePrompted = false;
@@ -9989,7 +10037,10 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     resumePositionMs = 0;
     _lastManualSeekAtUtc = null;
     _lastManualSeekTargetMs = null;
-    await current.open(Media(WebProxy.instance.media(jellyfin?.playUrl ?? stream)), play: true);
+    await current.open(
+      Media(WebProxy.instance.media(jellyfin?.playUrl ?? stream)),
+      play: true,
+    );
     unawaited(_addJellyfinSubtitles(current, jellyfin));
     if (!mounted) {
       return true;
@@ -11864,9 +11915,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     final activePlayer = player;
     final activeVideo = video;
     final playerPanel =
-        showSeriesEpisodesPanel &&
-            _seriesMode &&
-            _hasSeriesEpisodes
+        showSeriesEpisodesPanel && _seriesMode && _hasSeriesEpisodes
         ? PlayerSidePanel.episodes
         : (showMovieQueuePanel ? PlayerSidePanel.queue : PlayerSidePanel.none);
 
@@ -12047,16 +12096,14 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                             node: _panelFocusNode,
                             child: _buildMovieQueueSidePanel(),
                           ),
-                          episodesPanel:
-                              _seriesMode && _hasSeriesEpisodes
+                          episodesPanel: _seriesMode && _hasSeriesEpisodes
                               ? FocusScope(
                                   node: _panelFocusNode,
                                   child: _buildSeriesEpisodesSidePanel(),
                                 )
                               : null,
                           onPreviousEpisode:
-                              _seriesMode &&
-                                  _hasPreviousSeriesEpisode
+                              _seriesMode && _hasPreviousSeriesEpisode
                               ? () => unawaited(
                                   _openSeriesEpisodeAt(
                                     _seriesEpisodeIndex - 1,
@@ -12064,9 +12111,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                                   ),
                                 )
                               : null,
-                          onNextEpisode:
-                              _seriesMode &&
-                                  _hasNextSeriesEpisode
+                          onNextEpisode: _seriesMode && _hasNextSeriesEpisode
                               ? () => unawaited(
                                   _openSeriesEpisodeAt(
                                     _seriesEpisodeIndex + 1,

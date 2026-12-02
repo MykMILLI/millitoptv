@@ -42,10 +42,22 @@ class _CatalogService extends LiveTvPlaylistService {
       seriesResponse;
 }
 
+class _PerSourceService extends LiveTvPlaylistService {
+  final slow = Completer<List<LiveTvMediaItem>>();
+
+  @override
+  Future<List<LiveTvMediaItem>> loadMovies(LiveTvSource source) =>
+      source.id == 'slow-source' ? slow.future : Future.value([_movie]);
+
+  @override
+  Future<List<LiveTvMediaItem>> loadSeries(LiveTvSource source) =>
+      Future.value(const []);
+}
+
 Future<void> _open(
   WidgetTester tester, {
   required Future<List<LiveTvSource>> Function(int) loadSources,
-  _CatalogService? service,
+  LiveTvPlaylistService? service,
 }) => tester.pumpWidget(
   MaterialApp(
     theme: MillitopThemeController.instance.materialTheme,
@@ -148,6 +160,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(_modal, findsNothing);
     expect(find.text('Test movie'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a slow source does not hide titles that are already loaded', (
+    tester,
+  ) async {
+    const slowSource = LiveTvSource(
+      id: 'slow-source',
+      name: 'Slow library',
+      type: 'm3u',
+      m3uUrl: 'https://example.invalid/slow.m3u',
+    );
+    final service = _PerSourceService();
+    await _open(
+      tester,
+      loadSources: (_) async => [_source, slowSource],
+      service: service,
+    );
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    expect(service.slow.isCompleted, isFalse);
+    expect(_modal, findsNothing);
+    expect(find.text('Test movie'), findsWidgets);
+
+    service.slow.complete(const []);
+    await tester.pumpAndSettle();
+    expect(find.text('Test movie'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 
