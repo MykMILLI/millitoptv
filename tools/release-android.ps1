@@ -59,6 +59,8 @@ if($VerifyDashboard){
   if($js.Contains([string]$receipt.apkName) -and $js.Contains([string]$receipt.sourceName)){$found=$true;break}
  }
  if(-not $found){throw "Deployed dashboard does not list $($receipt.apkName) in Quick downloads yet. Rebuild the dashboard (web deploy) and retry."}
+ $receipt.dashboardVerified=$true
+ Save-ReleaseJson $receiptPath $receipt
  Write-Host "DASHBOARD_QUICK_DOWNLOADS_VERIFIED: $($receipt.apkName) and $($receipt.sourceName)" -ForegroundColor Green
  return
 }
