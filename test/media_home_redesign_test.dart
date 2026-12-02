@@ -151,6 +151,88 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final size in const [Size(1440, 1400), Size(390, 844)]) {
+    testWidgets('title detail shows metadata, collections and more like this '
+        'at $size', (tester) async {
+      await open(tester);
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      final home = find
+          .descendant(
+            of: find.byKey(const ValueKey('media-home')),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      for (
+        var i = 0;
+        i < 20 && find.text('A Christmas Story').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.drag(home, const Offset(0, -300));
+        await tester.pumpAndSettle();
+      }
+      final card = find.text('A Christmas Story').first;
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('media-detail-hero')), findsOneWidget);
+      expect(find.byKey(const ValueKey('media-detail-play')), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('media-detail-meta')))
+            .data,
+        contains('2020'),
+      );
+      final panel = find.byKey(const ValueKey('media-detail-metadata'));
+      await tester.ensureVisible(panel);
+      expect(
+        find.descendant(of: panel, matching: find.text('Comedy')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: panel, matching: find.text('Good library')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('media-detail-collections')),
+          matching: find.text('Christmas & Holiday'),
+        ),
+        findsOneWidget,
+      );
+      final more = find.byKey(const ValueKey('media-detail-more-like-this'));
+      for (var i = 0; i < 20 && more.evaluate().isEmpty; i++) {
+        await tester.drag(
+          find.byKey(const ValueKey('media-detail-metadata')),
+          const Offset(0, -300),
+        );
+        await tester.pumpAndSettle();
+      }
+      await tester.ensureVisible(more);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: more, matching: find.text('Space Trip')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(
+        find.descendant(of: more, matching: find.text('Space Trip')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('media-detail-hero')),
+          matching: find.text('Space Trip'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('Change theme can hide the banner and it stays hidden', (
     tester,
   ) async {

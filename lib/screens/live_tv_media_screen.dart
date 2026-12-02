@@ -3575,7 +3575,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     final relatedTmdb = metadata?.relatedTitles ?? const <String>[];
     final relatedItems = metadata?.relatedItems ?? const <LiveTvRelatedTitle>[];
     final extras = metadata?.extras ?? const <LiveTvMediaExtraLink>[];
-    final year = metadata?.year ?? _yearFromTitle(item.title);
+    final year = metadata?.year ?? item.year ?? _yearFromTitle(item.title);
     final runtime = metadata?.runtimeMinutes;
     final watchedState = await playbackMemory.loadProgress(item.streamUrl);
     final jellyfinItemId = jellyfinItemIdFromUrl(item.streamUrl);
@@ -3588,7 +3588,6 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         ? remoteState!.positionMs
         : int.tryParse(watchedState['positionMs']?.toString() ?? '') ?? 0;
     final editions = _editionsFor(item);
-    final relatedLocal = _relatedLocalTitlesFor(item);
     final quality = _qualityHint(item);
     final audioHint = _audioHint(item);
     final subtitleHint = _subtitleHint(item);
@@ -3618,6 +3617,386 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         ],
       ),
     );
+    final origin = mediaItemOrigins[item];
+    final inCollections = _seasonalCollections
+        .where((collection) => collection.matches(item))
+        .toList();
+    final directors = [
+      for (final credit in crewCredits)
+        if ((credit.role ?? '').toLowerCase().contains('director')) credit.name,
+    ];
+    final allGenres = genres.isNotEmpty ? genres : item.genres;
+    final moreLikeThis = _moreLikeThis(item, allGenres);
+    final contentRating = metadata?.contentRating?.trim();
+    final metaLine = [
+      ?year?.toString(),
+      if (contentRating != null && contentRating.isNotEmpty) contentRating,
+      if (runtime != null) _runtimeLabel(runtime),
+      if (item.series) 'Series',
+      if (quality != 'Adaptive / source-defined') quality,
+      if (watched) 'Watched',
+    ].join(' · ');
+    final relatedElsewhere = [
+      for (final entry in relatedItems)
+        if (!moreLikeThis.any(
+          (local) => local.title.toLowerCase() == entry.title.toLowerCase(),
+        ))
+          entry.year == null ? entry.title : '${entry.title} (${entry.year})',
+      for (final title in relatedTmdb)
+        if (!moreLikeThis.any(
+          (local) => local.title.toLowerCase() == title.toLowerCase(),
+        ))
+          title,
+    ].toSet().toList();
+    final added = item.addedAt;
+    final sourceLine = [
+      ?origin?.sourceName,
+      if (added != null)
+        'Added ${added.year}-${_two(added.month)}-${_two(added.day)}',
+    ].join(' · ');
+
+    void close(BuildContext ctx, Future<void> Function() then) {
+      Navigator.pop(ctx);
+      unawaited(then());
+    }
+
+    Widget fallbackArt(double width, double height) => Container(
+      width: width,
+      height: height,
+      color: context.millitopTheme.panelColor,
+      alignment: Alignment.center,
+      child: const Icon(Icons.movie, size: 44),
+    );
+
+    Widget hero(BuildContext ctx, bool narrow) {
+      final primaryLabel = item.series
+          ? 'Browse episodes'
+          : resumeMs > 15000
+          ? 'Resume'
+          : 'Play';
+      return ClipRRect(
+        key: const ValueKey('media-detail-hero'),
+        borderRadius: BorderRadius.circular(24),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: backdrop != null && backdrop.trim().isNotEmpty
+                  ? Image.network(
+                      backdrop,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) =>
+                          ColoredBox(color: context.millitopTheme.panelColor),
+                    )
+                  : DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            context.millitopTheme.accentColor.withAlpha(90),
+                            context.millitopTheme.panelColor,
+                          ],
+                        ),
+                      ),
+                    ),
+            ),
+            const Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0x33000000), Color(0xE6000000)],
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                narrow ? 18 : 28,
+                narrow ? 96 : 150,
+                narrow ? 18 : 28,
+                narrow ? 18 : 24,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (!narrow) ...[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: poster == null || poster.trim().isEmpty
+                          ? fallbackArt(140, 210)
+                          : Image.network(
+                              poster,
+                              width: 140,
+                              height: 210,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) =>
+                                  fallbackArt(140, 210),
+                            ),
+                    ),
+                    const SizedBox(width: 20),
+                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.title,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: narrow ? 26 : 36,
+                            fontWeight: FontWeight.w800,
+                            height: 1.1,
+                          ),
+                        ),
+                        if (metaLine.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            metaLine,
+                            key: const ValueKey('media-detail-meta'),
+                            style: const TextStyle(
+                              color: Color(0xD9FFFFFF),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            FilledButton.icon(
+                              key: const ValueKey('media-detail-play'),
+                              onPressed: () => close(
+                                ctx,
+                                () => item.series
+                                    ? _openSeries(item)
+                                    : _openMovie(item),
+                              ),
+                              icon: Icon(
+                                item.series
+                                    ? Icons.list_alt_outlined
+                                    : Icons.play_arrow,
+                              ),
+                              label: Text(primaryLabel),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () => close(
+                                ctx,
+                                () => _toggleFavorite(libraryItem),
+                              ),
+                              icon: Icon(watchlisted ? Icons.check : Icons.add),
+                              label: Text(
+                                watchlisted ? 'In my list' : 'My list',
+                              ),
+                            ),
+                            if (trailerUrl != null && trailerUrl.isNotEmpty)
+                              OutlinedButton.icon(
+                                onPressed: () => FirefoxBrowser.open(
+                                  context,
+                                  profileId: widget.profileId,
+                                  url: trailerUrl,
+                                ),
+                                icon: const Icon(Icons.ondemand_video),
+                                label: const Text('Trailer'),
+                              ),
+                            if (!item.series && resumeMs > 15000)
+                              OutlinedButton.icon(
+                                onPressed: () => close(ctx, () async {
+                                  if (jellyfinItemId != null) {
+                                    jellyfinUserData[jellyfinItemId] =
+                                        const JellyfinUserData();
+                                  }
+                                  await playbackMemory.saveProgress(
+                                    item.streamUrl,
+                                    positionMs: 0,
+                                    durationMs: 0,
+                                    complete: false,
+                                  );
+                                  await _openMovie(item);
+                                }),
+                                icon: const Icon(Icons.replay),
+                                label: const Text('Restart'),
+                              ),
+                            if (!item.series)
+                              OutlinedButton.icon(
+                                key: const ValueKey('media-mark-watched'),
+                                onPressed: () => close(
+                                  ctx,
+                                  () => _setWatched(item, played: !watched),
+                                ),
+                                icon: Icon(
+                                  watched ? Icons.remove_done : Icons.done_all,
+                                ),
+                                label: Text(
+                                  watched ? 'Mark unwatched' : 'Mark watched',
+                                ),
+                              ),
+                            PopupMenuButton<String>(
+                              key: const ValueKey('media-detail-more'),
+                              tooltip: 'More actions',
+                              onSelected: (value) {
+                                if (value == 'playlist') {
+                                  close(ctx, () => _addToPlaylist(libraryItem));
+                                } else if (value == 'identify') {
+                                  close(
+                                    ctx,
+                                    () => _identifyLibraryItemWithTmdb(
+                                      libraryItem,
+                                      reference: item,
+                                    ),
+                                  );
+                                }
+                              },
+                              itemBuilder: (_) => const [
+                                PopupMenuItem(
+                                  value: 'playlist',
+                                  child: Text('Add to playlist'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'identify',
+                                  child: Text('Identify (fix metadata)'),
+                                ),
+                              ],
+                              child: const Padding(
+                                padding: EdgeInsets.all(10),
+                                child: Icon(
+                                  Icons.more_horiz,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget infoRow(String label, String value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 96,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: _LiveTvMediaPaint.onSurface70,
+                fontWeight: FontWeight.w600,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          Expanded(child: Text(value, style: const TextStyle(fontSize: 14))),
+        ],
+      ),
+    );
+
+    Widget metadataPanel() => Container(
+      key: const ValueKey('media-detail-metadata'),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: context.millitopTheme.panelColor.withAlpha(150),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: context.millitopTheme.panelBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (directors.isNotEmpty)
+            infoRow(
+              directors.length > 1 ? 'Directors' : 'Director',
+              directors.take(3).join(' · '),
+            )
+          else if (crew.isNotEmpty)
+            infoRow('Crew', crew.take(3).join(' · ')),
+          if (cast.isNotEmpty) infoRow('Cast', cast.take(4).join(' · ')),
+          if (allGenres.isNotEmpty) infoRow('Genres', allGenres.join(' · ')),
+          infoRow('Audio', audioHint),
+          infoRow('Subtitles', subtitleHint),
+          infoRow('Quality', quality),
+          if (runtime != null) infoRow('Runtime', _runtimeLabel(runtime)),
+          if (sourceLine.isNotEmpty) infoRow('Source', sourceLine),
+        ],
+      ),
+    );
+
+    Widget moreLikeThisRow(BuildContext ctx) => Column(
+      key: const ValueKey('media-detail-more-like-this'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'More like this',
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 250,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: moreLikeThis.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 14),
+            itemBuilder: (_, index) {
+              final entry = moreLikeThis[index];
+              final art = entry.posterUrl ?? entry.backdropUrl;
+              return SizedBox(
+                width: 130,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => close(ctx, () => _showMediaDetails(entry)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: art == null || art.trim().isEmpty
+                            ? fallbackArt(130, 195)
+                            : Image.network(
+                                art,
+                                width: 130,
+                                height: 195,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) =>
+                                    fallbackArt(130, 195),
+                              ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        entry.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      Text(
+                        [
+                          ?entry.year?.toString(),
+                          if (entry.genres.isNotEmpty) entry.genres.first,
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: _LiveTvMediaPaint.onSurface70,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+
+    var synopsisExpanded = false;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -3625,469 +4004,262 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         child: Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1120),
+            constraints: const BoxConstraints(maxWidth: 1180),
             child: SizedBox(
-              height: MediaQuery.of(ctx).size.height * .9,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
-                children: [
-                  if (backdrop != null && backdrop.trim().isNotEmpty)
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Image.network(
-                        backdrop,
-                        height: 260,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                      ),
-                    ),
-                  const SizedBox(height: 16),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: poster == null || poster.trim().isEmpty
-                            ? Container(
-                                width: 170,
-                                height: 240,
-                                color: context.millitopTheme.panelColor,
-                                alignment: Alignment.center,
-                                child: const Icon(Icons.movie, size: 52),
-                              )
-                            : Image.network(
-                                poster,
-                                width: 170,
-                                height: 240,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                  width: 170,
-                                  height: 240,
-                                  color: context.millitopTheme.panelColor,
-                                  alignment: Alignment.center,
-                                  child: const Icon(Icons.movie, size: 52),
-                                ),
-                              ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              year == null
-                                  ? item.title
-                                  : '${item.title} ($year)',
-                              style: const TextStyle(
-                                fontSize: 34,
-                                fontWeight: FontWeight.w700,
-                              ),
+              height: MediaQuery.of(ctx).size.height * .92,
+              child: LayoutBuilder(
+                builder: (ctx, box) {
+                  final narrow = box.maxWidth < 820;
+                  final overview = StatefulBuilder(
+                    builder: (ctx, setSheetState) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          description,
+                          maxLines: synopsisExpanded ? null : 3,
+                          overflow: synopsisExpanded
+                              ? TextOverflow.visible
+                              : TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: _LiveTvMediaPaint.onSurface70,
+                            height: 1.5,
+                            fontSize: 16,
+                          ),
+                        ),
+                        if (description.length > 180)
+                          TextButton(
+                            onPressed: () => setSheetState(
+                              () => synopsisExpanded = !synopsisExpanded,
                             ),
-                            if (item.group?.trim().isNotEmpty == true)
+                            child: Text(synopsisExpanded ? 'Less' : 'More'),
+                          ),
+                        if (inCollections.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Wrap(
+                            key: const ValueKey('media-detail-collections'),
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
                               Text(
-                                item.group!,
+                                'In collections',
                                 style: TextStyle(
                                   color: _LiveTvMediaPaint.onSurface70,
-                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            const SizedBox(height: 14),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                FilledButton.icon(
-                                  onPressed: () {
-                                    Navigator.pop(ctx);
-                                    unawaited(
-                                      item.series
-                                          ? _openSeries(item)
-                                          : _openMovie(item),
-                                    );
-                                  },
-                                  icon: Icon(
-                                    item.series
-                                        ? Icons.list_alt_outlined
-                                        : Icons.play_arrow,
-                                  ),
+                              for (final collection in inCollections)
+                                ActionChip(
+                                  avatar: Icon(collection.icon, size: 16),
                                   label: Text(
-                                    item.series
-                                        ? 'Browse Episodes'
-                                        : 'Play Now',
+                                    SeasonalThemes.lookFor(
+                                      collection.id,
+                                      label: collection.label,
+                                    ).title,
                                   ),
-                                ),
-                                OutlinedButton.icon(
                                   onPressed: () {
                                     Navigator.pop(ctx);
-                                    unawaited(_toggleFavorite(libraryItem));
+                                    _openSeasonal(collection);
                                   },
-                                  icon: Icon(
-                                    watchlisted
-                                        ? Icons.favorite
-                                        : Icons.favorite_border,
-                                  ),
-                                  label: Text(
-                                    watchlisted ? 'In Watchlist' : 'Watchlist',
-                                  ),
                                 ),
-                                OutlinedButton.icon(
-                                  onPressed: () {
-                                    Navigator.pop(ctx);
-                                    unawaited(_addToPlaylist(libraryItem));
-                                  },
-                                  icon: const Icon(Icons.playlist_add),
-                                  label: const Text('Add to Playlist'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () {
-                                    Navigator.pop(ctx);
-                                    unawaited(
-                                      _identifyLibraryItemWithTmdb(
-                                        libraryItem,
-                                        reference: item,
-                                      ),
-                                    );
-                                  },
-                                  icon: const Icon(
-                                    Icons.manage_search_outlined,
-                                  ),
-                                  label: const Text('Identify'),
-                                ),
-                                if (!item.series && resumeMs > 15000)
-                                  OutlinedButton.icon(
-                                    onPressed: () {
-                                      Navigator.pop(ctx);
-                                      if (jellyfinItemId != null) {
-                                        jellyfinUserData[jellyfinItemId] =
-                                            const JellyfinUserData();
-                                      }
-                                      unawaited(
-                                        playbackMemory
-                                            .saveProgress(
-                                              item.streamUrl,
-                                              positionMs: 0,
-                                              durationMs: 0,
-                                              complete: false,
-                                            )
-                                            .then((_) => _openMovie(item)),
-                                      );
-                                    },
-                                    icon: const Icon(Icons.replay),
-                                    label: const Text('Restart'),
-                                  ),
-                                if (!item.series && resumeMs > 15000)
-                                  OutlinedButton.icon(
-                                    onPressed: () {
-                                      Navigator.pop(ctx);
-                                      unawaited(_openMovie(item));
-                                    },
-                                    icon: const Icon(Icons.play_arrow),
-                                    label: const Text('Resume'),
-                                  ),
-                                if (!item.series)
-                                  OutlinedButton.icon(
-                                    key: const ValueKey('media-mark-watched'),
-                                    onPressed: () {
-                                      Navigator.pop(ctx);
-                                      unawaited(
-                                        _setWatched(item, played: !watched),
-                                      );
-                                    },
-                                    icon: Icon(
-                                      watched
-                                          ? Icons.remove_done
-                                          : Icons.done_all,
-                                    ),
-                                    label: Text(
-                                      watched
-                                          ? 'Mark unwatched'
-                                          : 'Mark watched',
-                                    ),
-                                  ),
-                                if (trailerUrl != null && trailerUrl.isNotEmpty)
-                                  TextButton.icon(
-                                    onPressed: () => FirefoxBrowser.open(
-                                      context,
-                                      profileId: widget.profileId,
-                                      url: trailerUrl,
-                                    ),
-                                    icon: const Icon(Icons.ondemand_video),
-                                    label: const Text('Watch Trailer'),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                if (runtime != null)
-                                  Chip(label: Text('Runtime ${runtime}m')),
-                                Chip(
-                                  label: Text(
-                                    watched ? 'Watched' : 'Not watched',
-                                  ),
-                                ),
-                                Chip(label: Text('Quality $quality')),
-                                if (metadata?.contentRating != null)
-                                  Chip(
-                                    label: Text(
-                                      '${metadata!.ratingSystem ?? 'Rating'} ${metadata.contentRating}',
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  section('Synopsis', [
-                    Text(
-                      description,
-                      style: TextStyle(
-                        color: _LiveTvMediaPaint.onSurface70,
-                        height: 1.45,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ]),
-                  section('Playback capabilities', [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        Chip(label: Text('Audio: $audioHint')),
-                        Chip(label: Text('Subtitles: $subtitleHint')),
-                      ],
-                    ),
-                  ]),
-                  if (genres.isNotEmpty) ...[
-                    section('Genres', [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: genres
-                            .map((value) => Chip(label: Text(value)))
-                            .toList(),
-                      ),
-                    ]),
-                  ],
-                  if (advisories.isNotEmpty) ...[
-                    section(
-                      'Content advisories',
-                      advisories
-                          .map(
-                            (value) => Padding(
-                              padding: const EdgeInsets.only(bottom: 6),
-                              child: Text(
-                                '• $value',
-                                style: const TextStyle(fontSize: 15),
-                              ),
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  ],
-                  if (cast.isNotEmpty) ...[
-                    section('Cast', [
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: (castCredits.isNotEmpty
-                            ? castCredits
-                                  .map(
-                                    (entry) => SizedBox(
-                                      width: 128,
-                                      child: Column(
-                                        children: [
-                                          CircleAvatar(
-                                            radius: 28,
-                                            backgroundImage:
-                                                entry.photoUrl
-                                                        ?.trim()
-                                                        .isNotEmpty ==
-                                                    true
-                                                ? NetworkImage(entry.photoUrl!)
-                                                : null,
-                                            child:
-                                                entry.photoUrl
-                                                        ?.trim()
-                                                        .isNotEmpty ==
-                                                    true
-                                                ? null
-                                                : const Icon(Icons.person),
-                                          ),
-                                          const SizedBox(height: 6),
-                                          Text(
-                                            entry.name,
-                                            textAlign: TextAlign.center,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          if (entry.role?.trim().isNotEmpty ==
-                                              true)
-                                            Text(
-                                              entry.role!,
-                                              textAlign: TextAlign.center,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: Theme.of(
-                                                ctx,
-                                              ).textTheme.bodySmall,
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  )
-                                  .toList()
-                            : cast
-                                  .map((name) => Chip(label: Text(name)))
-                                  .toList()),
-                      ),
-                    ]),
-                  ],
-                  if (crew.isNotEmpty) ...[
-                    section('Crew', [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: crewCredits.isNotEmpty
-                            ? crewCredits
-                                  .map(
-                                    (entry) => Chip(
-                                      label: Text(
-                                        entry.role?.trim().isNotEmpty == true
-                                            ? '${entry.name} (${entry.role})'
-                                            : entry.name,
-                                      ),
-                                      avatar:
-                                          entry.photoUrl?.trim().isNotEmpty ==
-                                              true
-                                          ? CircleAvatar(
-                                              backgroundImage: NetworkImage(
-                                                entry.photoUrl!,
-                                              ),
-                                            )
-                                          : null,
-                                    ),
-                                  )
-                                  .toList()
-                            : crew
-                                  .map((name) => Chip(label: Text(name)))
-                                  .toList(),
-                      ),
-                    ]),
-                  ],
-                  if (editions.length > 1) ...[
-                    section('Play from', [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: editions.map((entry) {
-                          final origin = mediaItemOrigins[entry];
-                          final badge = origin == null
-                              ? null
-                              : _sourceBadge(origin.sourceId);
-                          return ActionChip(
-                            key: ValueKey('media-play-from-${entry.id}'),
-                            avatar: CircleAvatar(
-                              backgroundColor:
-                                  badge?.color ?? _LiveTvMediaPaint.accent,
-                              radius: 8,
-                            ),
-                            label: Text(
-                              [
-                                entry.title,
-                                ?origin?.sourceName,
-                                if (identical(entry, item)) 'this copy',
-                              ].join(' · '),
-                            ),
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              unawaited(_openMovie(entry));
-                            },
-                          );
-                        }).toList(),
-                      ),
-                    ]),
-                  ],
-                  if (extras.isNotEmpty) ...[
-                    section('Extras', [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: extras
-                            .map(
-                              (entry) => ActionChip(
-                                label: Text(entry.label),
-                                onPressed: () => FirefoxBrowser.open(
-                                  context,
-                                  profileId: widget.profileId,
-                                  url: entry.url,
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                    ]),
-                  ],
-                  if (relatedTmdb.isNotEmpty || relatedLocal.isNotEmpty) ...[
-                    section('Related titles', [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          ...relatedLocal.map(
-                            (entry) => ActionChip(
-                              label: Text(entry.title),
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                unawaited(_showMediaDetails(entry));
-                              },
+                            ],
+                          ),
+                        ],
+                        if (contentRating != null &&
+                            contentRating.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            'Rated $contentRating'
+                            '${metadata?.ratingSystem == null ? '' : ' · ${metadata!.ratingSystem}'}'
+                            '${advisories.isEmpty ? '' : ' · ${advisories.take(3).join(', ')}'}',
+                            style: TextStyle(
+                              color: _LiveTvMediaPaint.onSurface70,
                             ),
                           ),
-                          ...relatedItems
-                              .where(
-                                (entry) => !relatedLocal
-                                    .map((entry) => entry.title.toLowerCase())
-                                    .contains(entry.title.toLowerCase()),
-                              )
-                              .map(
-                                (entry) => Chip(
-                                  avatar:
-                                      entry.posterUrl?.trim().isNotEmpty == true
-                                      ? CircleAvatar(
-                                          backgroundImage: NetworkImage(
-                                            entry.posterUrl!,
-                                          ),
-                                        )
-                                      : null,
-                                  label: Text(
-                                    entry.year == null
-                                        ? entry.title
-                                        : '${entry.title} (${entry.year})',
+                        ],
+                      ],
+                    ),
+                  );
+                  return ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+                    children: [
+                      hero(ctx, narrow),
+                      const SizedBox(height: 20),
+                      if (narrow) ...[
+                        overview,
+                        const SizedBox(height: 16),
+                        metadataPanel(),
+                      ] else
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: overview),
+                            const SizedBox(width: 24),
+                            SizedBox(width: 380, child: metadataPanel()),
+                          ],
+                        ),
+                      if (moreLikeThis.isNotEmpty) ...[
+                        const SizedBox(height: 24),
+                        moreLikeThisRow(ctx),
+                      ],
+                      if (castCredits.isNotEmpty)
+                        section('Cast', [
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              for (final entry in castCredits)
+                                SizedBox(
+                                  width: 120,
+                                  child: Column(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 28,
+                                        backgroundImage:
+                                            entry.photoUrl?.trim().isNotEmpty ==
+                                                true
+                                            ? NetworkImage(entry.photoUrl!)
+                                            : null,
+                                        child:
+                                            entry.photoUrl?.trim().isNotEmpty ==
+                                                true
+                                            ? null
+                                            : const Icon(Icons.person),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        entry.name,
+                                        textAlign: TextAlign.center,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      if (entry.role?.trim().isNotEmpty == true)
+                                        Text(
+                                          entry.role!,
+                                          textAlign: TextAlign.center,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Theme.of(
+                                            ctx,
+                                          ).textTheme.bodySmall,
+                                        ),
+                                    ],
                                   ),
                                 ),
-                              ),
-                          ...relatedTmdb
-                              .where(
-                                (title) => !relatedLocal
-                                    .map((entry) => entry.title.toLowerCase())
-                                    .contains(title.toLowerCase()),
-                              )
-                              .map((title) => Chip(label: Text(title))),
-                        ],
-                      ),
-                    ]),
-                  ],
-                ],
+                            ],
+                          ),
+                        ]),
+                      if (editions.length > 1)
+                        section('Play from', [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: editions.map((entry) {
+                              final entryOrigin = mediaItemOrigins[entry];
+                              final badge = entryOrigin == null
+                                  ? null
+                                  : _sourceBadge(entryOrigin.sourceId);
+                              return ActionChip(
+                                key: ValueKey('media-play-from-${entry.id}'),
+                                avatar: CircleAvatar(
+                                  backgroundColor:
+                                      badge?.color ?? _LiveTvMediaPaint.accent,
+                                  radius: 8,
+                                ),
+                                label: Text(
+                                  [
+                                    entry.title,
+                                    ?entryOrigin?.sourceName,
+                                    if (identical(entry, item)) 'this copy',
+                                  ].join(' · '),
+                                ),
+                                onPressed: () =>
+                                    close(ctx, () => _openMovie(entry)),
+                              );
+                            }).toList(),
+                          ),
+                        ]),
+                      if (extras.isNotEmpty)
+                        section('Extras', [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final entry in extras)
+                                ActionChip(
+                                  label: Text(entry.label),
+                                  onPressed: () => FirefoxBrowser.open(
+                                    context,
+                                    profileId: widget.profileId,
+                                    url: entry.url,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ]),
+                      if (relatedElsewhere.isNotEmpty)
+                        section('Related titles not in your library', [
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final title in relatedElsewhere.take(12))
+                                Chip(label: Text(title)),
+                            ],
+                          ),
+                        ]),
+                    ],
+                  );
+                },
               ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  static String _two(int value) => value.toString().padLeft(2, '0');
+
+  static String _runtimeLabel(int minutes) {
+    if (minutes < 60) {
+      return '${minutes}m';
+    }
+    final rest = minutes % 60;
+    return rest == 0 ? '${minutes ~/ 60}h' : '${minutes ~/ 60}h ${rest}m';
+  }
+
+  /// Titles from the user's own catalog that share this title's library
+  /// group or genres, most shared genres first, unwatched first.
+  List<LiveTvMediaItem> _moreLikeThis(
+    LiveTvMediaItem item,
+    List<String> genres,
+  ) {
+    final seen = <String>{item.id};
+    final result = <LiveTvMediaItem>[
+      for (final entry in _relatedLocalTitlesFor(item))
+        if (seen.add(entry.id)) entry,
+    ];
+    final wanted = {for (final genre in genres) genre.toLowerCase()};
+    if (wanted.isNotEmpty) {
+      int shared(LiveTvMediaItem entry) =>
+          entry.genres.where((g) => wanted.contains(g.toLowerCase())).length;
+      final pool = item.series ? series : movies;
+      final matches =
+          pool
+              .where((entry) => !seen.contains(entry.id) && shared(entry) > 0)
+              .toList()
+            ..sort((a, b) => shared(b).compareTo(shared(a)));
+      for (final entry in _unwatchedFirst(matches)) {
+        if (result.length >= 18) {
+          break;
+        }
+        if (seen.add(entry.id)) {
+          result.add(entry);
+        }
+      }
+    }
+    return result.take(18).toList();
   }
 
   Future<void> _showEpisodeDetails(
