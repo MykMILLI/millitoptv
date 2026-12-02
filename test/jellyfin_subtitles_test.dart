@@ -65,12 +65,15 @@ void main() {
     expect(subtitles, hasLength(2), reason: 'embedded and image subs skipped');
     expect(
       subtitles.first.url,
-      'http://jelly.local:8096/Videos/item1/src1/Subtitles/3/Stream.srt?api_key=tok',
+      'http://jelly.local:8096/Videos/item1/src1/Subtitles/3/Stream.srt?ApiKey=tok&api_key=tok',
     );
     expect(subtitles.first.title, 'English - SRT - External');
     expect(subtitles.first.language, 'eng');
     expect(subtitles.first.isDefault, isTrue);
-    expect(subtitles.last.url, endsWith('/Subtitles/4/Stream.ass?api_key=tok'));
+    expect(
+      subtitles.last.url,
+      endsWith('/Subtitles/4/Stream.ass?ApiKey=tok&api_key=tok'),
+    );
     expect(subtitles.last.title, 'spa');
   });
 }

@@ -67,18 +67,21 @@ class WatchPartyMedia {
     if (uri == null) return url;
     final segments = uri.pathSegments;
     final index = segments.lastIndexOf('stream');
+    final token =
+        uri.queryParameters['ApiKey'] ?? uri.queryParameters['api_key'];
     final isJellyfinStatic =
-        index >= 2 &&
-        segments[index - 2].toLowerCase() == 'videos' &&
-        uri.queryParameters['api_key'] != null;
-    if (!isJellyfinStatic) return url;
+        index >= 2 && segments[index - 2].toLowerCase() == 'videos';
+    if (!isJellyfinStatic || token == null) return url;
     final itemId = segments[index - 1];
     final prefix = segments.sublist(0, index - 2);
     return uri
         .replace(
           pathSegments: [...prefix, 'Videos', itemId, 'master.m3u8'],
           queryParameters: {
-            'api_key': uri.queryParameters['api_key']!,
+            // Newer Jellyfin rejects `api_key` on the HLS endpoint; older
+            // servers only know it.
+            'ApiKey': token,
+            'api_key': token,
             'DeviceId':
                 '${uri.queryParameters['DeviceId'] ?? 'millitop'}-party',
             'MediaSourceId': itemId,

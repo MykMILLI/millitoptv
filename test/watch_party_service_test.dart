@@ -15,6 +15,7 @@ void main() {
     final uri = Uri.parse(url);
     expect(uri.path, '/Videos/abc123/master.m3u8');
     expect(uri.queryParameters['api_key'], 'KEY');
+    expect(uri.queryParameters['ApiKey'], 'KEY');
     expect(uri.queryParameters['VideoCodec'], 'h264');
     expect(uri.queryParameters['MediaSourceId'], 'abc123');
     const other = 'http://example.com/live/1.ts';

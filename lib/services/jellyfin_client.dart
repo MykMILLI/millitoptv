@@ -491,6 +491,15 @@ class JellyfinApi {
     return 'MediaBrowser ${parts.join(', ')}';
   }
 
+  /// The sign-in token for URLs a player opens itself, where no header can
+  /// be sent. Newer servers answer 401 on the HLS endpoint for the legacy
+  /// `api_key` name; older servers only know that name. Sending both plays
+  /// on either.
+  static Map<String, String?> tokenQuery(String? token) => {
+    'ApiKey': token,
+    'api_key': token,
+  };
+
   Uri uri(String path, [Map<String, String?> query = const {}]) {
     final base = Uri.parse(serverUrl);
     final cleaned = <String, String>{
@@ -1013,7 +1022,7 @@ class JellyfinApi {
         JellyfinSubtitle(
           url: uri(
             '/Videos/$itemId/$sourceId/Subtitles/$index/Stream.$extension',
-            {'api_key': accessToken},
+            tokenQuery(accessToken),
           ).toString(),
           title:
               (stream['DisplayTitle'] ??
@@ -1039,7 +1048,7 @@ class JellyfinApi {
         'MediaSourceId': itemId,
         'PlaySessionId': playSessionId,
         'DeviceId': deviceId,
-        'api_key': accessToken,
+        ...tokenQuery(accessToken),
         'VideoCodec': 'h264',
         'AudioCodec': 'aac,mp3',
         'MaxAudioChannels': '2',
@@ -1053,7 +1062,7 @@ class JellyfinApi {
 
   String streamUrl(String itemId) => uri('/Videos/$itemId/stream', {
     'static': 'true',
-    'api_key': accessToken,
+    ...tokenQuery(accessToken),
     'DeviceId': deviceId,
   }).toString();
 

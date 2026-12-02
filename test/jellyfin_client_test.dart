@@ -300,6 +300,17 @@ void main() {
     expect(url, contains('api_key=tok'));
   });
 
+  test('browser HLS URL carries the token under both names', () {
+    // Newer servers answer 401 on master.m3u8 for `api_key` alone, which the
+    // browser reports as a media "Format error".
+    final uri = Uri.parse(
+      _api(_FakeJellyfin()).browserStreamUrl('item0', playSessionId: 'p1'),
+    );
+    expect(uri.path, endsWith('/Videos/item0/master.m3u8'));
+    expect(uri.queryParameters['ApiKey'], 'tok');
+    expect(uri.queryParameters['api_key'], 'tok');
+  });
+
   test('playback reporter sends start, throttled progress, stop', () async {
     final server = _FakeJellyfin();
     final reporter = JellyfinPlaybackReporter(
