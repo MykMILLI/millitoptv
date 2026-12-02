@@ -168,7 +168,12 @@ class _MediaPlayerChromeState extends State<MediaPlayerChrome> {
             tooltip: 'Seek backward ${widget.seekIntervalSeconds}s',
             iconSize: compact ? 32 : 40,
             onPressed: widget.onSeekBack,
-            icon: const Icon(Icons.replay),
+            icon: Icon(switch (widget.seekIntervalSeconds) {
+              5 => Icons.replay_5,
+              10 => Icons.replay_10,
+              30 => Icons.replay_30,
+              _ => Icons.fast_rewind,
+            }),
           ),
           SizedBox(width: compact ? 8 : 24),
           IconButton.filled(
@@ -183,7 +188,12 @@ class _MediaPlayerChromeState extends State<MediaPlayerChrome> {
             tooltip: 'Seek forward ${widget.seekIntervalSeconds}s',
             iconSize: compact ? 32 : 40,
             onPressed: widget.onSeekForward,
-            icon: const Icon(Icons.forward),
+            icon: Icon(switch (widget.seekIntervalSeconds) {
+              5 => Icons.forward_5,
+              10 => Icons.forward_10,
+              30 => Icons.forward_30,
+              _ => Icons.fast_forward,
+            }),
           ),
           SizedBox(width: compact ? 4 : 16),
           if (hasEpisodes)

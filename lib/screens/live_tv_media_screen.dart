@@ -3596,14 +3596,15 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       libraryItem.mediaType,
       libraryItem.mediaId,
     );
+    final tokens = context.millitopTheme;
     Widget section(String title, List<Widget> children) => Container(
       width: double.infinity,
       margin: const EdgeInsets.only(top: 16),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: context.millitopTheme.panelColor.withAlpha(130),
-        borderRadius: BorderRadius.circular(context.millitopTheme.cardRadius),
-        border: Border.all(color: context.millitopTheme.panelBorder),
+        color: tokens.panelColor.withAlpha(130),
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
+        border: Border.all(color: tokens.panelBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -3625,7 +3626,10 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       for (final credit in crewCredits)
         if ((credit.role ?? '').toLowerCase().contains('director')) credit.name,
     ];
-    final allGenres = genres.isNotEmpty ? genres : item.genres;
+    final allGenres = <String>{
+      for (final genre in genres.isNotEmpty ? genres : item.genres)
+        if (genre.trim().isNotEmpty) genre.trim(),
+    }.toList();
     final moreLikeThis = _moreLikeThis(item, allGenres);
     final contentRating = metadata?.contentRating?.trim();
     final metaLine = [
@@ -3663,7 +3667,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     Widget fallbackArt(double width, double height) => Container(
       width: width,
       height: height,
-      color: context.millitopTheme.panelColor,
+      color: tokens.panelColor,
       alignment: Alignment.center,
       child: const Icon(Icons.movie, size: 44),
     );
@@ -3685,14 +3689,14 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                       backdrop,
                       fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) =>
-                          ColoredBox(color: context.millitopTheme.panelColor),
+                          ColoredBox(color: tokens.panelColor),
                     )
                   : DecoratedBox(
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           colors: [
-                            context.millitopTheme.accentColor.withAlpha(90),
-                            context.millitopTheme.panelColor,
+                            tokens.accentColor.withAlpha(90),
+                            tokens.panelColor,
                           ],
                         ),
                       ),
@@ -3903,9 +3907,9 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       key: const ValueKey('media-detail-metadata'),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: context.millitopTheme.panelColor.withAlpha(150),
+        color: tokens.panelColor.withAlpha(150),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: context.millitopTheme.panelBorder),
+        border: Border.all(color: tokens.panelBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -4000,6 +4004,9 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      // Material's default caps sheets at 640 px, which would force the
+      // stacked phone layout on desktop.
+      constraints: const BoxConstraints(maxWidth: 1180),
       builder: (ctx) => SafeArea(
         child: Align(
           alignment: Alignment.topCenter,
