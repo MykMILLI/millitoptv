@@ -31,6 +31,19 @@ Run `tools\test-release-source.ps1` to verify archive/fingerprint behavior.
 The Windows fingerprint covers Android and local `third_party` source as well.
 Do not modify source or build Android concurrently while the Windows pipeline runs.
 
+### Paired release commands (in this order)
+
+    .\tools\release-android.ps1                                   # APK + source ZIP, published and hash-verified, added to Quick downloads
+    .\release.cmd                                                  # Windows installer; must report the same build number
+    .\tools\web-deploy\build-and-deploy-web.ps1                    # web app; rebuilds the dashboard so the new Quick downloads card goes live
+    .\tools\release-android.ps1 -VerifyDashboard                   # confirms the deployed dashboard lists the APK and source ZIP
+
+`release-android.ps1` picks the next build the same way `release.cmd` does (registry plus
+local journals), builds the universal APK with the existing development key and refuses to
+publish if the signer differs from `androidSignerSha256` in `release.config.json` (the
+certificate existing installs were signed with). Published files are immutable: an existing
+file with different contents stops the run. Its receipt is `.release\android\latest-android.json`.
+
 ## Dashboard credential setup (explicit, once)
 From the project root:
 

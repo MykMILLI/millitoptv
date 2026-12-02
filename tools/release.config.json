@@ -6,5 +6,6 @@
     "innoCompiler":  "C:\\Users\\Mavae\\AppData\\Local\\Programs\\Inno Setup 6\\ISCC.exe",
     "vcRedist":  "installer/prerequisites/VC_redist.x64.exe",
     "webView2Installer":  "installer/prerequisites/MicrosoftEdgeWebView2RuntimeInstallerX64.exe",
-    "sqliteDll":  "installer/prerequisites/sqlite3.dll"
+    "sqliteDll":  "installer/prerequisites/sqlite3.dll",
+    "androidSignerSha256":  "ef800f70cf51ab4219dccd2e88dbbdc81377158b10b8d942390e6687d060c56f"
 }
