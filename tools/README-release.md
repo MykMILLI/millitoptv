@@ -33,6 +33,12 @@ Do not modify source or build Android concurrently while the Windows pipeline ru
 
 ### Paired release commands (in this order)
 
+One command does all of it (stops at the first failure, resumable by rerunning):
+
+    .\ship.cmd                       # or .\ship.cmd -Version 2.2.0 ; -SkipWeb to leave the web app alone
+
+which runs:
+
     .\tools\release-android.ps1                                   # APK + source ZIP, published and hash-verified, added to Quick downloads
     .\release.cmd                                                  # Windows installer; must report the same build number
     .\tools\web-deploy\build-and-deploy-web.ps1                    # web app; rebuilds the dashboard so the new Quick downloads card goes live

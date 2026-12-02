@@ -69,16 +69,40 @@ if($VerifyDashboard){
 if(-not $Version){$Version=[string]$config.version}
 if($Version -notmatch '^\d+\.\d+\.\d+$'){throw 'Expected a version such as 2.1.0.'}
 if($Build -le 0){
- $credential=Import-Clixml -LiteralPath (Get-ReleaseCredentialPath $origin)
- $session=Connect-ReleaseDashboard $origin $credential
- $rows=@(Get-RegisteredReleases $origin $session.Token)
- $credential=$null;$session=$null
- $local=@()
- foreach($dir in Get-ChildItem (Join-Path $project '.release\runs') -Directory -ErrorAction SilentlyContinue){
-  $p=Join-Path $dir.FullName 'state.json'
-  if(Test-Path $p){$local+=Read-ReleaseJson $p}
+ $runs=Join-Path $project '.release\runs'
+ $activePath=Join-Path $project '.release\active.json'
+ $pending=$null
+ if(Test-Path $activePath){
+  $activeRun=Join-Path $runs ([string](Read-ReleaseJson $activePath).run)
+  $activeState=Join-Path $activeRun 'state.json'
+  if(Test-Path $activeState){
+   $s=Read-ReleaseJson $activeState
+   if(-not $s.completed){$pending=$s}
+  }
  }
- $Build=Get-NextReleaseBuild $rows $local ([int]$config.minimumBuild)
+ if($pending){
+  # release.cmd will resume this unfinished Windows run, so Android must match it.
+  $Build=[int]$pending.build
+  if($Version -cne [string]$pending.version){throw "Unfinished Windows run is $($pending.version)+$($pending.build); rerun with -Version $($pending.version) or start it fresh with release.cmd -NewRelease."}
+ }else{
+  $credential=Import-Clixml -LiteralPath (Get-ReleaseCredentialPath $origin)
+  $session=Connect-ReleaseDashboard $origin $credential
+  $rows=@(Get-RegisteredReleases $origin $session.Token)
+  $credential=$null;$session=$null
+  $local=@()
+  foreach($dir in Get-ChildItem $runs -Directory -ErrorAction SilentlyContinue){
+   $p=Join-Path $dir.FullName 'state.json'
+   if(Test-Path $p){$local+=Read-ReleaseJson $p}
+  }
+  $Build=Get-NextReleaseBuild $rows $local ([int]$config.minimumBuild)
+ }
+ if(Test-Path $receiptPath){
+  $previous=Read-ReleaseJson $receiptPath
+  if([int]$previous.build -eq $Build -and [string]$previous.version -ceq $Version){
+   Write-Host "ANDROID_ALREADY_PUBLISHED: $Version+$Build ($($previous.apkName)); Windows has not used this build yet, so it is reused." -ForegroundColor Green
+   return
+  }
+ }
 }
 Write-Host "ANDROID RELEASE: $Version+$Build" -ForegroundColor Cyan
 
