@@ -20,6 +20,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 import '../library/managed_stream_url.dart';
 import '../services/web_play_errors.dart';
+import '../services/native_play_errors.dart';
 import '../library/seasonal_themes.dart';
 import '../widgets/redesign/catalog_status.dart';
 import '../widgets/redesign/genre_shuffle_chips.dart';
@@ -8050,8 +8051,21 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   int? resumePositionMs;
   bool showingResumePrompt = false;
 
-  /// Web only: where playback starts, decided before opening (see _initialize).
-  int? _webStartMs;
+  /// Where playback starts, decided by the Resume/Restart prompt before the
+  /// stream opens (see _initialize). Null until asked.
+  int? _chosenStartMs;
+
+  /// Messages on the player's error stream that were not failures by
+  /// themselves; a stall soon after one means the stream needs reopening.
+  DateTime? _lastTransientErrorAtUtc;
+  Duration _watchdogPosition = Duration.zero;
+  int _watchdogStalledTicks = 0;
+
+  /// Reopens of the current title. Unlike [recoveryAttempts] this is never
+  /// reset, so a stream that keeps failing cannot restart for ever.
+  int _totalRecoveries = 0;
+  bool _recoveryGuardEngaged = false;
+  Duration _recoveredAt = Duration.zero;
   bool creditsVisible = false;
   bool playNextPromptVisible = false;
   bool playNextPromptDismissed = false;
@@ -8374,7 +8388,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     if (state == AppLifecycleState.resumed) {
       unawaited(WakelockPlus.enable());
       if (error.isNotEmpty) {
-        unawaited(_attemptStreamRecovery());
+        unawaited(_attemptStreamRecovery(reason: 'app_resumed', byListener: true));
       }
       return;
     }
@@ -8389,12 +8403,20 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     bool playImmediately = true,
     _ActivePlaybackMedia? media,
     JellyfinPlaybackReporter? reporter,
+    Duration? startAt,
   }) async {
     final targetMedia = media ?? _activeMedia;
     final targetReporter = reporter ?? jellyfin;
     final candidates = targetReporter != null
         ? <String>[targetReporter.playUrl]
         : <String>[...targetMedia.streamUrlCandidates, targetMedia.streamUrl];
+    // The native player starts at the wanted point as part of opening, so
+    // there is no separate seek that a reopen could undo. Browsers load
+    // first and are moved afterwards by the caller.
+    final nativeStart =
+        !kIsWeb && startAt != null && startAt > const Duration(seconds: 1)
+        ? startAt
+        : null;
     Object? lastError;
     StackTrace? lastStack;
     final watch = Stopwatch()..start();
@@ -8411,7 +8433,10 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
           title: targetMedia.title,
           url: mediaUrl,
         );
-        await created.open(Media(mediaUrl), play: playImmediately);
+        await created.open(
+          Media(mediaUrl, start: nativeStart),
+          play: playImmediately,
+        );
         lastError = null;
         openedUrl = candidate;
         unawaited(_addJellyfinSubtitles(created, targetReporter));
@@ -8424,6 +8449,8 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
             'compatible': compatibleMode,
             'jellyfin': targetReporter != null,
             'ms': watch.elapsedMilliseconds,
+            'startAtMs': startAt?.inMilliseconds ?? 0,
+            'recoveries': _totalRecoveries,
           },
         );
         break;
@@ -8537,19 +8564,29 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       if (remoteResume > 0) {
         resumePositionMs = remoteResume;
       }
-      var needsResumeChoice = _needsResumeChoice();
-      if (kIsWeb && needsResumeChoice) {
-        // Browsers only start playback in direct response to a tap. Ask
-        // Resume/Restart before opening, then open playing right away and
-        // jump to the saved point once loaded, instead of opening paused and
-        // calling play() long after the tap (which browsers block).
-        _webStartMs ??= await _askResumeChoice(resumePositionMs!) == 'restart'
-            ? 0
-            : resumePositionMs;
+      final needsResumeChoice = _needsResumeChoice();
+      if (needsResumeChoice && _chosenStartMs == null) {
+        // Ask Resume/Restart before the stream opens, on every platform.
+        // Browsers only start playback in direct response to a tap, and on
+        // phones a stream opened paused behind the prompt could be reopened
+        // from the beginning, which lost the resume point.
+        final choice = await _askResumeChoice(resumePositionMs!);
+        _chosenStartMs = choice == 'restart' ? 0 : resumePositionMs;
+        AppLog.event(
+          'playback.resume_choice',
+          props: {
+            'title': _activeMedia.title,
+            'choice': choice ?? 'dismissed',
+            'resumeMs': resumePositionMs,
+            'startMs': _chosenStartMs,
+            'jellyfin': jellyfin != null,
+            'jellyfinResumeMs': remoteResume,
+            'localResumeMs': priorPosition ?? 0,
+          },
+        );
         if (!mounted) {
           return;
         }
-        needsResumeChoice = false;
       }
       MediaKit.ensureInitialized();
       final created = Player(
@@ -8707,12 +8744,46 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
               case WebPlayError.failure:
                 break;
             }
+          } else {
+            // The native player reports every error-level log line here.
+            // Most are not failures; reopening the stream for each one
+            // restarted the video every few seconds.
+            switch (classifyNativePlayError(message)) {
+              case NativePlayError.harmless:
+                AppLog.debug(
+                  LogCategory.playback,
+                  'Player notice (not a failure)',
+                  details: {'message': message.toString()},
+                );
+                return;
+              case NativePlayError.transient:
+                _lastTransientErrorAtUtc = DateTime.now().toUtc();
+                AppLog.warn(
+                  LogCategory.playback,
+                  'Player reported a problem it may recover from during '
+                  '"${_activeMedia.title}"',
+                  error: message,
+                  details: {
+                    'positionMs': position.inMilliseconds,
+                    'playing': playing,
+                    'buffering': buffering,
+                    'route': qualityRoute,
+                  },
+                );
+                return;
+              case NativePlayError.fatal:
+                break;
+            }
           }
           AppLog.error(
             LogCategory.playback,
             'Player error during "${_activeMedia.title}"',
             error: message,
-            details: {'route': qualityRoute},
+            details: {
+              'route': qualityRoute,
+              'positionMs': position.inMilliseconds,
+              'recoveries': _totalRecoveries,
+            },
           );
           if (mounted) {
             setState(
@@ -8720,7 +8791,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                   'Playback encountered an error. Attempting recovery with current profile...',
             );
           }
-          unawaited(_attemptStreamRecovery());
+          unawaited(_attemptStreamRecovery(reason: 'player_error'));
         }),
       );
       subscriptions.add(
@@ -8739,8 +8810,15 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
               details: {
                 'positionMs': position.inMilliseconds,
                 'durationMs': duration.inMilliseconds,
+                'recoveries': _totalRecoveries,
               },
             );
+            if (!kIsWeb && position > const Duration(seconds: 5)) {
+              // On mobile data a dropped connection ends the stream. Pick
+              // up from the same point instead of stopping with an error.
+              unawaited(_attemptStreamRecovery(reason: 'ended_early'));
+              return;
+            }
             if (mounted) {
               setState(
                 () => error =
@@ -8752,17 +8830,25 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
           unawaited(_handlePlaybackCompleted());
         }),
       );
+      final startMs = _chosenStartMs ?? 0;
       await _openWithPolicy(
         created,
         compatibleMode: forceCompatiblePlayback,
-        playImmediately: !needsResumeChoice,
+        startAt: Duration(milliseconds: startMs),
       );
-      final webStart = _webStartMs ?? 0;
-      if (kIsWeb && webStart > 0) {
+      if (kIsWeb && startMs > 0) {
         unawaited(() async {
           await _waitUntilLoaded(created);
           if (mounted && identical(player ?? created, created)) {
-            await created.seek(Duration(milliseconds: webStart));
+            await created.seek(Duration(milliseconds: startMs));
+            AppLog.info(
+              LogCategory.playback,
+              'Moved to the resume point for "${_activeMedia.title}"',
+              details: {
+                'startMs': startMs,
+                'durationMs': created.state.duration.inMilliseconds,
+              },
+            );
           }
         }());
       }
@@ -8789,15 +8875,13 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
           return;
         }
         unawaited(_refreshPlaybackEngineStatus(current));
+        _watchForStall(current);
       });
       setState(() {
         player = created;
         video = controller;
       });
       _scheduleControlsAutoHide();
-      if (needsResumeChoice) {
-        unawaited(_offerResumeIfAvailable(startAfterDecision: true));
-      }
     } catch (e) {
       if (!attemptedCompatibleFallback) {
         attemptedCompatibleFallback = true;
@@ -9723,38 +9807,72 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     }
   }
 
-  Future<bool> _offerResumeIfAvailable({
-    bool startAfterDecision = false,
-  }) async {
-    if (showingResumePrompt) {
-      return false;
+  /// Runs every few seconds while a video is open. A stream that has
+  /// stopped moving is reopened at the same point.
+  void _watchForStall(Player current) {
+    if (kIsWeb ||
+        attemptedRecovery ||
+        showingResumePrompt ||
+        _recoveryGuardEngaged) {
+      _watchdogStalledTicks = 0;
+      return;
     }
-    final current = player;
-    if (!mounted || current == null) {
-      return false;
+    final state = current.state;
+    final now = state.position;
+    if (now != _watchdogPosition || !state.playing || state.completed) {
+      if (recoveryAttempts > 0 &&
+          now > _recoveredAt + const Duration(seconds: 30)) {
+        // Half a minute of real playback since the last reopen.
+        recoveryAttempts = 0;
+      }
+      _watchdogPosition = now;
+      _watchdogStalledTicks = 0;
+      return;
     }
-    if (!_needsResumeChoice()) {
-      return false;
+    _watchdogStalledTicks++;
+    final problemAt = _lastTransientErrorAtUtc;
+    final recentProblem =
+        problemAt != null &&
+        DateTime.now().toUtc().difference(problemAt) <
+            const Duration(seconds: 90);
+    // Not buffering and not moving for 12 seconds is a dead stream. Slow
+    // data is normal while buffering, so there only a long stall straight
+    // after the player reported a problem counts.
+    final stalled = state.buffering
+        ? recentProblem && _watchdogStalledTicks >= 8
+        : _watchdogStalledTicks >= 3;
+    if (!stalled) {
+      return;
     }
-    final resumeMs = resumePositionMs!;
-    final action = await _askResumeChoice(resumeMs);
-    if (!mounted || action == null) {
-      return false;
-    }
-    if (action == 'resume') {
-      await _waitUntilLoaded(current);
-      if (!mounted || player != current) return false;
-      await current.seek(Duration(milliseconds: resumeMs));
-    } else {
-      await current.seek(Duration.zero);
-    }
-    if (startAfterDecision) {
-      await current.play();
-    }
-    return true;
+    final stalledSeconds = _watchdogStalledTicks * 4;
+    _watchdogStalledTicks = 0;
+    AppLog.warn(
+      LogCategory.playback,
+      'Playback stalled during "${_activeMedia.title}"',
+      details: {
+        'positionMs': now.inMilliseconds,
+        'durationMs': state.duration.inMilliseconds,
+        'buffering': state.buffering,
+        'stalledSeconds': stalledSeconds,
+        'recentProblem': recentProblem,
+        'route': qualityRoute,
+        'engine': playbackEngineStatus,
+      },
+    );
+    unawaited(
+      _attemptStreamRecovery(
+        reason: state.buffering ? 'stalled_buffering' : 'stalled',
+      ),
+    );
   }
 
-  Future<void> _attemptStreamRecovery() async {
+  /// Reopens the stream at the current position. [byListener] is true when
+  /// the person asked for it (returning to the app), which clears the
+  /// restart-loop guard.
+  Future<void> _attemptStreamRecovery({
+    String reason = 'unknown',
+    bool byListener = false,
+  }) async {
     if (attemptedRecovery) {
       return;
     }
@@ -9762,10 +9880,28 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     if (current == null) {
       return;
     }
+    if (byListener) {
+      recoveryAttempts = 0;
+      _totalRecoveries = 0;
+      _recoveryGuardEngaged = false;
+    }
     attemptedRecovery = true;
     recoveryAttempts += 1;
-    if (recoveryAttempts > 3) {
+    _totalRecoveries += 1;
+    if (recoveryAttempts > 3 || _totalRecoveries > 8) {
       attemptedRecovery = false;
+      _recoveryGuardEngaged = true;
+      AppLog.error(
+        LogCategory.playback,
+        'Automatic recovery stopped for "${_activeMedia.title}"',
+        details: {
+          'reason': reason,
+          'attempts': recoveryAttempts,
+          'totalRecoveries': _totalRecoveries,
+          'positionMs': position.inMilliseconds,
+          'route': qualityRoute,
+        },
+      );
       if (mounted) {
         setState(
           () => error =
@@ -9775,13 +9911,31 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       await _rememberProvenLimitation('Recovery loop guard engaged');
       return;
     }
-    final resumeMs = position.inMilliseconds;
+    final resumeFrom = position;
+    AppLog.warn(
+      LogCategory.playback,
+      'Reopening "${_activeMedia.title}" after a playback problem',
+      details: {
+        'reason': reason,
+        'attempt': recoveryAttempts,
+        'totalRecoveries': _totalRecoveries,
+        'resumeFromMs': resumeFrom.inMilliseconds,
+        'route': qualityRoute,
+      },
+    );
     try {
-      await _openWithPolicy(current, compatibleMode: forceCompatiblePlayback);
-      if (resumeMs > 0) {
-        await current.seek(Duration(milliseconds: resumeMs));
+      await _openWithPolicy(
+        current,
+        compatibleMode: forceCompatiblePlayback,
+        startAt: resumeFrom,
+      );
+      if (kIsWeb && resumeFrom > Duration.zero) {
+        await current.seek(resumeFrom);
       }
-      recoveryAttempts = 0;
+      // [recoveryAttempts] is cleared by the watchdog once playback has
+      // really moved on; clearing it here let a failing stream loop.
+      _recoveredAt = resumeFrom;
+      _watchdogStalledTicks = 0;
       if (mounted) {
         setState(() => error = '');
       } else {
@@ -9793,7 +9947,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
           if (!mounted || player == null) {
             return;
           }
-          await _attemptStreamRecovery();
+          await _attemptStreamRecovery(reason: 'retry_after_failed_reopen');
         });
       }
       if (mounted) {
@@ -9808,7 +9962,6 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       attemptedRecovery = false;
     }
   }
-
   Future<void> _handlePlaybackCompleted({bool force = false}) async {
     await _saveFinalProgress();
     if (_hasMixedSession) {
