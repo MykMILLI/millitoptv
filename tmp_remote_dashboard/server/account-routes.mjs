@@ -76,9 +76,11 @@ export function registerAccountRoutes(app, pool, {
   limiter,
   publicOrigin = 'https://tvadmin.millitop.net',
   homeHubUrl = 'https://hub.millitop.net',
+  driveUrl = 'https://files.millitop.net',
   log = console
 }) {
   const hub = String(homeHubUrl).replace(/\/+$/, '');
+  const drive = String(driveUrl).replace(/\/+$/, '');
   const origin = String(publicOrigin).replace(/\/+$/, '');
   const appUrl = `${origin}/app/`;
   let schemaReady = false;
@@ -465,6 +467,22 @@ export function registerAccountRoutes(app, pool, {
       url: `${hub}/auth/handoff#token_hash=${encodeURIComponent(hash)}&next=${encodeURIComponent(page)}`,
       signedIn: true
     });
+  }));
+
+  // MILLITOP -> Drive: the same one-time link, redeemed by Drive's /login?sso=.
+  app.post('/api/device/drive/handoff', limits.device, wrap(async (req, res) => {
+    const device = await authenticateDevice(req);
+    const page = typeof req.body?.page === 'string' && /^\/[A-Za-z0-9/_-]{0,80}$/.test(req.body.page)
+      ? req.body.page
+      : '/files/';
+    const plain = `${drive}/login?redirect=${encodeURIComponent(page)}`;
+    if (!device.member_id || !device.email) {
+      return res.json({ url: plain, signedIn: false, reason: 'This device is not signed in with an email.' });
+    }
+    const hash = await oneTimeLink(device.email);
+    if (!hash) return res.json({ url: plain, signedIn: false, reason: 'One-time sign-in is not available right now.' });
+    await audit(pool, { deviceId: device.device_id, action: 'drive.handoff', type: 'device', id: device.device_id });
+    res.json({ url: `${drive}/login?sso=${encodeURIComponent(hash)}&redirect=${encodeURIComponent(page)}`, signedIn: true });
   }));
 
   app.post('/api/account/sso', limits.signIn, wrap(async (req, res) => {

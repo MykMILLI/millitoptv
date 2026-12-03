@@ -348,7 +348,8 @@ registerAccountRoutes(app, pool, {
   settings: accountSettings,
   limiter: rateLimit,
   publicOrigin: process.env.PUBLIC_ORIGIN ?? 'https://tvadmin.millitop.net',
-  homeHubUrl: process.env.HOMEHUB_PUBLIC_URL ?? 'https://hub.millitop.net'
+  homeHubUrl: process.env.HOMEHUB_PUBLIC_URL ?? 'https://hub.millitop.net',
+  driveUrl: process.env.DRIVE_PUBLIC_URL ?? 'https://files.millitop.net'
 });
 registerPlaybackDiagnosticsRoutes(app, pool);
 // Mavae's lessons: what the family teaches her, per household (both apps).

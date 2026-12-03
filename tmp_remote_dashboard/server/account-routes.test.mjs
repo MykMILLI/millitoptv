@@ -121,6 +121,7 @@ async function withServer(state, auth, fn, extra = {}) {
     authClient: () => ({ auth: { signInWithPassword: auth, verifyOtp: extra.verifyOtp } }),
     adminClient: () => extra.admin ?? null,
     homeHubUrl: 'https://hub.example',
+    driveUrl: 'https://drive.example',
     mailer: { send: async () => ({ delivered: false, error: 'off' }), configured: async () => false, describe: async () => null },
     settings: { read: async () => ({ value: null }) },
     limiter: () => (req, res, next) => next(),
@@ -227,6 +228,28 @@ test('Go to Home Hub hands over a one-time Supabase link for the signed-in perso
     assert.equal(reply.url, 'https://hub.example/auth/handoff#token_hash=abcdefghijklmnopqrstuvwx&next=%2Fcalendar');
     assert.ok(state.audit.includes('homehub.handoff'));
   }, { admin });
+});
+
+test('Open Drive hands over a one-time Supabase link for the signed-in person', async () => {
+  const state = newState();
+  const admin = { auth: { admin: { generateLink: async ({ email }) => {
+    assert.equal(email, 'ana@x.co');
+    return { data: { properties: { hashed_token: 'abcdefghijklmnopqrstuvwx' } }, error: null };
+  } } } };
+  await withServer(state, async () => ({ data: { user: { id: 'user-1' } }, error: null }), async base => {
+    const { deviceToken } = await (await post(`${base}/api/device/sign-in`, { email: 'ana@x.co', password: 'secret123' })).json();
+    const reply = await (await post(`${base}/api/device/drive/handoff`, { page: '/meetings' }, { authorization: `Bearer ${deviceToken}` })).json();
+    assert.equal(reply.signedIn, true);
+    assert.equal(reply.url, 'https://drive.example/login?sso=abcdefghijklmnopqrstuvwx&redirect=%2Fmeetings');
+    assert.ok(state.audit.includes('drive.handoff'));
+    // Without a one-time link it still opens Drive's sign-in page.
+  }, { admin });
+  await withServer(newState(), async () => ({ data: { user: { id: 'user-1' } }, error: null }), async base => {
+    const { deviceToken } = await (await post(`${base}/api/device/sign-in`, { email: 'ana@x.co', password: 'secret123' })).json();
+    const reply = await (await post(`${base}/api/device/drive/handoff`, { page: '../evil' }, { authorization: `Bearer ${deviceToken}` })).json();
+    assert.equal(reply.signedIn, false);
+    assert.equal(reply.url, 'https://drive.example/login?redirect=%2Ffiles%2F');
+  });
 });
 
 test('a one-time link from Home Hub signs this device in', async () => {
