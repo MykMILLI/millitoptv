@@ -2496,7 +2496,24 @@ class _MusicScreenState extends State<MusicScreen>
       _logSupersededPlay(track, generation, 'before_open');
       return;
     }
-    final activePlayer = await _ensurePlayer();
+    final Player activePlayer;
+    try {
+      activePlayer = await _ensurePlayer();
+    } catch (error) {
+      AppLog.error(
+        LogCategory.playback,
+        'Music player could not be created.',
+        error: error,
+        details: {'profileId': widget.profileId, 'trackId': track.id},
+      );
+      if (mounted && generation == _playGeneration) {
+        setState(() {
+          trackLoading = false;
+          playbackError = error.toString().replaceFirst('Bad state: ', '');
+        });
+      }
+      return;
+    }
     try {
       await activePlayer.open(Media(mediaSource, start: resumeAt));
       if (generation != _playGeneration) {
@@ -2569,6 +2586,17 @@ class _MusicScreenState extends State<MusicScreen>
       });
     } else {
       trackLoading = false;
+    }
+    if (recovering && activePlayer.state.completed) {
+      // Reopened at the very end: the file is simply shorter than its
+      // listed length. The "finished" event arrived while the track was
+      // still loading and was ignored, so move on here.
+      _logPlaybackAnalytics(
+        'music.playback.shorter_than_listed',
+        details: {'trackId': track.id, 'stage': 'after_reopen'},
+      );
+      unawaited(_handleTrackCompleted());
+      return;
     }
     DeviceConnection.instance.setMediaActive('music', true);
     _logPlaybackAnalytics(

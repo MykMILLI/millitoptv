@@ -44,6 +44,19 @@ never plays while driving; that is an Android Auto rule.
 - **Controls**: play/pause, next/previous track (podcasts: +30 s / -15 s), seek,
   steering-wheel and Bluetooth buttons, all working with the phone locked and the app
   closed.
+  - **Play** resumes what is already queued. It never starts new music by itself, so
+    a Play key sent when the car connects, or one meant for another music app, does
+    not start MILLITOP TV. To start from nothing, pick something in the car or say
+    "Hey Google, play MILLITOP TV".
+  - **Stop** pauses and keeps your queue.
+
+## Sharing audio with other apps
+
+MILLITOP TV asks Android for audio focus when music starts, so another player (for
+example Symfonium) pauses instead of playing over it. When another app starts
+playing, MILLITOP TV pauses and stays paused. After a short interruption (a call, a
+navigation prompt) it carries on by itself, unless you paused it yourself. Unplugging
+headphones or losing Bluetooth pauses playback.
 
 ## How it works (for developers)
 
@@ -59,9 +72,11 @@ never plays while driving; that is an Android Auto rule.
   content styles; `carBrowseVersion` (profile / Music sign-in changes) makes the car
   reload its lists. It starts first thing in `main()` because Android Auto may launch
   the app in the background.
+- `lib/services/music_audio_focus.dart` requests and releases Android audio focus
+  and decides what an interruption means (`decideMusicFocusAction`).
 - Setup problems (no profile, not signed in to Music) appear in the car as a readable
   message instead of an empty list.
-- Tests: `test/car_android_auto_test.dart`.
+- Tests: `test/car_android_auto_test.dart`, `test/music_playback_engine_test.dart`.
 
 ## Testing without a car
 
@@ -73,7 +88,9 @@ from the SDK Manager, enable Android Auto developer settings on the phone, choos
 ## Known limits
 
 - Playing from the car while the Music screen is open on the phone goes through the
-  Music screen; opening the Music screen while the car is already playing hands
-  playback to the screen (the car's track stops).
+  Music screen. Opening the Music screen while the car is already playing carries on
+  with the same song and queue.
+- With the Music screen closed, the queue advances in order; shuffle and repeat apply
+  again once the Music screen is open.
 - Android Auto shows artwork from your music server; if the server is not reachable
   from the phone, items show without artwork.
