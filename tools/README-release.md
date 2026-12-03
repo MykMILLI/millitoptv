@@ -41,6 +41,7 @@ which runs:
 
     .\tools\release-android.ps1                                   # APK + source ZIP, published and hash-verified, added to Quick downloads
     .\release.cmd                                                  # Windows installer; must report the same build number
+    .\tools\release-android.ps1 -RegisterOnly -Build <n>           # registers the APK and source ZIP beside the Windows build (paused)
     .\tools\web-deploy\build-and-deploy-web.ps1                    # web app; rebuilds the dashboard so the new Quick downloads card goes live
     .\tools\release-android.ps1 -VerifyDashboard                   # confirms the deployed dashboard lists the APK and source ZIP
 
@@ -48,7 +49,7 @@ which runs:
 local journals), builds the universal APK with the existing development key and refuses to
 publish if the signer differs from `androidSignerSha256` in `release.config.json` (the
 certificate existing installs were signed with). Published files are immutable: an existing
-file with different contents stops the run. It also registers the APK (`android-universal`) and source ZIP (`source`) in the dashboard release registry, paused and with the paired Windows build's notes; that registry feeds the Releases panel's "Latest Android APK" card and Android deployments (Quick downloads alone does not). Backfill a published build with `.\tools\release-android.ps1 -RegisterOnly -Build <n>`. Its receipt is `.release\android\latest-android.json`.
+file with different contents stops the run. The APK (`android-universal`) and source ZIP (`source`) are registered in the dashboard release registry, paused and with the paired Windows build's notes; that registry feeds the Releases panel's "Latest Android APK" card and Android deployments (Quick downloads alone does not). Registration must come **after** `release.cmd`: Windows numbers its build after the highest registered one, so an Android row registered first makes Windows skip to the next number and breaks the pair (this happened once: Android 76, Windows 77; Android 77 was then published to complete the pair, and 76 remains as an Android-only build). The script therefore registers by itself only when the paired Windows build already exists; otherwise use `.\tools\release-android.ps1 -RegisterOnly -Build <n>` after `release.cmd` (also the way to backfill a published build). Its receipt is `.release\android\latest-android.json`.
 
 ## Dashboard credential setup (explicit, once)
 From the project root:

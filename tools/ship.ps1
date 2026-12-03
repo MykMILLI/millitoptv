@@ -6,8 +6,9 @@ param(
 #   1. Android APK + GPLv3 source (tools/release-android.ps1), published and hash-verified
 #   2. Windows installer for the same version/build (tools/release.ps1 = release.cmd),
 #      signed, published, hash-verified and registered PAUSED in the admin dashboard
-#   3. Web app build + deploy (rebuilds the dashboard, so the new Quick downloads card goes live)
-#   4. Confirms the deployed dashboard lists the APK and source ZIP
+#   3. Android APK + source registered beside it (paused), after Windows so both share a build
+#   4. Web app build + deploy (rebuilds the dashboard, so the new Quick downloads card goes live)
+#   5. Confirms the deployed dashboard lists the APK and source ZIP
 # Stops at the first failure. Nothing assigns devices or enables rollout.
 #   .\ship.cmd                 (or: .\ship.cmd -Version 2.2.0)
 $ErrorActionPreference='Stop'
@@ -37,6 +38,11 @@ try{
  $windows=Get-Content (Join-Path $project '.release\latest-release.json') -Raw|ConvertFrom-Json
  if([string]$windows.version -cne [string]$android.version -or [int]$windows.build -ne [int]$android.build){
   throw "Paired release mismatch: Android $($android.version)+$($android.build), Windows $($windows.version)+$($windows.build). Rerun after reviewing; nothing else was deployed."
+ }
+ # After Windows, never before: Windows numbers its build after the highest registered
+ # one, so an Android row registered first pushed Windows to the next number.
+ Step 'Android release registry (Latest Android APK)' {
+  Invoke-Tool 'release-android.ps1' @('-RegisterOnly','-Version',[string]$android.version,'-Build',[string]$android.build)
  }
 
  if(-not $SkipWeb){

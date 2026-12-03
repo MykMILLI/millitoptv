@@ -233,10 +233,21 @@ echo 'Quick downloads list updated'
 if($LASTEXITCODE -ne 0){throw 'Could not copy the updated Quick downloads list back.'}
 
 # 6. Release registry: the Releases panel's "Latest Android APK" and Android deployments.
-Register-AndroidBuild $Version $Build
+# Only once the paired Windows build is registered. release.cmd numbers its build after
+# the highest registered one, so registering Android first made Windows skip to the next
+# number and broke the pair (Android 76, Windows 77). ship.cmd registers Android right
+# after Windows; by hand, run -RegisterOnly -Build <n> after release.cmd.
+$session=Connect-Dashboard
+$windowsRegistered=@(Get-RegisteredReleases $origin $session.Token|Where-Object{$_.version -ceq $Version -and [int]$_.build -eq $Build -and $_.platform -eq 'windows-x64'}).Count -gt 0
+$session=$null
+if($windowsRegistered){Register-AndroidBuild $Version $Build}
 
 $receipt=[ordered]@{version=$Version;build=$Build;apkName=$apkName;apkUrl="$origin/downloads/$apkName";apkSha256=$sha;apkBytes=$size;signerSha256=$signer;
  sourceName=$sourceName;sourceUrl="$origin/downloads/$sourceName";sourceSha256=[string]$source.sha256;sourceBytes=[long]$source.sizeBytes;dashboardVerified=$false}
 Save-ReleaseJson $receiptPath $receipt
 $receipt|ConvertTo-Json
-Write-Host "ANDROID_PUBLISHED: $Version+$Build. Next: release.cmd (Windows, must also be build $Build), then the web deploy, then this script with -VerifyDashboard." -ForegroundColor Green
+if($windowsRegistered){
+ Write-Host "ANDROID_PUBLISHED: $Version+$Build, registered beside Windows $Version+$Build. Next: the web deploy, then this script with -VerifyDashboard." -ForegroundColor Green
+}else{
+ Write-Host "ANDROID_PUBLISHED: $Version+$Build (not in the release registry yet). Next: release.cmd (Windows, must also be build $Build), then this script with -RegisterOnly -Build $Build, then the web deploy, then this script with -VerifyDashboard." -ForegroundColor Green
+}
