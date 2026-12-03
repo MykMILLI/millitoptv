@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -196,6 +198,49 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('osk-search')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('keyword results show while Mavae is still thinking', (
+    tester,
+  ) async {
+    final mavae = Completer<AiReply>();
+    final sources = GlobalSearchSources(
+      media: (_) async => const AiReply(text: ''),
+      channels: (_) async => const AiReply(text: ''),
+      music: (_) async =>
+          AiReply(text: '', media: [_match('What\'s Going On', 'music')]),
+      ask: (_) => mavae.future,
+    );
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: MillitopThemeController.themes.first.toThemeData(),
+        home: GlobalSearchScreen(
+          profileId: 1,
+          sources: sources,
+          // A song title that also reads like a question for Mavae.
+          initialQuery: 'what\'s going on',
+          onOpen: (_) async {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    // The song is already offered; Mavae has not answered yet.
+    expect(find.text('Music'), findsOneWidget);
+    expect(find.text('Play What\'s Going On'), findsOneWidget);
+    expect(find.byKey(const ValueKey('global-search-thinking')), findsOneWidget);
+
+    mavae.complete(const AiReply(text: 'That one is by Marvin Gaye.'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('global-search-thinking')), findsNothing);
+    expect(find.text('That one is by Marvin Gaye.'), findsOneWidget);
+    expect(find.text('Music'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

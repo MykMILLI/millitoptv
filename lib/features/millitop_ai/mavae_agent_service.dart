@@ -10,6 +10,7 @@ import '../../services/device_connection.dart';
 import '../../services/home_preferences.dart';
 import '../../services/household_billing.dart';
 import '../../services/billing_models.dart';
+import '../../services/music_search.dart';
 import '../../services/music_service.dart';
 import '../../services/live_tv_playlist.dart';
 import '../../services/live_tv_source.dart';
@@ -777,8 +778,45 @@ class MavaeAgentService implements AiService {
     return AiReply(text: '', media: [for (final hit in hits) hit.toMatch(now)]);
   }
 
+  MusicSearchIndex? _musicIndex;
+  DateTime? _musicIndexAt;
+
   /// Global search: songs, artists and albums in the cached music library.
-  Future<AiReply> searchMusic(String query) => _music(query, 'all');
+  /// The library is read and indexed once, then reused, so results come
+  /// back with each keystroke instead of after re-reading it from storage.
+  Future<AiReply> searchMusic(String query) async {
+    var index = _musicIndex;
+    final builtAt = _musicIndexAt;
+    if (index == null ||
+        builtAt == null ||
+        DateTime.now().difference(builtAt) > const Duration(minutes: 2)) {
+      index = MusicSearchIndex(await _musicLibraryLoader(profileId));
+      if (index.length > 0) {
+        _musicIndex = index;
+        _musicIndexAt = DateTime.now();
+      }
+    }
+    return AiReply(
+      text: '',
+      media: [
+        for (final track in index.search(query, limit: 12))
+          _musicMatch(track),
+      ],
+    );
+  }
+
+  static AiMediaMatch _musicMatch(MusicTrack t) => AiMediaMatch(
+    sourceId: 'music-cache',
+    sourceName: 'Cached music library',
+    mediaId: t.id,
+    title: t.title,
+    mediaType: 'music',
+    cachedAt: DateTime.fromMillisecondsSinceEpoch(0),
+    year: t.year,
+    overview:
+        '${t.artist} | ${t.album} | ${t.durationSeconds ~/ 60}:${(t.durationSeconds % 60).toString().padLeft(2, '0')}',
+    genres: [if (t.genre != null) t.genre!],
+  );
 
   Future<AiReply> _music(
     String query,
@@ -839,21 +877,7 @@ class MavaeAgentService implements AiService {
     return AiReply(
       text:
           'Found ${found.length} matching track(s) in the cached music library: ${found.take(12).map((t) => '${t.title} by ${t.artist}').join('; ')}.',
-      media: [
-        for (final t in found.take(12))
-          AiMediaMatch(
-            sourceId: 'music-cache',
-            sourceName: 'Cached music library',
-            mediaId: t.id,
-            title: t.title,
-            mediaType: 'music',
-            cachedAt: DateTime.fromMillisecondsSinceEpoch(0),
-            year: t.year,
-            overview:
-                '${t.artist} | ${t.album} | ${t.durationSeconds ~/ 60}:${(t.durationSeconds % 60).toString().padLeft(2, '0')}',
-            genres: [if (t.genre != null) t.genre!],
-          ),
-      ],
+      media: [for (final t in found.take(12)) _musicMatch(t)],
     );
   }
 

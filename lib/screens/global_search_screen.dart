@@ -107,6 +107,9 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
   Timer? _debounce;
   int _generation = 0;
   bool _loading = false;
+
+  /// Mavae is still working on an answer; keyword results are already up.
+  bool _thinking = false;
   String _searched = '';
   List<AiMediaMatch> _channels = const [];
   List<AiMediaMatch> _media = const [];
@@ -171,11 +174,12 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
         setState(() {
           _searched = '';
           _loading = false;
+          _thinking = false;
         });
       }
       return;
     }
-    _debounce = Timer(const Duration(milliseconds: 450), () => _run(text));
+    _debounce = Timer(const Duration(milliseconds: 250), () => _run(text));
   }
 
   Future<void> _run(String raw) async {
@@ -183,56 +187,73 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     if (query.isEmpty) return;
     _debounce?.cancel();
     final generation = ++_generation;
+    final ask = widget.sources.ask;
+    final isQuestion = ask != null && GlobalSearchSources.looksLikeQuestion(query);
+    final onTv = widget.sources.onTv;
+    // Keyword search of what's on: guide titles and event channels.
+    final searchTv = onTv != null && !isQuestion && query.length >= 3;
+    var pending = searchTv ? 4 : 3;
+    final unavailable = <String>[];
     setState(() {
       _loading = true;
+      _thinking = isQuestion;
       _searched = query;
       _whatsOn = null;
+      _answer = null;
+      _actionResult = null;
+      _unavailable = const [];
+      if (!searchTv) _onTv = const [];
     });
-    final unavailable = <String>[];
-    Future<List<AiMediaMatch>> safe(
+    bool current() => mounted && generation == _generation;
+
+    // Keyword results appear the moment each source answers. Nothing waits
+    // for a slower source, and nothing waits for Mavae.
+    Future<void> source(
       String label,
       Future<AiReply> Function(String) search,
+      void Function(List<AiMediaMatch> found) show,
     ) async {
+      var found = const <AiMediaMatch>[];
       try {
-        return (await search(query)).media;
+        found = (await search(query)).media;
       } catch (error) {
         debugPrint('Global search: $label failed: $error');
         unavailable.add(label);
-        return const [];
       }
+      if (!current()) return;
+      setState(() {
+        show(found);
+        pending--;
+        _loading = pending > 0;
+        _unavailable = List.of(unavailable);
+      });
     }
 
-    final ask = widget.sources.ask;
-    final isQuestion = ask != null && GlobalSearchSources.looksLikeQuestion(query);
-    final answerFuture = isQuestion
-        ? ask(query).then<AiReply?>((reply) => reply).catchError((Object error) {
-            debugPrint('Global search: Mavae failed: $error');
-            unavailable.add('Mavae');
-            return null;
-          })
-        : Future<AiReply?>.value(null);
-    final onTv = widget.sources.onTv;
-    final results = await Future.wait([
-      safe('Live TV', widget.sources.channels),
-      safe('Movies & shows', widget.sources.media),
-      safe('Music', widget.sources.music),
-      // Keyword search of what's on: guide titles and event channels.
-      if (onTv != null && !isQuestion && query.length >= 3)
-        safe('the TV guide', onTv),
+    final keywords = Future.wait([
+      source('Live TV', widget.sources.channels, (found) => _channels = found),
+      source('Movies & shows', widget.sources.media, (found) => _media = found),
+      source('Music', widget.sources.music, (found) => _music = found),
+      if (searchTv) source('the TV guide', onTv, (found) => _onTv = found),
     ]);
-    final answer = await answerFuture;
-    if (!mounted || generation != _generation) return;
-    setState(() {
-      _answer = answer;
-      _actionResult = null;
-      _channels = results[0];
-      _media = results[1];
-      _music = results[2];
-      _onTv = results.length > 3 ? results[3] : const [];
-      _unavailable = unavailable;
-      _loading = false;
-    });
-    if (answer != null || results.any((list) => list.isNotEmpty)) {
+    AiReply? answer;
+    if (isQuestion) {
+      try {
+        answer = await ask(query);
+      } catch (error) {
+        debugPrint('Global search: Mavae failed: $error');
+        unavailable.add('Mavae');
+      }
+      if (!current()) return;
+      setState(() {
+        _answer = answer;
+        _thinking = false;
+        _unavailable = List.of(unavailable);
+      });
+    }
+    await keywords;
+    if (!current()) return;
+    if (answer != null ||
+        [_channels, _media, _music, _onTv].any((list) => list.isNotEmpty)) {
       unawaited(_remember(query));
     }
     // A channel name on its own ("food network"): say what's on it.
@@ -518,7 +539,9 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
 
     if (!hasQuery) {
       body.addAll(_recentSection(compact, tokens));
-    } else if (!_loading || _channels.isNotEmpty || _media.isNotEmpty) {
+    } else if (!_loading ||
+        _thinking ||
+        [_channels, _media, _music, _onTv].any((list) => list.isNotEmpty)) {
       body.add(_mavaeCard(best, compact, tokens));
       if (_unavailable.isNotEmpty) {
         body.add(
@@ -636,10 +659,45 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     MillitopThemeTokens tokens,
   ) {
     final colors = HomeSearchHero.gradientFor(tokens.accentColor);
-    final sentence = Text(
-      _actionResult ?? _mavaeSentence(best),
-      style: TextStyle(fontSize: compact ? 17 : 23, height: 1.35),
+    final sentenceStyle = TextStyle(fontSize: compact ? 17 : 23, height: 1.35);
+    final waiting = (_thinking || _loading) && best == null;
+    final words = Text(
+      _actionResult ??
+          (waiting
+              ? (_thinking ? 'Thinking…' : 'Searching…')
+              : _mavaeSentence(best)),
+      style: sentenceStyle,
     );
+    // Results are already on screen; Mavae's own answer follows.
+    final sentence = _thinking && !waiting && _actionResult == null
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              words,
+              const SizedBox(height: 8),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 10),
+                  Text(
+                    'Thinking…',
+                    key: const ValueKey('global-search-thinking'),
+                    style: TextStyle(
+                      fontSize: compact ? 14 : 17,
+                      color: tokens.mutedColor,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          )
+        : words;
     final play = best == null
         ? null
         : MillitopFocusable(
