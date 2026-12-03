@@ -27,6 +27,8 @@ import '../services/music_audio_focus.dart';
 import '../services/music_queue_order.dart';
 import '../services/music_search.dart';
 import '../services/music_service.dart';
+import '../services/native_play_errors.dart';
+import '../services/playback_performance.dart';
 import '../services/music_widget_service.dart';
 import '../services/music_mini_player.dart';
 import '../services/playback_destinations_service.dart';
@@ -707,6 +709,23 @@ class _MusicScreenState extends State<MusicScreen>
   DateTime? _bufferingSinceUtc;
   String? _recoveringTrackId;
   int _recoveryAttempts = 0;
+  String? _endedEarlyTrackId;
+  Duration _endedEarlyAt = Duration.zero;
+  String _loggedAudioOutput = '';
+
+  /// Records which Android audio output is really in use, once per change,
+  /// so a report of silence can be matched to it.
+  Future<void> _logAudioOutput(Player activePlayer) async {
+    final output = await currentAudioOutput(activePlayer);
+    if (output.isEmpty || output == _loggedAudioOutput) {
+      return;
+    }
+    _loggedAudioOutput = output;
+    AppLog.event(
+      'music.audio_output',
+      props: {'profileId': widget.profileId, 'output': output},
+    );
+  }
   Duration _lastObservedPosition = Duration.zero;
   DateTime? _positionLastChangedAtUtc;
   DateTime? _lastAudioHealthLogAtUtc;
@@ -1087,6 +1106,15 @@ class _MusicScreenState extends State<MusicScreen>
           'Music playback could not start on this device. Please restart the app and try again.',
         );
       }
+      try {
+        await applyMusicPlaybackSetup(active);
+      } catch (error) {
+        AppLog.warn(
+          LogCategory.playback,
+          'Music player setup was only partly applied.',
+          error: error,
+        );
+      }
     }
     player = active;
     if (identical(_listeningTo, active)) {
@@ -1210,13 +1238,35 @@ class _MusicScreenState extends State<MusicScreen>
         if (!mounted) {
           return;
         }
+        // The player reports every error-level log line here. Most are not
+        // failures, and treating them as one showed "playback failed" and a
+        // paused state while the song carried on playing.
+        final kind = classifyNativePlayError(message);
+        if (kind != NativePlayError.fatal) {
+          if (kind == NativePlayError.transient) {
+            AppLog.warn(
+              LogCategory.playback,
+              'Music player reported a problem it may recover from.',
+              error: message,
+              details: {'profileId': widget.profileId, ..._playerSnapshot()},
+            );
+          } else {
+            AppLog.debug(
+              LogCategory.playback,
+              'Music player notice (not a failure)',
+              details: {'message': message.toString()},
+            );
+          }
+          return;
+        }
+        final stillPlaying = created.state.playing;
         setState(() {
           playbackError = 'Music playback failed: $message';
-          playing = false;
+          playing = stillPlaying;
           playbackBuffering = false;
           trackLoading = false;
         });
-        DeviceConnection.instance.setMediaActive('music', false);
+        DeviceConnection.instance.setMediaActive('music', stillPlaying);
         AppLog.error(
           LogCategory.playback,
           'Music playback stream error',
@@ -1225,6 +1275,7 @@ class _MusicScreenState extends State<MusicScreen>
             'profileId': widget.profileId,
             'positionMs': position.inMilliseconds,
             'durationMs': duration.inMilliseconds,
+            ..._playerSnapshot(),
           },
         );
         _logPlaybackAnalytics(
@@ -1232,7 +1283,7 @@ class _MusicScreenState extends State<MusicScreen>
           details: {'error': message.toString()},
         );
         AudioBackgroundService.instance.updatePlayback(
-          playing: false,
+          playing: stillPlaying,
           position: position,
           duration: duration,
           buffering: false,
@@ -1259,6 +1310,36 @@ class _MusicScreenState extends State<MusicScreen>
             details: {'reason': 'track_loading'},
           );
           return;
+        }
+        final track = activeTrack;
+        final length = duration > Duration.zero
+            ? duration
+            : Duration(seconds: track?.durationSeconds ?? 0);
+        if (playbackEndedEarly(position: position, length: length)) {
+          final sameSpot =
+              _endedEarlyTrackId == track?.id &&
+              (position - _endedEarlyAt).inSeconds.abs() <= 3;
+          _endedEarlyTrackId = track?.id;
+          _endedEarlyAt = position;
+          if (!sameSpot) {
+            // A dropped connection also reports "finished". Carry on from
+            // where the song stopped instead of skipping to the next one.
+            _logPlaybackAnalytics(
+              'music.playback.ended_early',
+              details: {
+                'lengthMs': length.inMilliseconds,
+                ..._playerSnapshot(),
+              },
+            );
+            unawaited(_recoverStalledPlayback('ended_early'));
+            return;
+          }
+          // It stopped at the same place again: the file really is
+          // shorter than its listed length, so move on.
+          _logPlaybackAnalytics(
+            'music.playback.shorter_than_listed',
+            details: {'lengthMs': length.inMilliseconds},
+          );
         }
         _logPlaybackAnalytics('music.playback.completed');
         unawaited(_handleTrackCompleted());
@@ -2516,6 +2597,7 @@ class _MusicScreenState extends State<MusicScreen>
     vinylController?.repeat();
     unawaited(_persistActiveSharedQueue());
     unawaited(_savePlaybackSession());
+    unawaited(_logAudioOutput(activePlayer));
     if (recovering) {
       return;
     }

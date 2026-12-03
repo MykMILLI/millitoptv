@@ -8,6 +8,7 @@ import 'app_log.dart';
 import 'music_audio_focus.dart';
 import 'music_search.dart';
 import 'music_service.dart';
+import 'playback_performance.dart';
 
 class MusicMiniPlayerService extends ChangeNotifier {
   MusicMiniPlayerService._();
@@ -142,7 +143,16 @@ class MusicMiniPlayerService extends ChangeNotifier {
     }
     if (_player == null) {
       MediaKit.ensureInitialized();
-      _attach(Player(), owned: true);
+      final created = Player();
+      try {
+        await applyMusicPlaybackSetup(created);
+      } catch (_) {}
+      if (_player == null) {
+        _attach(created, owned: true);
+      } else {
+        // Another request created the player while this one was set up.
+        unawaited(created.dispose());
+      }
     }
     _config = config;
     _queue = List<MusicTrack>.from(tracks);

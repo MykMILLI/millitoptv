@@ -145,11 +145,56 @@ Future<void> applyNetworkResilience(Player player, {required bool live}) async {
   );
   await set('network-timeout', '20');
   await set('cache', 'yes');
+  if (Platform.isAndroid) {
+    // The player library turns the disk cache on with nowhere to write it,
+    // which logs "Failed to create file cache." on every open. Memory only.
+    await set('cache-on-disk', 'no');
+  }
   await set('cache-secs', live ? '30' : '120');
   await set('demuxer-readahead-secs', live ? '10' : '30');
   await set('cache-pause', 'yes');
   await set('cache-pause-initial', 'yes');
   await set('cache-pause-wait', live ? '2' : '3');
+}
+
+/// Sets up the music player for phones: it rides out mobile-data drops the
+/// way video does, and uses Android's current audio output.
+Future<void> applyMusicPlaybackSetup(Player player) async {
+  final platform = player.platform;
+  if (platform is! NativePlayer) {
+    return;
+  }
+  // Without this the music player had a 5 second network timeout and no
+  // reconnect, so a short stall ended the song and the next one started.
+  await applyNetworkResilience(player, live: false);
+  Future<void> set(String name, String value) async {
+    try {
+      await platform.setProperty(name, value);
+    } catch (_) {}
+  }
+
+  // Songs should start at once rather than wait for a few seconds of buffer.
+  await set('cache-pause-initial', 'no');
+  await set('cache-pause-wait', '1');
+  if (Platform.isAndroid) {
+    // AudioTrack is Android's supported output. OpenSL ES, the library's
+    // default, is deprecated; it stays as the fallback.
+    await set('ao', 'audiotrack,opensles');
+  }
+}
+
+/// The audio output mpv is really using ("audiotrack", "opensles"), for
+/// diagnosing silence. Empty when unknown.
+Future<String> currentAudioOutput(Player player) async {
+  final platform = player.platform;
+  if (platform is! NativePlayer) {
+    return '';
+  }
+  try {
+    return (await platform.getProperty('current-ao')).trim();
+  } catch (_) {
+    return '';
+  }
 }
 
 Future<String> playbackEngineStatusLabel(
