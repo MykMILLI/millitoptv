@@ -1,3 +1,6 @@
+Music: the title, artwork and queue position now update the instant you skip or a song ends, so the screen should no longer show one song while another plays. Fast skips, headset and car controls should no longer double-advance the queue.
+Start song radio now actually starts playing: it builds a station from the song and plays it right away, and says so if it can't (before, it only saved a station and did nothing visible).
+Song radio and the automatic queue are much longer: up to 500 songs (similar songs and the same artist first, then the same era and genre, then the rest of your library), topping itself up before it runs out instead of 8 songs at a time.
 Steadier playback on 5G and LTE: the player now reconnects by itself when the connection drops, buffers further ahead and starts once a couple of seconds are ready. Live TV reconnects right away (with short back-off for 1-stream Xtream accounts) instead of waiting and giving up.
 Playback diagnostics: each stream reports start-up time, buffering, buffer level and download speed, network errors, drops and reconnects to the admin dashboard (Playback diagnostics) within seconds.
 New touch layout for phones, tablets and foldables (Galaxy S25 Ultra, Tab S9+, Z Fold 7): bottom tabs on phones, a side rail on tablets and sideways phones, and a tidy More menu. TV and desktop layouts are unchanged.
