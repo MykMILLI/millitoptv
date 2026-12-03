@@ -3642,29 +3642,74 @@ class NavidromeClient {
     return values;
   }
 
-  Future<List<MusicTrack>> stationFromSeed(
-    MusicTrack seed, {
-    int limit = 30,
-  }) async {
-    final byArtist = await searchSongs(seed.artist, limit: 120);
-    final byTitle = await searchSongs(seed.title, limit: 80);
-    final aroundEra = await randomSongs(
-      limit: 60,
-      genre: seed.genre,
-      fromYear: seed.year == null ? null : seed.year! - 4,
-      toYear: seed.year == null ? null : seed.year! + 4,
+  /// Songs Navidrome considers similar to [id] (needs a similarity agent such as
+  /// Last.fm/Deezer configured on the server; returns an empty list otherwise).
+  Future<List<MusicTrack>> similarSongs(String id, {int count = 200}) async {
+    final payload = await _get(
+      'getSimilarSongs2.view',
+      query: {'id': id, 'count': '$count'},
     );
-    final merged = <MusicTrack>[seed, ...byArtist, ...byTitle, ...aroundEra];
-    final deduped = <String, MusicTrack>{};
-    for (final entry in merged) {
-      if (entry.id == seed.id) {
+    final similar = payload['similarSongs2'];
+    if (similar is! Map) {
+      return const [];
+    }
+    final songs = similar['song'];
+    if (songs is! List) {
+      return const [];
+    }
+    final values = <MusicTrack>[];
+    for (final entry in songs) {
+      if (entry is! Map) {
         continue;
       }
-      deduped[entry.id] = entry;
+      try {
+        values.add(_parseTrack(Map<String, dynamic>.from(entry)));
+      } catch (_) {}
     }
-    final values = deduped.values.toList();
-    values.shuffle(Random());
-    return values.take(limit).toList();
+    return values;
+  }
+
+  /// Builds a long radio queue (up to [limit], default 500) around [seed]:
+  /// similar songs and the same artist first, then the same era/genre, then
+  /// random songs from the whole library to fill the rest.
+  Future<List<MusicTrack>> stationFromSeed(
+    MusicTrack seed, {
+    int limit = 500,
+  }) async {
+    Future<List<MusicTrack>> safe(Future<List<MusicTrack>> f) =>
+        f.catchError((_) => <MusicTrack>[]);
+    final results = await Future.wait([
+      safe(similarSongs(seed.id, count: 200)),
+      safe(searchSongs(seed.artist, limit: 300)),
+      safe(searchSongs(seed.title, limit: 100)),
+      safe(
+        randomSongs(
+          limit: 500,
+          genre: seed.genre,
+          fromYear: seed.year == null ? null : seed.year! - 4,
+          toYear: seed.year == null ? null : seed.year! + 4,
+        ),
+      ),
+      safe(randomSongs(limit: 500)),
+    ]);
+    final rng = Random();
+    final seen = <String>{seed.id};
+    final ordered = <MusicTrack>[];
+    void addGroup(List<MusicTrack> group) {
+      final fresh = <MusicTrack>[];
+      for (final entry in group) {
+        if (seen.add(entry.id)) {
+          fresh.add(entry);
+        }
+      }
+      fresh.shuffle(rng);
+      ordered.addAll(fresh);
+    }
+
+    addGroup([...results[0], ...results[1], ...results[2]]);
+    addGroup(results[3]);
+    addGroup(results[4]);
+    return ordered.take(limit).toList();
   }
 
   Future<Map<String, dynamic>> lyricsForSong(MusicTrack track) async {

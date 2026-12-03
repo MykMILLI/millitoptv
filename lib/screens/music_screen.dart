@@ -693,6 +693,7 @@ class _MusicScreenState extends State<MusicScreen>
   /// Bumped by every play request. Only the newest request may change what
   /// is shown or touch the player once its stream has opened.
   int _playGeneration = 0;
+  bool _feedingRecommendations = false;
 
   /// The player this screen's listeners are attached to. The player outlives
   /// the screen, so a reopened screen must attach again.
@@ -3547,41 +3548,52 @@ class _MusicScreenState extends State<MusicScreen>
   Future<void> _feedRecommendationsIfNeeded() async {
     final nav = client;
     final track = activeTrack;
-    if (nav == null || track == null) {
+    if (nav == null || track == null || _feedingRecommendations) {
       return;
     }
     final upcoming = activeQueue.length - activeQueueIndex - 1;
-    if (upcoming >= 6) {
+    if (upcoming >= 50) {
       return;
     }
-    final existingIds = activeQueue.map((item) => item.track.id).toSet();
-    final recPool = await nav.stationFromSeed(track, limit: 40);
-    final additions = <MusicTrack>[];
-    for (final candidate in recPool) {
-      if (existingIds.contains(candidate.id)) {
-        continue;
+    _feedingRecommendations = true;
+    try {
+      final recPool = await nav.stationFromSeed(track, limit: 500);
+      if (!mounted) {
+        return;
       }
-      additions.add(candidate);
-      existingIds.add(candidate.id);
-      if (additions.length >= 8) {
-        break;
+      // Compute after the await: the queue may have changed while we fetched.
+      final existingIds = activeQueue.map((item) => item.track.id).toSet();
+      final additions = <MusicTrack>[];
+      for (final candidate in recPool) {
+        if (existingIds.contains(candidate.id)) {
+          continue;
+        }
+        additions.add(candidate);
+        existingIds.add(candidate.id);
+        if (additions.length >= 450) {
+          break;
+        }
       }
+      if (additions.isEmpty) {
+        return;
+      }
+      final entries = _entriesFromTracks(
+        additions,
+        type: _QueueEntryType.recommendation,
+        sourceLabel: 'Auto radio recommendations',
+      );
+      setState(() {
+        activeQueue = [...activeQueue, ...entries];
+        _normalizeQueueState();
+        status = 'Added ${entries.length} recommended songs.';
+      });
+      await _persistActiveSharedQueue();
+      unawaited(_savePlaybackSession());
+    } catch (_) {
+      // Recommendations are best-effort; playback must never depend on them.
+    } finally {
+      _feedingRecommendations = false;
     }
-    if (additions.isEmpty) {
-      return;
-    }
-    final entries = _entriesFromTracks(
-      additions,
-      type: _QueueEntryType.recommendation,
-      sourceLabel: 'Auto radio recommendations',
-    );
-    setState(() {
-      activeQueue = [...activeQueue, ...entries];
-      _normalizeQueueState();
-      status = 'Added ${entries.length} recommended songs.';
-    });
-    await _persistActiveSharedQueue();
-    unawaited(_savePlaybackSession());
   }
 
   Future<void> _loadLyricsForTrack(MusicTrack track) async {
@@ -4919,31 +4931,59 @@ class _MusicScreenState extends State<MusicScreen>
   Future<void> _createStation(MusicTrack seed) async {
     final nav = client;
     if (nav == null) {
+      if (mounted) {
+        setState(() => status = 'Connect to Navidrome to start a radio.');
+      }
       return;
     }
     final custom = stationName.text.trim();
     final label = custom.isEmpty ? 'Song Radio · ${seed.title}' : custom;
     setState(() => status = 'Building station from ${seed.title}...');
-    final queue = await nav.stationFromSeed(seed, limit: 30);
-    final station = MusicStation(
-      id: const Uuid().v4(),
-      name: label,
-      seedTrackId: seed.id,
-      seedTitle: seed.title,
-      createdAtUtc: DateTime.now().toUtc(),
-      queue: queue,
-    );
-    await music.upsertStation(widget.profileId, station);
-    await _syncProfileState();
-    stations = await music.stations(widget.profileId);
-    if (!mounted) {
-      return;
+    try {
+      final queue = await nav.stationFromSeed(seed, limit: 500);
+      final station = MusicStation(
+        id: const Uuid().v4(),
+        name: label,
+        seedTrackId: seed.id,
+        seedTitle: seed.title,
+        createdAtUtc: DateTime.now().toUtc(),
+        queue: queue,
+      );
+      await music.upsertStation(widget.profileId, station);
+      stations = await music.stations(widget.profileId);
+      unawaited(_syncProfileState());
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        stationName.clear();
+        status = 'Radio started: ${station.name} (${queue.length + 1} songs)';
+      });
+      // Actually start playing the radio: seed song first, then the station.
+      queueContextLabel = label;
+      await _playTrack(
+        seed,
+        queue: _entriesFromTracks(
+          [seed, ...queue],
+          type: _QueueEntryType.recommendation,
+          sourceLabel: label,
+        ),
+        queueIndex: 0,
+        queueSourceLabel: label,
+      );
+    } catch (error) {
+      AppLog.warn(
+        LogCategory.playback,
+        'Song radio failed.',
+        details: {'trackId': seed.id, 'error': '$error'},
+      );
+      if (mounted) {
+        setState(() => status = 'Could not start radio: $error');
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Could not start song radio.')),
+        );
+      }
     }
-    setState(() {
-      stationName.clear();
-      status = 'Station created: ${station.name}';
-    });
-    _setSection(_MusicSection.radio);
   }
 
   Future<void> _createPlaylistFromName() async {
