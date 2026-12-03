@@ -357,6 +357,27 @@ void main() {
       expect(c.music.queue.map((t) => t.id).toSet(), {'f1', 'f2'});
     });
 
+    test('a bare Play key never starts music by itself', () async {
+      // Bluetooth connecting or a key meant for another music app.
+      final c = _controller();
+      await c.car.play();
+      expect(c.music.queue, isEmpty);
+      expect(c.music.log, isEmpty);
+    });
+
+    test('Play resumes what is queued, on the screen or in the car', () async {
+      final screen = _controller();
+      screen.music.screenOwnsPlayback = true;
+      await screen.car.play();
+      expect(screen.music.log, ['play']);
+
+      final car = _controller();
+      await car.car.playFromSearch('');
+      car.music.log.clear();
+      await car.car.play();
+      expect(car.music.log, ['play']);
+    });
+
     test('podcast episodes play through the podcast player', () async {
       final c = _controller();
       await c.car.playFromMediaId(

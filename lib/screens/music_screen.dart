@@ -8,7 +8,6 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
-import 'package:audio_session/audio_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +23,9 @@ import '../services/audio_background_service.dart';
 import '../services/group_listening_service.dart';
 import '../services/home_preferences.dart';
 import '../services/live_tv_control.dart';
+import '../services/music_audio_focus.dart';
+import '../services/music_queue_order.dart';
+import '../services/music_search.dart';
 import '../services/music_service.dart';
 import '../services/music_widget_service.dart';
 import '../services/music_mini_player.dart';
@@ -593,7 +595,6 @@ class _MusicScreenState extends State<MusicScreen>
   final setupPass = TextEditingController();
   final immersiveSearch = TextEditingController();
   final subs = <StreamSubscription<dynamic>>[];
-  final sessionSubs = <StreamSubscription<dynamic>>[];
   final pageStorage = PageStorageBucket();
 
   static Player? _sharedPlayer;
@@ -686,7 +687,26 @@ class _MusicScreenState extends State<MusicScreen>
   /// Where a restored session left off; used the first time Play is pressed.
   Duration resumePosition = Duration.zero;
   int _sessionSaveTick = 0;
-  bool _pausedByInterruption = false;
+
+  /// Bumped by every play request. Only the newest request may change what
+  /// is shown or touch the player once its stream has opened.
+  int _playGeneration = 0;
+
+  /// The player this screen's listeners are attached to. The player outlives
+  /// the screen, so a reopened screen must attach again.
+  Player? _listeningTo;
+  Duration _lastPaintedPosition = Duration.zero;
+  int _syncedCatalogSignature = 0;
+  int _syncedQueueSignature = 0;
+  List<MusicTrack> _syncedQueueTracks = const [];
+  MusicSearchIndex? _searchIndex;
+  List<MusicTrack>? _searchIndexSource;
+  int _searchIndexLength = -1;
+  Timer? _serverSearchDebounce;
+  bool searchingServer = false;
+  DateTime? _bufferingSinceUtc;
+  String? _recoveringTrackId;
+  int _recoveryAttempts = 0;
   Duration _lastObservedPosition = Duration.zero;
   DateTime? _positionLastChangedAtUtc;
   DateTime? _lastAudioHealthLogAtUtc;
@@ -724,24 +744,45 @@ class _MusicScreenState extends State<MusicScreen>
   }
 
   void _logPlaybackHealthIfNeeded() {
+    final now = DateTime.now().toUtc();
+    if (playbackBuffering && playing && !trackLoading) {
+      _bufferingSinceUtc ??= now;
+      if (now.difference(_bufferingSinceUtc!) >= const Duration(seconds: 20)) {
+        _bufferingSinceUtc = now;
+        unawaited(_recoverStalledPlayback('buffering_stuck'));
+      }
+    } else {
+      _bufferingSinceUtc = null;
+    }
     if (!playing || playbackBuffering || trackLoading) {
       _lastObservedPosition = position;
-      _positionLastChangedAtUtc = DateTime.now().toUtc();
+      _positionLastChangedAtUtc = now;
       return;
     }
-    if (position > _lastObservedPosition) {
+    if (position != _lastObservedPosition) {
+      if (position > _lastObservedPosition + const Duration(seconds: 20)) {
+        // Real progress since the last recovery: allow new attempts.
+        _recoveryAttempts = 0;
+      }
       _lastObservedPosition = position;
-      _positionLastChangedAtUtc = DateTime.now().toUtc();
+      _positionLastChangedAtUtc = now;
       return;
     }
     final unchangedSince = _positionLastChangedAtUtc;
     if (unchangedSince == null) {
-      _positionLastChangedAtUtc = DateTime.now().toUtc();
+      _positionLastChangedAtUtc = now;
       return;
     }
-    final now = DateTime.now().toUtc();
     final stalledFor = now.difference(unchangedSince);
     if (stalledFor < const Duration(seconds: 4)) {
+      return;
+    }
+    final atEnd =
+        duration > Duration.zero &&
+        position >= duration - const Duration(seconds: 2);
+    if (stalledFor >= const Duration(seconds: 8) && !atEnd) {
+      _positionLastChangedAtUtc = now;
+      unawaited(_recoverStalledPlayback('position_frozen'));
       return;
     }
     final last = _lastAudioHealthLogAtUtc;
@@ -759,11 +800,104 @@ class _MusicScreenState extends State<MusicScreen>
         'stallMs': stalledFor.inMilliseconds,
         'trackLoading': trackLoading,
         'buffering': playbackBuffering,
+        ..._playerSnapshot(),
       },
     );
     _logPlaybackAnalytics(
       'music.playback.stall',
-      details: {'stallMs': stalledFor.inMilliseconds},
+      details: {'stallMs': stalledFor.inMilliseconds, ..._playerSnapshot()},
+    );
+  }
+
+  /// What the player itself reports, for diagnosing silence and stalls.
+  Map<String, Object?> _playerSnapshot() {
+    final state = player?.state;
+    return {
+      'playerPlaying': state?.playing,
+      'playerBuffering': state?.buffering,
+      'playerCompleted': state?.completed,
+      'playerPositionMs': state?.position.inMilliseconds,
+      'playerDurationMs': state?.duration.inMilliseconds,
+      'playerVolume': state?.volume,
+      'audioFocusHeld': MusicAudioFocus.instance.held,
+      'loadedTrackId': loadedTrackId,
+      'listenersAttached': identical(_listeningTo, player),
+    };
+  }
+
+  /// Playback says it is running but nothing is moving (or it has buffered
+  /// for too long). Reopening the track at the same position rebuilds the
+  /// audio output and the network stream, which is what brings sound back.
+  Future<void> _recoverStalledPlayback(String reason) async {
+    final track = activeTrack;
+    final activePlayer = player;
+    if (track == null || activePlayer == null || trackLoading) {
+      return;
+    }
+    if (_recoveringTrackId != track.id) {
+      _recoveringTrackId = track.id;
+      _recoveryAttempts = 0;
+    }
+    final snapshot = _playerSnapshot();
+    if (_recoveryAttempts >= 3) {
+      AppLog.error(
+        LogCategory.playback,
+        'Music playback could not be recovered after 3 attempts.',
+        details: {
+          'profileId': widget.profileId,
+          'trackId': track.id,
+          'title': track.title,
+          'reason': reason,
+          ...snapshot,
+        },
+      );
+      _logPlaybackAnalytics(
+        'music.playback.recovery_gave_up',
+        details: {'reason': reason, ...snapshot},
+      );
+      if (mounted) {
+        setState(() {
+          playbackError =
+              'Playback stopped responding. Tap play to try again, or choose another song.';
+        });
+      }
+      try {
+        await activePlayer.pause();
+      } catch (_) {}
+      return;
+    }
+    _recoveryAttempts++;
+    final resumeFrom = position;
+    AppLog.warn(
+      LogCategory.playback,
+      'Music playback stalled; reopening the track.',
+      details: {
+        'profileId': widget.profileId,
+        'trackId': track.id,
+        'title': track.title,
+        'reason': reason,
+        'attempt': _recoveryAttempts,
+        'resumeFromMs': resumeFrom.inMilliseconds,
+        ...snapshot,
+      },
+    );
+    _logPlaybackAnalytics(
+      'music.playback.recovery',
+      details: {'reason': reason, 'attempt': _recoveryAttempts, ...snapshot},
+    );
+    if (mounted) {
+      setState(() => trackLoading = true);
+    }
+    try {
+      // Stopping releases the audio output so the reopen gets a fresh one.
+      await activePlayer.stop();
+    } catch (_) {}
+    await _playTrack(
+      _withFreshStream(track),
+      queue: activeQueue,
+      queueIndex: activeQueueIndex,
+      startAt: resumeFrom,
+      recovering: true,
     );
   }
 
@@ -771,9 +905,10 @@ class _MusicScreenState extends State<MusicScreen>
   void initState() {
     super.initState();
     MusicMiniPlayerService.instance.hideMini();
-    AudioBackgroundService.instance.onPlayRequested = _togglePlayPause;
+    MusicMiniPlayerService.instance.screenOwner = this;
+    AudioBackgroundService.instance.onPlayRequested = _playFromMediaSession;
     AudioBackgroundService.instance.onPauseRequested = _pausePlayback;
-    AudioBackgroundService.instance.onStopRequested = _clearQueueAndStop;
+    AudioBackgroundService.instance.onStopRequested = _stopFromMediaSession;
     AudioBackgroundService.instance.onSkipNextRequested = _playNextTrackInQueue;
     AudioBackgroundService.instance.onSkipPreviousRequested =
         _playPreviousTrackInQueue;
@@ -793,8 +928,16 @@ class _MusicScreenState extends State<MusicScreen>
       vsync: this,
       duration: const Duration(milliseconds: 5200),
     );
-    unawaited(_configureAudioSession());
     unawaited(_load());
+    if (player != null || MusicMiniPlayerService.instance.player != null) {
+      // Music is already running (mini player or car): show it live. After
+      // this frame, because attaching notifies the mini player's listeners.
+      scheduleMicrotask(() {
+        if (mounted) {
+          unawaited(_ensurePlayer());
+        }
+      });
+    }
     miniSyncTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       _syncMiniPlayerFromState();
       _logPlaybackHealthIfNeeded();
@@ -828,30 +971,45 @@ class _MusicScreenState extends State<MusicScreen>
     for (final sub in subs) {
       unawaited(sub.cancel());
     }
-    for (final sub in sessionSubs) {
-      unawaited(sub.cancel());
-    }
+    _listeningTo = null;
+    _serverSearchDebounce?.cancel();
     miniSyncTimer?.cancel();
     DeviceConnection.instance.setMediaActive('music', false);
     unawaited(_savePlaybackSession());
     unawaited(_persistUiState());
     _syncMiniPlayerFromState(showMini: activeQueue.isNotEmpty);
+    // From here the mini player advances the queue.
+    if (identical(MusicMiniPlayerService.instance.screenOwner, this)) {
+      MusicMiniPlayerService.instance.screenOwner = null;
+    }
     vinylController?.dispose();
     super.dispose();
   }
 
   void _syncMiniPlayerFromState({bool showMini = false}) {
-    final queueTracks = activeQueue.map((item) => item.track).toList();
-    final queueItems = queueTracks.map(_mediaItemForTrack).toList();
-    final libraryItems = librarySongs
-        .take(250)
-        .map(_mediaItemForTrack)
-        .toList();
-    AudioBackgroundService.instance.updateBrowseCatalog(
-      queueItems: queueItems,
-      libraryItems: libraryItems,
-      queueIndex: activeQueueIndex,
+    // Pushing the whole queue to Android every second made the app stutter;
+    // it is only sent when the queue, its position or the library changes.
+    final queueSignature = Object.hashAll(
+      activeQueue.map((item) => item.track.id),
     );
+    if (queueSignature != _syncedQueueSignature ||
+        _syncedQueueTracks.length != activeQueue.length) {
+      _syncedQueueSignature = queueSignature;
+      _syncedQueueTracks = [for (final item in activeQueue) item.track];
+    }
+    final catalogSignature = Object.hash(
+      queueSignature,
+      activeQueueIndex,
+      Object.hashAll(librarySongs.take(250).map((track) => track.id)),
+    );
+    if (catalogSignature != _syncedCatalogSignature) {
+      _syncedCatalogSignature = catalogSignature;
+      AudioBackgroundService.instance.updateBrowseCatalog(
+        queueItems: _syncedQueueTracks.map(_mediaItemForTrack).toList(),
+        libraryItems: librarySongs.take(250).map(_mediaItemForTrack).toList(),
+        queueIndex: activeQueueIndex,
+      );
+    }
 
     final activePlayer = player;
     if (activePlayer == null) {
@@ -859,7 +1017,7 @@ class _MusicScreenState extends State<MusicScreen>
     }
     MusicMiniPlayerService.instance.syncFromMusicScreen(
       player: activePlayer,
-      queue: queueTracks,
+      queue: _syncedQueueTracks,
       queueIndex: activeQueueIndex,
       librarySongs: librarySongs,
       playing: playing,
@@ -918,133 +1076,59 @@ class _MusicScreenState extends State<MusicScreen>
     }
   }
 
-  Future<void> _configureAudioSession() async {
-    try {
-      final session = await AudioSession.instance;
-      await session.configure(const AudioSessionConfiguration.music());
-      sessionSubs.add(
-        session.interruptionEventStream.listen((event) {
-          _logPlaybackAnalytics(
-            'music.audio_session.interruption',
-            details: {'begin': event.begin, 'type': event.type.name},
-          );
-          if (event.begin && event.type == AudioInterruptionType.pause) {
-            _pausedByInterruption = true;
-            AppLog.warn(
-              LogCategory.playback,
-              'Music playback paused due to audio interruption.',
-              details: {'profileId': widget.profileId, 'type': event.type.name},
-            );
-            unawaited(_pausePlayback(reason: 'audio_interruption'));
-          } else if (!event.begin &&
-              _pausedByInterruption &&
-              activeTrack != null) {
-            _pausedByInterruption = false;
-            unawaited(_resumeAfterInterruption());
-          }
-        }),
-      );
-      sessionSubs.add(
-        session.becomingNoisyEventStream.listen((_) {
-          AppLog.warn(
-            LogCategory.playback,
-            'Music playback paused due to becoming-noisy event.',
-            details: {'profileId': widget.profileId},
-          );
-          _logPlaybackAnalytics('music.audio_session.becoming_noisy');
-          unawaited(_pausePlayback(reason: 'becoming_noisy'));
-        }),
-      );
-    } catch (_) {}
-  }
-
   Future<Player> _ensurePlayer() async {
-    final existing = player;
-    if (existing != null) {
-      return existing;
-    }
-    try {
-      MediaKit.ensureInitialized();
-      // Reuse the player that kept running in the mini player so reopening
-      // Music does not start a second, overlapping stream.
-      final shared = MusicMiniPlayerService.instance.player;
-      final created = shared ?? Player();
-      if (shared != null) {
-        loadedTrackId = MusicMiniPlayerService.instance.loadedTrackId;
-        playing = shared.state.playing;
-        position = shared.state.position;
-        duration = shared.state.duration;
+    Player? active = MusicMiniPlayerService.instance.player ?? player;
+    if (active == null) {
+      try {
+        MediaKit.ensureInitialized();
+        active = Player();
+      } catch (_) {
+        throw StateError(
+          'Music playback could not start on this device. Please restart the app and try again.',
+        );
       }
-      subs.add(
-        created.stream.position.listen((value) {
-          if (mounted) {
-            setState(() => position = value);
-            AudioBackgroundService.instance.updatePlayback(
-              playing: playing,
-              position: position,
-              duration: duration,
-              buffering: trackLoading || playbackBuffering,
-            );
-          }
-        }),
-      );
-      subs.add(
-        created.stream.duration.listen((value) {
-          if (mounted) {
-            setState(() => duration = value);
-            AudioBackgroundService.instance.updatePlayback(
-              playing: playing,
-              position: position,
-              duration: duration,
-              buffering: trackLoading || playbackBuffering,
-            );
-          }
-        }),
-      );
-      subs.add(
-        created.stream.playing.listen((value) {
-          if (mounted) {
-            setState(() => playing = value);
-            DeviceConnection.instance.setMediaActive('music', value);
-            if (value) {
-              vinylController?.repeat();
-            } else {
-              vinylController?.stop();
-            }
-            _logPlaybackAnalytics(
-              'music.playback.playing_changed',
-              details: {'playing': value},
-            );
-            AudioBackgroundService.instance.updatePlayback(
-              playing: playing,
-              position: position,
-              duration: duration,
-              buffering: trackLoading || playbackBuffering,
-            );
-          }
-        }),
-      );
-      subs.add(
-        created.stream.buffering.listen((value) {
-          if (!mounted) {
-            return;
-          }
-          setState(() => playbackBuffering = value);
-          _logPlaybackAnalytics(
-            value
-                ? 'music.playback.buffering_start'
-                : 'music.playback.buffering_end',
-          );
-          if (value) {
-            AppLog.warn(
-              LogCategory.playback,
-              'Music playback entered buffering state.',
-              details: {
-                'profileId': widget.profileId,
-                'positionMs': position.inMilliseconds,
-                'durationMs': duration.inMilliseconds,
-              },
-            );
+    }
+    player = active;
+    if (identical(_listeningTo, active)) {
+      return active;
+    }
+    // The player keeps running after this screen closes (mini player, car),
+    // but the screen's listeners do not. Attach them again every time, or
+    // the title, position and auto-advance stop following the player.
+    for (final sub in subs) {
+      unawaited(sub.cancel());
+    }
+    subs.clear();
+    _listeningTo = active;
+    final created = active;
+    final shared = MusicMiniPlayerService.instance;
+    if (identical(shared.player, created) && shared.loadedTrackId != null) {
+      loadedTrackId = shared.loadedTrackId;
+    }
+    playing = created.state.playing;
+    position = created.state.position;
+    _lastPaintedPosition = position;
+    if (created.state.duration > Duration.zero) {
+      duration = created.state.duration;
+    }
+    playbackBuffering = created.state.buffering;
+    if (playing) {
+      vinylController?.repeat();
+    }
+    _logPlaybackAnalytics(
+      'music.player.attached',
+      details: _playerSnapshot(),
+    );
+    subs.add(
+      created.stream.position.listen((value) {
+        if (mounted) {
+          position = value;
+          // Repainting this whole screen on every position tick made it
+          // stutter; the clock and slider only need two updates a second.
+          final moved = (value - _lastPaintedPosition).inMilliseconds.abs();
+          if (moved >= 500) {
+            _lastPaintedPosition = value;
+            setState(() {});
           }
           AudioBackgroundService.instance.updatePlayback(
             playing: playing,
@@ -1052,64 +1136,136 @@ class _MusicScreenState extends State<MusicScreen>
             duration: duration,
             buffering: trackLoading || playbackBuffering,
           );
-        }),
-      );
-      subs.add(
-        created.stream.error.listen((message) {
-          if (!mounted) {
-            return;
+        }
+      }),
+    );
+    subs.add(
+      created.stream.duration.listen((value) {
+        if (mounted) {
+          setState(() => duration = value);
+          AudioBackgroundService.instance.updatePlayback(
+            playing: playing,
+            position: position,
+            duration: duration,
+            buffering: trackLoading || playbackBuffering,
+          );
+        }
+      }),
+    );
+    subs.add(
+      created.stream.playing.listen((value) {
+        if (mounted) {
+          setState(() => playing = value);
+          DeviceConnection.instance.setMediaActive('music', value);
+          if (value) {
+            vinylController?.repeat();
+          } else {
+            vinylController?.stop();
           }
-          setState(() {
-            playbackError = 'Music playback failed: $message';
-            playing = false;
-            playbackBuffering = false;
-            trackLoading = false;
-          });
-          DeviceConnection.instance.setMediaActive('music', false);
-          AppLog.error(
+          _logPlaybackAnalytics(
+            'music.playback.playing_changed',
+            details: {'playing': value},
+          );
+          AudioBackgroundService.instance.updatePlayback(
+            playing: playing,
+            position: position,
+            duration: duration,
+            buffering: trackLoading || playbackBuffering,
+          );
+        }
+      }),
+    );
+    subs.add(
+      created.stream.buffering.listen((value) {
+        if (!mounted) {
+          return;
+        }
+        setState(() => playbackBuffering = value);
+        _logPlaybackAnalytics(
+          value
+              ? 'music.playback.buffering_start'
+              : 'music.playback.buffering_end',
+        );
+        if (value) {
+          AppLog.warn(
             LogCategory.playback,
-            'Music playback stream error',
-            error: message,
+            'Music playback entered buffering state.',
             details: {
               'profileId': widget.profileId,
               'positionMs': position.inMilliseconds,
               'durationMs': duration.inMilliseconds,
             },
           );
+        }
+        AudioBackgroundService.instance.updatePlayback(
+          playing: playing,
+          position: position,
+          duration: duration,
+          buffering: trackLoading || playbackBuffering,
+        );
+      }),
+    );
+    subs.add(
+      created.stream.error.listen((message) {
+        if (!mounted) {
+          return;
+        }
+        setState(() {
+          playbackError = 'Music playback failed: $message';
+          playing = false;
+          playbackBuffering = false;
+          trackLoading = false;
+        });
+        DeviceConnection.instance.setMediaActive('music', false);
+        AppLog.error(
+          LogCategory.playback,
+          'Music playback stream error',
+          error: message,
+          details: {
+            'profileId': widget.profileId,
+            'positionMs': position.inMilliseconds,
+            'durationMs': duration.inMilliseconds,
+          },
+        );
+        _logPlaybackAnalytics(
+          'music.playback.error',
+          details: {'error': message.toString()},
+        );
+        AudioBackgroundService.instance.updatePlayback(
+          playing: false,
+          position: position,
+          duration: duration,
+          buffering: false,
+        );
+      }),
+    );
+    subs.add(
+      created.stream.volume.listen((value) {
+        if (mounted) {
+          setState(() => volume = value.clamp(0, 100).toDouble());
+        }
+      }),
+    );
+    subs.add(
+      created.stream.completed.listen((done) {
+        if (!done) {
+          return;
+        }
+        if (trackLoading) {
+          // Another track is already opening (a tap, a skip or a
+          // recovery); advancing as well would skip past it.
           _logPlaybackAnalytics(
-            'music.playback.error',
-            details: {'error': message.toString()},
+            'music.playback.completed_ignored',
+            details: {'reason': 'track_loading'},
           );
-          AudioBackgroundService.instance.updatePlayback(
-            playing: false,
-            position: position,
-            duration: duration,
-            buffering: false,
-          );
-        }),
-      );
-      subs.add(
-        created.stream.volume.listen((value) {
-          if (mounted) {
-            setState(() => volume = value.clamp(0, 100).toDouble());
-          }
-        }),
-      );
-      subs.add(
-        created.stream.completed.listen((done) {
-          if (done) {
-            _logPlaybackAnalytics('music.playback.completed');
-            unawaited(_handleTrackCompleted());
-          }
-        }),
-      );
-      player = created;
-      return created;
-    } catch (_) {
-      throw StateError(
-        'Music playback could not start on this device. Please restart the app and try again.',
-      );
-    }
+          return;
+        }
+        _logPlaybackAnalytics('music.playback.completed');
+        unawaited(_handleTrackCompleted());
+      }),
+    );
+    _syncMiniPlayerFromState();
+    return created;
   }
 
   List<MusicTrack> get _libraryTracks {
@@ -1356,15 +1512,89 @@ class _MusicScreenState extends State<MusicScreen>
     }
   }
 
-  Future<void> _onSearchChanged() async {
+  String _lastSearchText = '';
+
+  /// A searchable copy of the library, rebuilt only when the library changes.
+  MusicSearchIndex _localSearchIndex() {
+    if (librarySongs.isEmpty) {
+      // The full library has not loaded yet: search what is on screen.
+      return MusicSearchIndex(_libraryTracks);
+    }
+    if (!identical(_searchIndexSource, librarySongs) ||
+        _searchIndexLength != librarySongs.length) {
+      _searchIndexSource = librarySongs;
+      _searchIndexLength = librarySongs.length;
+      _searchIndex = MusicSearchIndex(librarySongs);
+    }
+    return _searchIndex!;
+  }
+
+  void _onSearchChanged() {
+    final text = query.text.trim();
+    if (text == _lastSearchText) {
+      // The cursor moved; the words did not change.
+      return;
+    }
+    _lastSearchText = text;
     unawaited(_persistUiState());
-    if (query.text.trim().length < 2 || client == null) {
-      if (searchResults.isNotEmpty && mounted) {
-        setState(() => searchResults = []);
+    _serverSearchDebounce?.cancel();
+    if (text.length < 2) {
+      if ((searchResults.isNotEmpty || searchingServer) && mounted) {
+        setState(() {
+          searchResults = [];
+          searchingServer = false;
+        });
       }
       return;
     }
-    await _search(query.text.trim());
+    // Matches from the library on this device appear with each letter. The
+    // server is asked afterwards and only adds what the device did not have.
+    final watch = Stopwatch()..start();
+    final local = _localSearchIndex().search(text, limit: 60);
+    final localMs = watch.elapsedMilliseconds;
+    final askServer = client != null;
+    if (mounted) {
+      setState(() {
+        searchResults = local;
+        searchingServer = askServer;
+      });
+    }
+    if (!askServer) {
+      _logSearch(text, local: local.length, server: -1, localMs: localMs);
+      return;
+    }
+    _serverSearchDebounce = Timer(
+      const Duration(milliseconds: 350),
+      () => unawaited(_search(text, local, localMs)),
+    );
+  }
+
+  void _logSearch(
+    String text, {
+    required int local,
+    required int server,
+    required int localMs,
+    int? serverMs,
+    String? serverError,
+  }) {
+    final found = local + (server > 0 ? server : 0);
+    AppLog.event(
+      found == 0 ? 'music.search.no_results' : 'music.search',
+      props: {
+        'profileId': widget.profileId,
+        'chars': text.length,
+        'local': local,
+        'server': server,
+        'localMs': localMs,
+        'librarySize': librarySongs.length,
+        if (serverMs != null) 'serverMs': serverMs,
+        if (serverError != null) 'serverError': serverError,
+        // The words are only recorded when nothing was found, so a missed
+        // song can be explained.
+        if (found == 0)
+          'query': text.length > 80 ? text.substring(0, 80) : text,
+      },
+    );
   }
 
   Future<void> _syncProfileState() async {
@@ -1708,6 +1938,7 @@ class _MusicScreenState extends State<MusicScreen>
   Future<void> _restorePlaybackSession() async {
     final saved = await music.loadPlaybackSession(widget.profileId);
     if (saved == null) {
+      await _adoptLivePlayback();
       return;
     }
     final entriesRaw = saved['queueEntries'];
@@ -1743,6 +1974,9 @@ class _MusicScreenState extends State<MusicScreen>
       }
     }
     if (restoredEntries.isEmpty || !mounted) {
+      if (mounted) {
+        await _adoptLivePlayback();
+      }
       return;
     }
     final index = (saved['index'] as num?)?.toInt() ?? 0;
@@ -1795,17 +2029,72 @@ class _MusicScreenState extends State<MusicScreen>
       }
       status = 'Restored last listening session.';
     });
-    final shared = MusicMiniPlayerService.instance;
-    if (shared.player != null &&
-        shared.loadedTrackId == restoredEntries[restoredIndex].track.id) {
-      // Still playing in the background: attach instead of restarting.
-      await _ensurePlayer();
-      if (mounted) setState(() {});
+    if (await _adoptLivePlayback()) {
       return;
     }
     if (widget.resumeSession && mounted) {
       await _resumeActiveTrack();
     }
+  }
+
+  /// Music that kept playing after this screen closed (mini player, car) is
+  /// the truth about what is playing. The saved session can be several
+  /// tracks behind it, which used to show the previous song's title and
+  /// restart that song when Play was pressed.
+  Future<bool> _adoptLivePlayback() async {
+    final shared = MusicMiniPlayerService.instance;
+    final liveTrack = shared.activeTrack;
+    if (shared.player == null ||
+        liveTrack == null ||
+        shared.loadedTrackId != liveTrack.id ||
+        !mounted) {
+      return false;
+    }
+    final liveQueue = shared.queue;
+    var sameQueue = activeQueue.length == liveQueue.length;
+    for (var i = 0; sameQueue && i < liveQueue.length; i++) {
+      sameQueue = activeQueue[i].track.id == liveQueue[i].id;
+    }
+    final savedIndex = activeQueueIndex;
+    setState(() {
+      if (!sameQueue) {
+        activeQueue = _entriesFromTracks(
+          liveQueue,
+          type: _QueueEntryType.context,
+        );
+        stableShuffleOrder = [];
+      }
+      activeQueueIndex = shared.queueIndex;
+      loadedTrackId = liveTrack.id;
+      resumePosition = Duration.zero;
+      status = 'Now playing ${liveTrack.title}';
+    });
+    await _ensurePlayer();
+    if (!mounted) {
+      return true;
+    }
+    setState(() {});
+    _logPlaybackAnalytics(
+      'music.playback.adopted_live',
+      details: {
+        'savedIndex': savedIndex,
+        'liveIndex': shared.queueIndex,
+        'sameQueue': sameQueue,
+        ..._playerSnapshot(),
+      },
+    );
+    AudioBackgroundService.instance.updateNowPlaying(
+      id: liveTrack.id,
+      title: liveTrack.title,
+      artist: liveTrack.artist,
+      album: liveTrack.album,
+      duration: Duration(seconds: liveTrack.durationSeconds),
+      artUri: _coverArtUrl(liveTrack) == null
+          ? null
+          : Uri.tryParse(_coverArtUrl(liveTrack)!),
+    );
+    unawaited(_loadLyricsForTrack(liveTrack));
+    return true;
   }
 
   Future<void> _saveSetup(
@@ -1867,18 +2156,51 @@ class _MusicScreenState extends State<MusicScreen>
     await _syncProfileState();
   }
 
-  Future<void> _search(String text) async {
+  /// Asks the server for [text] and adds anything the device did not find.
+  Future<void> _search(
+    String text,
+    List<MusicTrack> local,
+    int localMs,
+  ) async {
     final nav = client;
     if (nav == null) {
       return;
     }
+    final watch = Stopwatch()..start();
     try {
       final results = await nav.searchSongs(text, limit: 40);
       if (!mounted || query.text.trim() != text) {
         return;
       }
-      setState(() => searchResults = results);
-    } catch (_) {}
+      final seen = {for (final track in local) track.id};
+      final extra = [
+        for (final track in results)
+          if (seen.add(track.id)) track,
+      ];
+      setState(() {
+        searchResults = [...local, ...extra];
+        searchingServer = false;
+      });
+      _logSearch(
+        text,
+        local: local.length,
+        server: extra.length,
+        localMs: localMs,
+        serverMs: watch.elapsedMilliseconds,
+      );
+    } catch (error) {
+      if (mounted && query.text.trim() == text) {
+        setState(() => searchingServer = false);
+      }
+      _logSearch(
+        text,
+        local: local.length,
+        server: 0,
+        localMs: localMs,
+        serverMs: watch.elapsedMilliseconds,
+        serverError: error.runtimeType.toString(),
+      );
+    }
   }
 
   Future<void> _playTrack(
@@ -1888,6 +2210,7 @@ class _MusicScreenState extends State<MusicScreen>
     _QueueEntryType queueEntryType = _QueueEntryType.context,
     String? queueSourceLabel,
     Duration? startAt,
+    bool recovering = false,
   }) async {
     String? mediaSource;
     final download = downloadIndex[track.id];
@@ -1900,12 +2223,17 @@ class _MusicScreenState extends State<MusicScreen>
     if (mediaSource == null || mediaSource.trim().isEmpty) {
       if (mounted) {
         setState(() {
+          trackLoading = false;
           playbackError =
               'This song cannot be played because its stream URL is missing.';
         });
       }
       return;
     }
+    // The newest request owns playback. An older request that finishes
+    // later must not change the queue, the title or the player.
+    final generation = ++_playGeneration;
+    final watch = Stopwatch()..start();
     final nextQueue =
         queue ??
         _entriesFromTracks(
@@ -1915,23 +2243,91 @@ class _MusicScreenState extends State<MusicScreen>
         );
     final resolvedQueueIndex =
         queueIndex ?? nextQueue.indexWhere((item) => item.track.id == track.id);
-    if (mounted) {
-      setState(() {
-        trackLoading = true;
-        playbackBuffering = false;
-        playbackError = '';
-      });
+    final resumeAt = startAt != null && startAt > const Duration(seconds: 1)
+        ? startAt
+        : null;
+    // What is about to play is shown straight away, before the stream
+    // opens, so the title, artwork and queue always describe the track that
+    // was asked for last. That is also the one the player opens last.
+    void commit() {
+      if (!recovering &&
+          activeQueue.isNotEmpty &&
+          activeQueueIndex >= 0 &&
+          activeQueueIndex < activeQueue.length) {
+        playedQueueHistory = [
+          ...playedQueueHistory.take(99),
+          activeQueue[activeQueueIndex],
+        ];
+      }
+      activeQueue = nextQueue;
+      activeQueueIndex = resolvedQueueIndex < 0 ? 0 : resolvedQueueIndex;
+      if (shuffleEnabled && stableShuffleOrder.isEmpty) {
+        stableShuffleOrder = List<int>.generate(nextQueue.length, (i) => i)
+          ..shuffle(math.Random(nextQueue.length));
+      } else if (!shuffleEnabled) {
+        stableShuffleOrder = [];
+      }
+      trackLoading = true;
+      playbackBuffering = false;
+      playbackError = '';
+      position = resumeAt ?? Duration.zero;
+      _lastPaintedPosition = position;
+      if (track.durationSeconds > 0) {
+        duration = Duration(seconds: track.durationSeconds);
+      }
+      if (!recovering) {
+        nowPlayingPane = _NowPlayingPane.vinyl;
+      }
+      status = 'Now playing ${track.title}';
     }
-    final activePlayer = await _ensurePlayer();
+
+    if (mounted) {
+      setState(commit);
+    } else {
+      commit();
+    }
     _logPlaybackAnalytics(
       'music.playback.start_requested',
-      details: {'trackId': track.id},
+      details: {
+        'trackId': track.id,
+        'generation': generation,
+        'recovering': recovering,
+        if (resumeAt != null) 'startAtMs': resumeAt.inMilliseconds,
+      },
     );
+    AudioBackgroundService.instance.updateNowPlaying(
+      id: track.id,
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      duration: Duration(seconds: track.durationSeconds),
+      artUri: _coverArtUrl(track) == null
+          ? null
+          : Uri.tryParse(_coverArtUrl(track)!),
+    );
+    if (!await MusicAudioFocus.instance.acquire(
+      recovering ? 'recover' : 'track',
+    )) {
+      if (mounted && generation == _playGeneration) {
+        setState(() {
+          trackLoading = false;
+          playbackError =
+              'Music can\'t start while a call is using your phone\'s audio.';
+        });
+      }
+      return;
+    }
+    if (generation != _playGeneration) {
+      _logSupersededPlay(track, generation, 'before_open');
+      return;
+    }
+    final activePlayer = await _ensurePlayer();
     try {
-      final resumeAt = startAt != null && startAt > const Duration(seconds: 1)
-          ? startAt
-          : null;
       await activePlayer.open(Media(mediaSource, start: resumeAt));
+      if (generation != _playGeneration) {
+        _logSupersededPlay(track, generation, 'after_open');
+        return;
+      }
       await activePlayer.play();
       final upstream = track.streamUrl;
       WatchPartyService.instance.registerLocalPlayback(
@@ -1956,7 +2352,11 @@ class _MusicScreenState extends State<MusicScreen>
       );
       loadedTrackId = track.id;
       resumePosition = Duration.zero;
-    } catch (_) {
+    } catch (error) {
+      if (generation != _playGeneration) {
+        return;
+      }
+      loadedTrackId = null;
       if (mounted) {
         setState(() {
           trackLoading = false;
@@ -1968,66 +2368,44 @@ class _MusicScreenState extends State<MusicScreen>
       AppLog.warn(
         LogCategory.playback,
         'Music track failed to start.',
+        error: error,
         details: {
           'profileId': widget.profileId,
           'trackId': track.id,
           'title': track.title,
+          'openMs': watch.elapsedMilliseconds,
         },
       );
       _logPlaybackAnalytics(
         'music.playback.start_failed',
-        details: {'trackId': track.id},
+        details: {'trackId': track.id, 'openMs': watch.elapsedMilliseconds},
       );
       return;
     }
-    await music.upsertRecentlyPlayed(widget.profileId, track);
-    await music.recordPlay(widget.profileId, track);
-    recent = await music.recentlyPlayed(widget.profileId);
-    playCounts = await music.playCounts(widget.profileId);
-    mostPlayed = await music.mostPlayed(widget.profileId, limit: 12);
-    await _syncProfileState();
-    if (!mounted) {
+    if (generation != _playGeneration) {
+      _logSupersededPlay(track, generation, 'after_play');
       return;
     }
-    setState(() {
-      if (activeQueue.isNotEmpty &&
-          activeQueueIndex >= 0 &&
-          activeQueueIndex < activeQueue.length) {
-        playedQueueHistory = [
-          ...playedQueueHistory.take(99),
-          activeQueue[activeQueueIndex],
-        ];
-      }
-      activeQueue = nextQueue;
-      activeQueueIndex = resolvedQueueIndex < 0 ? 0 : resolvedQueueIndex;
-      if (shuffleEnabled && stableShuffleOrder.isEmpty) {
-        stableShuffleOrder = List<int>.generate(nextQueue.length, (i) => i)
-          ..shuffle(math.Random(nextQueue.length));
-      } else if (!shuffleEnabled) {
-        stableShuffleOrder = [];
-      }
+    if (mounted) {
+      setState(() {
+        trackLoading = false;
+        playbackBuffering = activePlayer.state.buffering;
+        playing = activePlayer.state.playing;
+      });
+    } else {
       trackLoading = false;
-      playbackBuffering = false;
-      playing = true;
-      nowPlayingPane = _NowPlayingPane.vinyl;
-      status = 'Now playing ${track.title}';
-    });
+    }
     DeviceConnection.instance.setMediaActive('music', true);
     _logPlaybackAnalytics(
       'music.playback.started',
-      details: {'trackId': track.id},
+      details: {
+        'trackId': track.id,
+        'generation': generation,
+        'openMs': watch.elapsedMilliseconds,
+        'recovering': recovering,
+      },
     );
     _syncMiniPlayerFromState();
-    AudioBackgroundService.instance.updateNowPlaying(
-      id: track.id,
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      duration: Duration(seconds: track.durationSeconds),
-      artUri: _coverArtUrl(track) == null
-          ? null
-          : Uri.tryParse(_coverArtUrl(track)!),
-    );
     AudioBackgroundService.instance.updatePlayback(
       playing: true,
       position: position,
@@ -2042,11 +2420,55 @@ class _MusicScreenState extends State<MusicScreen>
       ),
     );
     vinylController?.repeat();
-    unawaited(_presentPlayerSheetIfNeeded());
     unawaited(_persistActiveSharedQueue());
     unawaited(_savePlaybackSession());
+    if (recovering) {
+      return;
+    }
+    unawaited(_presentPlayerSheetIfNeeded());
     unawaited(_feedRecommendationsIfNeeded());
     unawaited(_loadLyricsForTrack(track));
+    unawaited(_recordTrackStarted(track));
+  }
+
+  void _logSupersededPlay(MusicTrack track, int generation, String stage) {
+    _logPlaybackAnalytics(
+      'music.playback.start_superseded',
+      details: {
+        'supersededTrackId': track.id,
+        'generation': generation,
+        'latestGeneration': _playGeneration,
+        'stage': stage,
+      },
+    );
+  }
+
+  /// History and sync bookkeeping for a track that has started. It runs
+  /// after playback begins so slow storage or network never delays the
+  /// title, the queue or the next tap.
+  Future<void> _recordTrackStarted(MusicTrack track) async {
+    try {
+      await music.upsertRecentlyPlayed(widget.profileId, track);
+      await music.recordPlay(widget.profileId, track);
+      final nextRecent = await music.recentlyPlayed(widget.profileId);
+      final nextCounts = await music.playCounts(widget.profileId);
+      final nextMostPlayed = await music.mostPlayed(widget.profileId, limit: 12);
+      if (mounted) {
+        setState(() {
+          recent = nextRecent;
+          playCounts = nextCounts;
+          mostPlayed = nextMostPlayed;
+        });
+      }
+      await _syncProfileState();
+    } catch (error) {
+      AppLog.warn(
+        LogCategory.playback,
+        'Music listening history could not be saved.',
+        error: error,
+        details: {'profileId': widget.profileId, 'trackId': track.id},
+      );
+    }
   }
 
   Future<void> _playFromList(List<MusicTrack> tracks, int index) async {
@@ -2243,8 +2665,9 @@ class _MusicScreenState extends State<MusicScreen>
       unawaited(_savePlaybackSession());
       return;
     }
+    final insertAt = (activeQueueIndex + 1).clamp(0, next.length);
     next.insert(
-      (activeQueueIndex + 1).clamp(0, next.length),
+      insertAt,
       _QueueEntry(
         entryId: const Uuid().v4(),
         track: track,
@@ -2255,9 +2678,16 @@ class _MusicScreenState extends State<MusicScreen>
     setState(() {
       activeQueue = next;
       if (shuffleEnabled) {
-        stableShuffleOrder = List<int>.generate(next.length, (i) => i)
-          ..shuffle(math.Random(next.length));
+        // Keep what is coming up; the new song really does play next.
+        stableShuffleOrder = shuffleOrderAfterInsert(
+          stableShuffleOrder,
+          at: insertAt,
+          count: 1,
+          currentIndex: activeQueueIndex,
+          playNext: true,
+        );
       }
+      status = 'Playing next: ${track.title}';
     });
     unawaited(_persistActiveSharedQueue());
     unawaited(_savePlaybackSession());
@@ -2280,6 +2710,7 @@ class _MusicScreenState extends State<MusicScreen>
       ),
     );
     setState(() {
+      _keepShuffleOrderForAppended(1);
       activeQueue = next;
       _normalizeQueueState();
     });
@@ -2316,8 +2747,18 @@ class _MusicScreenState extends State<MusicScreen>
       unawaited(_savePlaybackSession());
       return;
     }
-    next.insertAll((activeQueueIndex + 1).clamp(0, next.length), entries);
+    final insertAt = (activeQueueIndex + 1).clamp(0, next.length);
+    next.insertAll(insertAt, entries);
     setState(() {
+      if (shuffleEnabled && stableShuffleOrder.length == activeQueue.length) {
+        stableShuffleOrder = shuffleOrderAfterInsert(
+          stableShuffleOrder,
+          at: insertAt,
+          count: entries.length,
+          currentIndex: activeQueueIndex,
+          playNext: true,
+        );
+      }
       activeQueue = next;
       _normalizeQueueState();
       status = 'Added ${tracks.length} tracks next.';
@@ -2345,12 +2786,28 @@ class _MusicScreenState extends State<MusicScreen>
       sourceLabel: sourceLabel,
     );
     setState(() {
+      _keepShuffleOrderForAppended(entries.length);
       activeQueue = [...activeQueue, ...entries];
       _normalizeQueueState();
       status = 'Added ${tracks.length} tracks at queue end.';
     });
     unawaited(_persistActiveSharedQueue());
     unawaited(_savePlaybackSession());
+  }
+
+  /// Call before appending [count] songs: with shuffle on they play last and
+  /// the order of everything already queued is left alone.
+  void _keepShuffleOrderForAppended(int count) {
+    if (!shuffleEnabled || stableShuffleOrder.length != activeQueue.length) {
+      return;
+    }
+    stableShuffleOrder = shuffleOrderAfterInsert(
+      stableShuffleOrder,
+      at: activeQueue.length,
+      count: count,
+      currentIndex: activeQueueIndex,
+      playNext: false,
+    );
   }
 
   Future<void> _reorderQueueEntry(int oldIndex, int newIndex) async {
@@ -2466,6 +2923,7 @@ class _MusicScreenState extends State<MusicScreen>
     }
     DeviceConnection.instance.setMediaActive('music', false);
     _logPlaybackAnalytics('music.playback.stopped');
+    unawaited(MusicAudioFocus.instance.release('stopped'));
     if (!mounted) {
       return;
     }
@@ -4611,6 +5069,7 @@ class _MusicScreenState extends State<MusicScreen>
       return;
     }
     if (playing) {
+      MusicAudioFocus.instance.listenerTookControl();
       await activePlayer.pause();
       DeviceConnection.instance.setMediaActive('music', false);
       _logPlaybackAnalytics('music.playback.paused');
@@ -4633,9 +5092,21 @@ class _MusicScreenState extends State<MusicScreen>
         );
       }
     } else {
+      if (!await MusicAudioFocus.instance.acquire('resume')) {
+        if (mounted) {
+          setState(() {
+            playbackError =
+                'Music can\'t start while a call is using your phone\'s audio.';
+          });
+        }
+        return;
+      }
       await activePlayer.play();
       DeviceConnection.instance.setMediaActive('music', true);
-      _logPlaybackAnalytics('music.playback.resumed');
+      _logPlaybackAnalytics(
+        'music.playback.resumed',
+        details: _playerSnapshot(),
+      );
       AudioBackgroundService.instance.updatePlayback(
         playing: true,
         position: position,
@@ -4662,6 +5133,9 @@ class _MusicScreenState extends State<MusicScreen>
     if (activePlayer == null) {
       return;
     }
+    // A pause from the listener (screen, notification, headset, car) must
+    // not be undone when a short interruption ends.
+    MusicAudioFocus.instance.listenerTookControl();
     try {
       await activePlayer.pause();
       DeviceConnection.instance.setMediaActive('music', false);
@@ -4675,36 +5149,41 @@ class _MusicScreenState extends State<MusicScreen>
         duration: duration,
         buffering: trackLoading || playbackBuffering,
       );
+      unawaited(_savePlaybackSession());
     } catch (_) {}
   }
 
-  Future<void> _resumeAfterInterruption() async {
-    final activePlayer = player;
-    if (activePlayer == null || activeTrack == null || playing) {
+  /// "Play" from the notification, a headset, Bluetooth or the car. It only
+  /// ever resumes what is already queued here: it never pauses music that is
+  /// playing and never starts something new by itself, so a play key meant
+  /// for another music app cannot start MILLITOP TV.
+  Future<void> _playFromMediaSession() async {
+    final track = activeTrack;
+    if (track == null) {
+      _logPlaybackAnalytics(
+        'music.media_session.play_ignored',
+        details: {'reason': 'nothing_queued'},
+      );
       return;
     }
-    try {
-      await activePlayer.play();
-      DeviceConnection.instance.setMediaActive('music', true);
+    if (playing && loadedTrackId == track.id) {
       _logPlaybackAnalytics(
-        'music.playback.resumed',
-        details: {'reason': 'audio_interruption_end'},
+        'music.media_session.play_ignored',
+        details: {'reason': 'already_playing'},
       );
-      AudioBackgroundService.instance.updatePlayback(
-        playing: true,
-        position: position,
-        duration: duration,
-        buffering: trackLoading || playbackBuffering,
-      );
-    } catch (error, stack) {
-      AppLog.warn(
-        LogCategory.playback,
-        'Music playback did not resume after interruption.',
-        error: error,
-        stackTrace: stack,
-        details: {'profileId': widget.profileId},
-      );
+      return;
     }
+    _logPlaybackAnalytics('music.media_session.play');
+    await _togglePlayPause();
+  }
+
+  /// "Stop" from the notification, Bluetooth or the car pauses and keeps
+  /// the queue. Some cars send Stop when they switch source, and that used
+  /// to wipe the queue that had been built up.
+  Future<void> _stopFromMediaSession() async {
+    _logPlaybackAnalytics('music.media_session.stop');
+    await _pausePlayback(reason: 'media_session_stop');
+    unawaited(MusicAudioFocus.instance.release('media_session_stop'));
   }
 
   Future<void> _setVolume(double value) async {
@@ -5018,22 +5497,43 @@ class _MusicScreenState extends State<MusicScreen>
   }
 
   Future<void> _searchImmersiveSongs(String text) async {
-    final nav = client;
-    if (nav == null || text.trim().length < 2) {
+    final wanted = text.trim();
+    if (wanted.length < 2) {
       if (mounted) {
-        setState(() => immersiveSearchResults = []);
+        setState(() {
+          immersiveSearchResults = [];
+          immersiveSearchLoading = false;
+        });
       }
       return;
     }
-    setState(() => immersiveSearchLoading = true);
+    // Instant matches from the device first; the server adds the rest.
+    final local = _localSearchIndex().search(wanted, limit: 24);
+    final nav = client;
+    setState(() {
+      immersiveSearchResults = local;
+      immersiveSearchLoading = nav != null;
+    });
+    if (nav == null) {
+      return;
+    }
     try {
-      final results = await nav.searchSongs(text.trim(), limit: 24);
-      if (!mounted) {
+      final results = await nav.searchSongs(wanted, limit: 24);
+      if (!mounted || immersiveSearch.text.trim() != wanted) {
         return;
       }
-      setState(() => immersiveSearchResults = results);
+      final seen = {for (final track in local) track.id};
+      setState(
+        () => immersiveSearchResults = [
+          ...local,
+          for (final track in results)
+            if (seen.add(track.id)) track,
+        ],
+      );
+    } catch (_) {
+      // The device results stay on screen.
     } finally {
-      if (mounted) {
+      if (mounted && immersiveSearch.text.trim() == wanted) {
         setState(() => immersiveSearchLoading = false);
       }
     }
@@ -5921,7 +6421,195 @@ class _MusicScreenState extends State<MusicScreen>
     );
   }
 
-  Widget _trackTile(MusicTrack track, {VoidCallback? onTap}) {
+  int _sortedSongsKey = 0;
+  List<MusicTrack> _sortedSongsCache = const [];
+
+  /// The Songs list, filtered and sorted. Sorting thousands of songs on
+  /// every repaint froze the screen, so the result is kept until the
+  /// library, the filter, the sort or the favourites change.
+  List<MusicTrack> _sortedSongs(List<MusicTrack> tracks) {
+    final key = Object.hash(
+      identityHashCode(tracks),
+      tracks.length,
+      songsFilter,
+      songsSort,
+      songsFilter == _SongsFilter.favorites ? favorites.length : 0,
+      songsFilter == _SongsFilter.favorites ? identityHashCode(favorites) : 0,
+      songsFilter == _SongsFilter.mostPlayed || songsSort == _SongsSort.plays
+          ? identityHashCode(playCounts)
+          : 0,
+    );
+    if (key == _sortedSongsKey && _sortedSongsCache.isNotEmpty) {
+      return _sortedSongsCache;
+    }
+    final filtered = switch (songsFilter) {
+      _SongsFilter.favorites =>
+        tracks.where((item) => _isFavorite(item.id)).toList(),
+      _SongsFilter.mostPlayed =>
+        tracks.where((item) => (playCounts[item.id] ?? 0) > 0).toList(),
+      _SongsFilter.all => [...tracks],
+    };
+    String Function(MusicTrack)? text;
+    switch (songsSort) {
+      case _SongsSort.artist:
+        text = (track) => track.artist;
+      case _SongsSort.album:
+        text = (track) => track.album;
+      case _SongsSort.title:
+        text = (track) => track.title;
+      case _SongsSort.plays:
+        filtered.sort(
+          (a, b) => (playCounts[b.id] ?? 0).compareTo(playCounts[a.id] ?? 0),
+        );
+    }
+    if (text != null) {
+      final keyed = [
+        for (final track in filtered) (text(track).toLowerCase(), track),
+      ]..sort((a, b) => a.$1.compareTo(b.$1));
+      filtered
+        ..clear()
+        ..addAll(keyed.map((item) => item.$2));
+    }
+    _sortedSongsKey = key;
+    _sortedSongsCache = filtered;
+    return filtered;
+  }
+
+  /// Search results, in best-match order, with one-tap queue buttons.
+  Widget _searchResultsView() {
+    final results = searchResults;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+          child: Row(
+            children: [
+              Text(
+                results.isEmpty
+                    ? (searchingServer ? 'Searching…' : 'No songs found')
+                    : '${results.length} ${results.length == 1 ? 'song' : 'songs'}',
+                style: TextStyle(color: _MusicPaint.onSurface70),
+              ),
+              if (searchingServer) ...[
+                const SizedBox(width: 10),
+                const SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                if (results.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Checking the server for more…',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: _MusicPaint.onSurface70),
+                    ),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        ),
+        Expanded(
+          child: results.isEmpty && !searchingServer
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'Nothing in your music matches “${query.text.trim()}”. '
+                      'Check the spelling or try fewer words.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  key: const PageStorageKey('search-list'),
+                  itemCount: results.length,
+                  itemBuilder: (context, index) => _trackTile(
+                    results[index],
+                    quickQueue: true,
+                    onTap: () => unawaited(_playSearchResult(results, index)),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// Plays a search result without throwing away a queue that has been
+  /// built up: the song goes in right after the current one and starts.
+  Future<void> _playSearchResult(List<MusicTrack> results, int index) async {
+    final track = results[index];
+    if (activeQueue.isEmpty || !_canManageSharedQueue()) {
+      await _playFromList(results, index);
+      return;
+    }
+    final at = (activeQueueIndex + 1).clamp(0, activeQueue.length);
+    final next = [...activeQueue]
+      ..insert(
+        at,
+        _QueueEntry(
+          entryId: const Uuid().v4(),
+          track: track,
+          type: _QueueEntryType.manual,
+          sourceLabel: 'Search',
+        ),
+      );
+    if (shuffleEnabled && stableShuffleOrder.length == activeQueue.length) {
+      // Keep the shuffled order of everything else; this song plays now.
+      stableShuffleOrder = shuffleOrderAfterInsert(
+        stableShuffleOrder,
+        at: at,
+        count: 1,
+        currentIndex: activeQueueIndex,
+        playNext: true,
+      );
+    }
+    await _playTrack(track, queue: next, queueIndex: at);
+  }
+
+  Future<void> _queueFromSearch(MusicTrack track, {required bool next}) async {
+    if (next) {
+      await _playNext(track);
+    } else {
+      await _addTracksLast([track], sourceLabel: 'Add to queue');
+    }
+    if (!mounted) {
+      return;
+    }
+    AppLog.event(
+      'music.search.queued',
+      props: {
+        'profileId': widget.profileId,
+        'trackId': track.id,
+        'next': next,
+        'queueLength': activeQueue.length,
+      },
+    );
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(milliseconds: 1400),
+          content: Text(
+            next
+                ? 'Playing next: ${track.title}'
+                : 'Added to queue: ${track.title}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      );
+  }
+
+  Widget _trackTile(
+    MusicTrack track, {
+    VoidCallback? onTap,
+    bool quickQueue = false,
+  }) {
     final selected = selectedTrackIds.contains(track.id);
     final tile = ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -5953,7 +6641,21 @@ class _MusicScreenState extends State<MusicScreen>
                 color: _MusicPaint.accent,
               ),
             ),
-          Text(_durationLabel(track.durationSeconds)),
+          if (quickQueue && !multiSelectMode) ...[
+            IconButton(
+              tooltip: 'Play next',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.queue_play_next),
+              onPressed: () => unawaited(_queueFromSearch(track, next: true)),
+            ),
+            IconButton(
+              tooltip: 'Add to queue',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.playlist_add),
+              onPressed: () => unawaited(_queueFromSearch(track, next: false)),
+            ),
+          ] else
+            Text(_durationLabel(track.durationSeconds)),
           PopupMenuButton<_TrackAction>(
             tooltip: 'More',
             onSelected: (action) => unawaited(_onTrackAction(track, action)),
@@ -6729,48 +7431,14 @@ class _MusicScreenState extends State<MusicScreen>
   }
 
   Widget _centerContent(bool compact) {
-    final tracks = query.text.trim().length >= 2
-        ? searchResults
-        : (librarySongs.isNotEmpty ? librarySongs : _libraryTracks);
+    if (query.text.trim().length >= 2) {
+      // The search box is on every tab, so its results are too.
+      return _searchResultsView();
+    }
+    final tracks = librarySongs.isNotEmpty ? librarySongs : _libraryTracks;
     switch (section) {
       case _MusicSection.songs:
-        var filtered = tracks;
-        switch (songsFilter) {
-          case _SongsFilter.favorites:
-            filtered = tracks.where((item) => _isFavorite(item.id)).toList();
-            break;
-          case _SongsFilter.mostPlayed:
-            filtered = tracks
-                .where((item) => (playCounts[item.id] ?? 0) > 0)
-                .toList();
-            break;
-          case _SongsFilter.all:
-            break;
-        }
-        switch (songsSort) {
-          case _SongsSort.artist:
-            filtered.sort(
-              (a, b) =>
-                  a.artist.toLowerCase().compareTo(b.artist.toLowerCase()),
-            );
-            break;
-          case _SongsSort.album:
-            filtered.sort(
-              (a, b) => a.album.toLowerCase().compareTo(b.album.toLowerCase()),
-            );
-            break;
-          case _SongsSort.plays:
-            filtered.sort(
-              (a, b) =>
-                  (playCounts[b.id] ?? 0).compareTo(playCounts[a.id] ?? 0),
-            );
-            break;
-          case _SongsSort.title:
-            filtered.sort(
-              (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-            );
-            break;
-        }
+        final filtered = _sortedSongs(tracks);
         return Column(
           children: [
             Row(

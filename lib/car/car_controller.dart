@@ -314,10 +314,18 @@ class CarController {
         break;
       case CarSource.music:
       case CarSource.none:
-        if (music.current == null) {
-          await playFromSearch('');
-        } else {
+        if (music.current != null || music.screenOwnsPlayback) {
+          // Resumes what is queued; the Music screen ignores it when it
+          // has nothing queued.
           await music.play();
+        } else {
+          // A bare Play key (Bluetooth connecting, a headset button, a key
+          // meant for another music app) must not start music by itself.
+          // "Play MILLITOP TV" by voice still does, through playFromSearch.
+          AppLog.event(
+            'car.play_ignored',
+            props: {'reason': 'nothing_queued', 'active': active.name},
+          );
         }
     }
   }

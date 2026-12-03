@@ -106,16 +106,47 @@ class AudioBackgroundService extends BaseAudioHandler
     );
   }
 
+  bool? _pushedPlaying;
+  bool? _pushedBuffering;
+  int _pushedQueueIndex = -1;
+  Duration _pushedPosition = Duration.zero;
+  DateTime? _pushedAt;
+
   void updatePlayback({
     required bool playing,
     required Duration position,
     required Duration duration,
     bool buffering = false,
   }) {
+    if (duration.inMilliseconds > 0) {
+      final item = mediaItem.value;
+      if (item != null && item.duration != duration) {
+        mediaItem.add(item.copyWith(duration: duration));
+      }
+    }
+    // Android works out the position between updates by itself. Sending
+    // the state on every position tick rebuilt the media notification
+    // many times a second, so it is only sent when something changed: play
+    // or pause, buffering, a new track, or a seek.
+    final now = DateTime.now();
+    final pushedAt = _pushedAt;
+    if (pushedAt != null &&
+        _pushedPlaying == playing &&
+        _pushedBuffering == buffering &&
+        _pushedQueueIndex == _currentQueueIndex &&
+        now.difference(pushedAt) < const Duration(seconds: 15)) {
+      final expected =
+          _pushedPosition + (playing ? now.difference(pushedAt) : Duration.zero);
+      if ((position - expected).inMilliseconds.abs() < 1500) {
+        return;
+      }
+    }
+    _pushedPlaying = playing;
+    _pushedBuffering = buffering;
+    _pushedQueueIndex = _currentQueueIndex;
+    _pushedPosition = position;
+    _pushedAt = now;
     final speed = playing ? 1.0 : 0.0;
-    final state = buffering
-        ? AudioProcessingState.buffering
-        : (playing ? AudioProcessingState.ready : AudioProcessingState.ready);
     playbackState.add(
       PlaybackState(
         controls: [
@@ -124,7 +155,9 @@ class AudioBackgroundService extends BaseAudioHandler
           MediaControl.stop,
           MediaControl.skipToNext,
         ],
-        processingState: state,
+        processingState: buffering
+            ? AudioProcessingState.buffering
+            : AudioProcessingState.ready,
         playing: playing,
         updatePosition: position,
         bufferedPosition: position,
@@ -132,12 +165,6 @@ class AudioBackgroundService extends BaseAudioHandler
         queueIndex: _queueItems.isEmpty ? 0 : _currentQueueIndex,
       ),
     );
-    if (duration.inMilliseconds > 0) {
-      final item = mediaItem.value;
-      if (item != null && item.duration != duration) {
-        mediaItem.add(item.copyWith(duration: duration));
-      }
-    }
   }
 
   /// Android Auto, Google Assistant and the media notification. Set by
@@ -327,6 +354,7 @@ class AudioBackgroundService extends BaseAudioHandler
     _queueItems = const [];
     _libraryItems = const [];
     _currentQueueIndex = 0;
+    _pushedAt = null;
     playbackState.add(
       playbackState.value.copyWith(
         playing: false,
