@@ -1674,7 +1674,8 @@ class _MusicScreenState extends State<MusicScreen>
         );
         section = restored;
       }
-      query.text = savedUi['query']?.toString() ?? query.text;
+      // The last search is not restored: results now show on every tab,
+      // and opening Music should land on its home, not an old search.
       remoteControlMode = savedUi['remoteControlMode'] == true;
       final deepSection = widget.initialSection?.trim();
       if (deepSection != null && deepSection.isNotEmpty) {
@@ -1688,26 +1689,16 @@ class _MusicScreenState extends State<MusicScreen>
         query.text = deepQuery;
       }
       if (config != null) {
-        client = NavidromeClient(config!);
-        await client!.ping();
-        try {
-          await _syncPlaylistsFromServer(client!, silent: true);
-        } catch (_) {}
-        try {
-          await _syncFavoritesFromServer(client!);
-          favorites = await music.favorites(widget.profileId);
-        } catch (_) {
-          status =
-              'Could not refresh remote favorites. Showing local favorites.';
-        }
-        if (!_hasInitialPlayback) {
-          picks = await client!.randomSongs(limit: 24);
-        }
-        loadingLibrary = true;
-        unawaited(_hydrateLibrary(client!));
+        final nav = NavidromeClient(config!);
+        client = nav;
+        // Everything saved on the device is shown straight away. The server
+        // is refreshed in the background, so a slow or dropped mobile
+        // connection never blocks the screen or hides a cached library.
         if (!_hasInitialPlayback) {
           unawaited(_restorePlaybackSession());
         }
+        loadingLibrary = true;
+        unawaited(_refreshFromServer(nav));
       }
       if (!mounted) {
         return;
@@ -1763,6 +1754,73 @@ class _MusicScreenState extends State<MusicScreen>
         loading = false;
         error = e.toString().replaceFirst('Bad state: ', '');
       });
+    }
+  }
+
+  /// Brings playlists, favourites, picks and the full library up to date
+  /// from the server after the saved copies are already on screen.
+  Future<void> _refreshFromServer(NavidromeClient nav) async {
+    final watch = Stopwatch()..start();
+    try {
+      await nav.ping();
+    } catch (error) {
+      AppLog.warn(
+        LogCategory.playback,
+        'Music server could not be reached; showing saved music.',
+        error: error,
+        details: {
+          'profileId': widget.profileId,
+          'ms': watch.elapsedMilliseconds,
+          'cachedSongs': librarySongs.length,
+        },
+      );
+      if (!mounted) {
+        return;
+      }
+      final nothingSaved =
+          librarySongs.isEmpty && recent.isEmpty && activeQueue.isEmpty;
+      setState(() {
+        loadingLibrary = false;
+        if (nothingSaved) {
+          // Nothing to fall back on (first sign-in, wrong address).
+          this.error = error.toString().replaceFirst('Bad state: ', '');
+        } else {
+          status = 'Can\'t reach your music server. Showing saved music.';
+        }
+      });
+      return;
+    }
+    try {
+      await _syncPlaylistsFromServer(nav, silent: true);
+    } catch (_) {}
+    try {
+      await _syncFavoritesFromServer(nav);
+      final refreshed = await music.favorites(widget.profileId);
+      if (mounted) {
+        setState(() => favorites = refreshed);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => status =
+              'Could not refresh remote favorites. Showing local favorites.',
+        );
+      }
+    }
+    if (!_hasInitialPlayback) {
+      try {
+        final fresh = await nav.randomSongs(limit: 24);
+        if (mounted) {
+          setState(() => picks = fresh);
+        }
+      } catch (_) {}
+    }
+    AppLog.event(
+      'music.refresh_from_server',
+      props: {'profileId': widget.profileId, 'ms': watch.elapsedMilliseconds},
+    );
+    if (mounted) {
+      await _hydrateLibrary(nav);
     }
   }
 
@@ -1893,19 +1951,53 @@ class _MusicScreenState extends State<MusicScreen>
     }
   }
 
+  /// When each profile's full library was last downloaded in this run.
+  static final Map<int, DateTime> _libraryHydratedAt = {};
+
   Future<void> _hydrateLibrary(NavidromeClient nav) async {
+    final last = _libraryHydratedAt[widget.profileId];
+    if (librarySongs.isNotEmpty &&
+        last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 30)) {
+      // Reopening Music should not download and re-save the whole library
+      // again; that stalled the screen on every visit.
+      if (mounted) {
+        setState(() => loadingLibrary = false);
+      }
+      return;
+    }
+    final watch = Stopwatch()..start();
     try {
       final allSongs = await nav.allSongs();
       if (!mounted) {
         return;
       }
+      _libraryHydratedAt[widget.profileId] = DateTime.now();
       setState(() {
         librarySongs = allSongs;
         loadingLibrary = false;
       });
+      AppLog.event(
+        'music.library_loaded',
+        props: {
+          'profileId': widget.profileId,
+          'songs': allSongs.length,
+          'ms': watch.elapsedMilliseconds,
+        },
+      );
       await music.saveLibraryCache(widget.profileId, allSongs);
       unawaited(_refreshDownloads());
-    } catch (_) {
+    } catch (error) {
+      AppLog.warn(
+        LogCategory.playback,
+        'Music library could not be refreshed from the server.',
+        error: error,
+        details: {
+          'profileId': widget.profileId,
+          'ms': watch.elapsedMilliseconds,
+          'cachedSongs': librarySongs.length,
+        },
+      );
       if (!mounted) {
         return;
       }
@@ -2113,6 +2205,7 @@ class _MusicScreenState extends State<MusicScreen>
     final nav = NavidromeClient(next);
     await nav.ping();
     await music.saveConfig(widget.profileId, next);
+    _libraryHydratedAt.remove(widget.profileId);
     await _syncProfileState();
     if (!mounted) {
       return;
@@ -2129,6 +2222,7 @@ class _MusicScreenState extends State<MusicScreen>
 
   Future<void> _disconnectMusicProfile({bool hideMusicApp = false}) async {
     await _clearQueueAndStop();
+    _libraryHydratedAt.remove(widget.profileId);
     try {
       await music.clearConfig(widget.profileId);
     } catch (_) {}
