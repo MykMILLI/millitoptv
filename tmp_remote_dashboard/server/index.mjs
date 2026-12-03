@@ -331,18 +331,19 @@ registerDeviceRoutes(app, pool);
 // Email + password sign-in for households (pairing codes keep working).
 let accountAdmin;
 const accountSettings = new AccountSettings(pool, new SettingsSealer(loadAccountSecret()));
+const getAccountAdmin = () => {
+  if (accountAdmin === undefined) {
+    const key = serviceRoleKey();
+    accountAdmin = key
+      ? createClient(supabaseUrl, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })
+      : null;
+    if (!key) console.warn('Supabase service role key not configured: invites use sign-up and password resets are off.');
+  }
+  return accountAdmin;
+};
 registerAccountRoutes(app, pool, {
   authClient,
-  adminClient: () => {
-    if (accountAdmin === undefined) {
-      const key = serviceRoleKey();
-      accountAdmin = key
-        ? createClient(supabaseUrl, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } })
-        : null;
-      if (!key) console.warn('Supabase service role key not configured: invites use sign-up and password resets are off.');
-    }
-    return accountAdmin;
-  },
+  adminClient: getAccountAdmin,
   // Email settings copied from Home Hub (secrets/smtp.json) come first.
   mailer: new AccountMailer({ loadSmtp: async () => smtpFromFile() ?? accountSettings.smtp().catch(() => null) }),
   settings: accountSettings,
@@ -374,6 +375,14 @@ try {
       links: new DriveLinkStore(pool, new DriveSealer(loadAccountSecret())),
       client: new DriveClient(),
       pairings: new DrivePairings(),
+      // Signed in with Supabase already? A one-time link for the same email lets Mavae link herself.
+      signIn: async email => {
+        const admin = getAccountAdmin();
+        if (!admin) return null;
+        const { data, error } = await admin.auth.admin.generateLink({ type: 'magiclink', email });
+        const hash = data?.properties?.hashed_token;
+        return !error && typeof hash === 'string' && hash ? hash : null;
+      },
       // The journal is created further down; it is only used when someone asks for Drive.
       journal: (householdId, events) => mavaeJournal.store.addHub(householdId, events)
     })

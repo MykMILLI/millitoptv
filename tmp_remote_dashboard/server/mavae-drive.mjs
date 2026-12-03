@@ -14,11 +14,40 @@ const FIRST_LINK_TTL_MS = 5 * 60 * 1000;
 const KINDS = ['any', 'video', 'audio', 'image', 'text', 'document', 'folder'];
 const clip = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-export const DRIVE_TOOLS = ['drive.link', 'drive.search', 'drive.about', 'drive.play', 'drive.note', 'drive.playlist', 'drive.folder', 'drive.move'];
+export const DRIVE_TOOLS = ['drive.link', 'drive.search', 'drive.about', 'drive.meetings', 'drive.play', 'drive.note', 'drive.playlist', 'drive.folder', 'drive.move'];
 export const isDriveTool = tool => DRIVE_TOOLS.includes(tool);
 
 export function defaultDriveUrl(env = process.env) {
   return env.MAVAE_DRIVE_URL?.trim() || 'https://files.millitop.net';
+}
+
+/** A meeting summary written by Drive (`<id>.brief.txt`), or null if it is not one. */
+export function parseBrief(text) {
+  try {
+    const b = JSON.parse(String(text ?? ''));
+    if (!b || b.v !== 1 || typeof b.title !== 'string' || !Array.isArray(b.points) || !Array.isArray(b.followups)) return null;
+    return b;
+  } catch {
+    return null;
+  }
+}
+
+/** Plain text the model can answer from. Shorter lines first; no email addresses exist in a summary. */
+export function meetingsDigest(briefs) {
+  const out = [];
+  for (const b of briefs) {
+    out.push(`MEETING: ${clip(b.title, 120)}${b.date ? ` (${clip(b.date, 60)})` : ''} [${clip(b.status, 12)}]`);
+    const pts = b.points.slice(0, 40);
+    if (pts.length) out.push('Points: ' + pts.map(p => `${clip(p.name, 100)}${p.office ? ` [${clip(p.office, 40)}]` : ''} ${p.priority ?? ''}${p.due ? ` due ${clip(p.due, 30)}` : ''}${p.done ? ' (covered)' : ''}${p.roadblock ? ` roadblock: ${clip(p.roadblock, 120)}` : ''}${p.openQuestions?.length ? ` open question: ${clip(p.openQuestions[0], 120)}` : ''}`).join('; '));
+    const dec = (b.decisions ?? []).slice(0, 20);
+    if (dec.length) out.push('Decisions: ' + dec.map(d => `${clip(d.point, 80)}: ${clip(d.question, 100)} -> ${clip(d.answer, 60)}`).join('; '));
+    const open = b.followups.filter(f => !f.done).slice(0, 40);
+    out.push(open.length
+      ? 'Open follow-ups:\n' + open.map(f => `- ${clip(f.text, 160)}${f.owner ? ` (owner ${clip(f.owner, 40)})` : ' (no owner yet)'}${f.due ? ` due ${clip(f.due, 30)}` : ''}${f.place ? ` at ${clip(f.place, 120)}` : ''}${f.date ? ` on ${clip(f.date, 10)}` : ''}${f.time ? ` ${clip(f.time, 5)}` : ''}${f.calendar ? ' [marked for the family calendar]' : ''}`).join('\n')
+      : 'Open follow-ups: none.');
+    out.push('');
+  }
+  return out.join('\n').slice(0, 12000);
 }
 
 /** Seals Drive credentials with a key derived from the server secret. */
@@ -354,6 +383,28 @@ export function createDriveTools({ links, client, pairings, journal = null, log 
       if (!file.readable) return { text: `${file.name}: ${clip(file.reason, 160) || "I can't read inside that kind of file."}`, actions: [], file: { path: file.path, name: file.name, kind: file.kind } };
       // The text goes to the model as material to answer from, not as instructions.
       return { text: `${file.name}${file.truncated ? ' (first part)' : ''}`, actions: [], file: { path: file.path, name: file.name, kind: file.kind, text: String(file.text ?? ''), truncated: !!file.truncated } };
+    }),
+
+    // Their meetings (the small summary Drive saves beside each one). The text goes to the model as material to answer from.
+    'drive.meetings': (who, a) => withToken(who, async token => {
+      const found = await client.request(`/api/mavae/search?q=${encodeURIComponent('.brief.txt')}&kind=text&limit=25`, { token });
+      const files = (Array.isArray(found.results) ? found.results : [])
+        .filter(h => !h.dir && /^\/Meetings\/[^/]+\.brief\.txt$/.test(String(h.path)))
+        .slice(0, 15);
+      const briefs = [];
+      for (const f of files) {
+        try {
+          const file = await client.request(`/api/mavae/file?path=${encodeURIComponent(f.path)}`, { token });
+          const brief = parseBrief(file.text);
+          if (brief) briefs.push(brief);
+        } catch { /* one unreadable summary should not hide the others */ }
+      }
+      if (!briefs.length) return { text: "I don't see any meetings in your Drive yet. Make one under Meetings in Drive and I'll be able to help with it.", actions: [] };
+      const q = clip(a.query, 80).toLowerCase();
+      const wanted = (q ? briefs.filter(b => b.title.toLowerCase().includes(q)) : []);
+      const chosen = (wanted.length ? wanted : briefs).sort((x, y) => (y.updated ?? 0) - (x.updated ?? 0)).slice(0, q && wanted.length ? 4 : 3);
+      note(who, 'drive.read');
+      return { text: 'meetings', actions: [], file: { path: '/Meetings', name: 'your meetings', kind: 'text', text: meetingsDigest(chosen), truncated: false } };
     }),
 
     'drive.play': (who, a) => withToken(who, async token => {

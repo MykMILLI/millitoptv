@@ -222,3 +222,16 @@ test('connect-Drive route returns the sign-in link, then reports linked', async 
     assert.equal((await (await post(`${url}/drive`, { ...body, action: 'status' }, 'k')).json()).linked, true);
   });
 });
+
+test('the agenda and to-do actions, and the meetings tool, are known and explained to her', () => {
+  const todo = parseModelAnswer('On it.\nACTION: {"tool":"todo.add","items":["Order cables"]}');
+  assert.equal(todo.intent.tool, 'todo.add');
+  const agenda = parseModelAnswer('Done.\nACTION: {"tool":"agenda.add","entries":[{"title":"Walk the annex","date":"2026-12-10","time":"09:30"}]}');
+  assert.equal(agenda.intent.entries[0].title, 'Walk the annex');
+  assert.equal(parseModelAnswer('Sure.\nACTION: {"tool":"drive.meetings","query":""}').intent.tool, 'drive.meetings');
+  const prompt = systemPrompt({ name: 'Mykal Mills' }, homeContext({}), '', { skills: 'Extra depth: Lawyer.' });
+  assert.match(prompt, /agenda\.add/);
+  assert.match(prompt, /family sees where they are/);
+  assert.match(prompt, /drive\.meetings/);
+  assert.match(prompt, /Extra depth: Lawyer\./);
+});
