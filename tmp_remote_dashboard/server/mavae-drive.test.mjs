@@ -302,3 +302,11 @@ function fakeDriveWithBrief() {
   };
   return { fetchImpl, calls };
 }
+
+test('the meeting digest names attached files and where they are in Drive', () => {
+  const text = meetingsDigest([{ ...BRIEF, files: [
+    { name: 'Re cutover.msg', kind: 'email', point: 'Core switches', path: '/Meetings/m-1/Re cutover.msg' },
+    { name: 'example.com', kind: 'web' }
+  ] }]);
+  assert.match(text, /Attached: Re cutover\.msg \(email, for Core switches, in Drive at \/Meetings\/m-1\/Re cutover\.msg\); example\.com \(web\)/);
+});

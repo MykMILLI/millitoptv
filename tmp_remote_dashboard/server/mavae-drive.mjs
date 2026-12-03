@@ -39,6 +39,8 @@ export function meetingsDigest(briefs) {
     out.push(`MEETING: ${clip(b.title, 120)}${b.date ? ` (${clip(b.date, 60)})` : ''} [${clip(b.status, 12)}]`);
     const pts = b.points.slice(0, 40);
     if (pts.length) out.push('Points: ' + pts.map(p => `${clip(p.name, 100)}${p.office ? ` [${clip(p.office, 40)}]` : ''} ${p.priority ?? ''}${p.due ? ` due ${clip(p.due, 30)}` : ''}${p.done ? ' (covered)' : ''}${p.roadblock ? ` roadblock: ${clip(p.roadblock, 120)}` : ''}${p.openQuestions?.length ? ` open question: ${clip(p.openQuestions[0], 120)}` : ''}`).join('; '));
+    const files = (b.files ?? []).slice(0, 40);
+    if (files.length) out.push('Attached: ' + files.map(f => `${clip(f.name, 80)} (${clip(f.kind, 10)}${f.point ? `, for ${clip(f.point, 60)}` : ''}${f.path ? `, in Drive at ${clip(f.path, 160)}` : ''})`).join('; '));
     const dec = (b.decisions ?? []).slice(0, 20);
     if (dec.length) out.push('Decisions: ' + dec.map(d => `${clip(d.point, 80)}: ${clip(d.question, 100)} -> ${clip(d.answer, 60)}`).join('; '));
     const open = b.followups.filter(f => !f.done).slice(0, 40);
