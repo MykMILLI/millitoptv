@@ -1,3 +1,4 @@
+import { contextWindow } from './ai-provider.mjs';
 const soundIds = ['heavy-rain', 'thunder', 'white-noise', 'pink-noise'];
 const string = maxLength => ({type: 'string', minLength: 1, maxLength});
 const object = properties => ({type: 'object', properties,
@@ -105,7 +106,7 @@ export async function askMavaePlan(messages, {
       format: mavaePlanSchema,
       messages: [{role: 'system', content: instructions},
         ...messages.map(({role, text}) => ({role, content: text}))],
-      options: {num_ctx: 8192, num_predict: 768, temperature: 0.4}})
+      options: {num_ctx: contextWindow(instructions, messages.map(m => m.text)), num_predict: 768, temperature: 0.4}})
   });
   if (!response.ok) {
     await response.body?.cancel();

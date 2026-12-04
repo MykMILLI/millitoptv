@@ -70,8 +70,8 @@ class _MavaeHostState extends State<MavaeHost> {
             return Dialog(
               insetPadding: EdgeInsets.all(full ? 8 : 24),
               child: SizedBox(
-                width: full ? size.width : 620,
-                height: full ? size.height : size.height * .82,
+                width: full ? size.width : 860,
+                height: full ? size.height : size.height * .9,
                 child: Column(
                   children: [
                     Padding(
@@ -1172,8 +1172,8 @@ class _MavaeConversationState extends State<_MavaeConversation>
                     ),
                     enabled: !controller.busy && _applying == null,
                     minLines: 1,
-                    maxLines: 3,
-                    maxLength: 4000,
+                    maxLines: 10,
+                    maxLength: 12000,
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _send(),
                     decoration: InputDecoration(

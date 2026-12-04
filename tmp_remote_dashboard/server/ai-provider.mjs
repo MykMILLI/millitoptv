@@ -1,4 +1,12 @@
 import { MAVAE_PERSONA } from './mavae-persona.mjs';
+
+// Ollama's context window, in tokens. Normal chats use 8k; long messages
+// (people pasting a lot of context) get 16k so nothing is silently cut off.
+// About 3.5 characters per token, plus room for her instructions and reply.
+export function contextWindow(...texts) {
+  const chars = texts.flat().reduce((n, t) => n + String(t ?? '').length, 0);
+  return chars / 3.5 + 2500 > 8192 ? 16384 : 8192;
+}
 import { readFile } from 'node:fs/promises';
 
 const instructions = `You are MILLITOP AI, a helpful entertainment assistant.
@@ -139,7 +147,7 @@ export async function askOllama(messages, {
       stream: false,
       keep_alive: '15m',
       options: {
-        num_ctx: 8192,
+        num_ctx: contextWindow(localInstructions, messages.map(m => m.text)),
         num_predict: 512,
         temperature: 0.6
       }

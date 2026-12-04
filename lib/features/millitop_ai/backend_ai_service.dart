@@ -47,11 +47,11 @@ class BackendAiService implements AiService {
         .fold(0, (sum, message) => sum + message.text.trim().length);
     bool oversized() => messages
         .skip(start)
-        .any((message) => message.text.trim().length > 4000);
-    while (start < messages.length - 1 && (chars() > 12000 || oversized())) {
+        .any((message) => message.text.trim().length > 12000);
+    while (start < messages.length - 1 && (chars() > 40000 || oversized())) {
       start += 2;
     }
-    if (chars() > 12000 || oversized()) {
+    if (chars() > 40000 || oversized()) {
       throw const FormatException('Message is too long.');
     }
     final data = await _send({

@@ -107,6 +107,8 @@ app.use('/api/device/household/profiles', express.json({ limit: '64mb' }));
 app.use('/api/device/telemetry', express.json({ limit: '1mb' }));
 // Voice profiles carry a few short recordings.
 app.use('/api/hub/ears/enroll', express.json({ limit: '6mb' }));
+// Long messages to Mavae (up to 12,000 characters plus the conversation).
+app.use(['/api/hub/mavae', '/api/device/ai'], express.json({ limit: '256kb' }));
 app.use(express.json({ limit: '32kb' }));
 
 app.use('/api', (req, res, next) => {

@@ -668,9 +668,9 @@ class MavaeAgentService implements AiService {
     }
     var start = history.length > 7 ? history.length - 7 : 0;
     while (start < history.length - 1 &&
-        (history.skip(start).any((m) => m.text.length > 4000) ||
+        (history.skip(start).any((m) => m.text.length > 12000) ||
             history.skip(start).fold<int>(0, (n, m) => n + m.text.length) >
-                12000)) {
+                40000)) {
       start += 2;
     }
     final sent = history.skip(start).toList();
@@ -679,7 +679,7 @@ class MavaeAgentService implements AiService {
       // Her lessons ride along with the newest message, within the size limits.
       if (!isLast || _lessonBlock.isEmpty) return text;
       final combined = '$text\n\n$_lessonBlock';
-      return combined.length <= 3900 && sentChars + _lessonBlock.length + 2 <= 11800 ? combined : text;
+      return combined.length <= 11900 && sentChars + _lessonBlock.length + 2 <= 39800 ? combined : text;
     }
 
     final payload = <String, dynamic>{

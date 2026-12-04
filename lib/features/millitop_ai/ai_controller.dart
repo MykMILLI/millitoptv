@@ -20,8 +20,8 @@ class AiController extends ChangeNotifier {
   Future<void> send(String input) async {
     final text = input.trim();
     if (_disposed || _busy || text.isEmpty) return;
-    if (text.length > 4000) {
-      _error = 'Please keep messages under 4,000 characters.';
+    if (text.length > 12000) {
+      _error = 'Please keep messages under 12,000 characters.';
       notifyListeners();
       return;
     }

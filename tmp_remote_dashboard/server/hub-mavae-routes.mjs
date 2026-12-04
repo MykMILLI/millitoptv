@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { MAVAE_PERSONA } from './mavae-persona.mjs';
+import { contextWindow } from './ai-provider.mjs';
 import { looksLikeTeaching } from './mavae-lessons.mjs';
 import { DRIVE_TOOLS, isDriveTool } from './mavae-drive.mjs';
 import { WEB_SEARCH_TOOL, resultsBlock, searchEnabled, sourcesFrom, wantsSearch, webSearch } from './mavae-search.mjs';
@@ -236,7 +237,7 @@ async function askModel(message, history, member, home, lessons = '', {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model, stream: false, think: false, keep_alive: '15m',
-        options: { num_ctx: 8192, num_predict: surface === 'app' ? 600 : 320, temperature: 0.75 },
+        options: { num_ctx: contextWindow(messages.map(m => m.content)), num_predict: surface === 'app' ? 600 : 320, temperature: 0.75 },
         messages,
         ...(tools ? { tools } : {}),
       }),
@@ -340,13 +341,13 @@ export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey
     const key = bridgeKey();
     if (!key) return res.status(503).json({ error: 'Mavae for Home Hub is not set up yet (bridge key missing).' });
     if (!sameKey(req.get('x-hub-key') ?? '', key)) return res.status(401).json({ error: 'Not allowed.' });
-    const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 800) : '';
+    const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 12000) : '';
     if (!message) return res.status(400).json({ error: 'Ask me something.' });
     const member = typeof req.body?.member === 'object' && req.body.member ? {
       name: String(req.body.member.name ?? '').slice(0, 80),
     } : {};
     const history = Array.isArray(req.body?.history)
-      ? req.body.history.slice(-12).filter(m => m && typeof m.text === 'string').map(m => ({ role: m.role, text: m.text.slice(0, 800) }))
+      ? req.body.history.slice(-12).filter(m => m && typeof m.text === 'string').map(m => ({ role: m.role, text: m.text.slice(0, 4000) }))
       : [];
     // A correction ("no, I meant Costco", "remember that…"): Mavae learns.
     if (teach && looksLikeTeaching(message, { afterReply: history.some(m => m.role === 'assistant') })) {

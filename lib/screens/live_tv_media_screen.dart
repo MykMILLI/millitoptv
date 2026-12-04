@@ -3658,7 +3658,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       ?origin?.sourceName,
       if (added != null)
         'Added ${added.year}-${_two(added.month)}-${_two(added.day)}',
-    ].join(' ? ');
+    ].join(' · ');
     const muted = Color(0xB3FFFFFF);
 
     void close(BuildContext ctx, Future<void> Function() then) {
@@ -3871,6 +3871,47 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       ),
     );
 
+    // The same title from the other sources, right under Play.
+    Widget playFrom(BuildContext ctx) => Padding(
+      key: const ValueKey('media-detail-play-from'),
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Play from',
+            style: TextStyle(color: muted, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: editions.map((entry) {
+              final entryOrigin = mediaItemOrigins[entry];
+              final badge = entryOrigin == null
+                  ? null
+                  : _sourceBadge(entryOrigin.sourceId);
+              return ActionChip(
+                key: ValueKey('media-play-from-${entry.id}'),
+                avatar: CircleAvatar(
+                  backgroundColor: badge?.color ?? _LiveTvMediaPaint.accent,
+                  radius: 8,
+                ),
+                label: Text(
+                  [
+                    entry.title,
+                    ?entryOrigin?.sourceName,
+                    if (identical(entry, item)) 'this copy',
+                  ].join(' \u00b7 '),
+                ),
+                onPressed: () => close(ctx, () => _openMovie(entry)),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+
     // Title, actions and the plain facts below them, like Jellyfin.
     Widget details(BuildContext ctx) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3915,6 +3956,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         ),
         const SizedBox(height: 22),
         actions(ctx),
+        if (editions.length > 1) playFrom(ctx),
         const SizedBox(height: 24),
         Column(
           key: const ValueKey('media-detail-metadata'),
@@ -4214,37 +4256,6 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                                 ]),
                               ],
                             ),
-                          if (editions.length > 1) ...[
-                            heading('Play from'),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: editions.map((entry) {
-                                final entryOrigin = mediaItemOrigins[entry];
-                                final badge = entryOrigin == null
-                                    ? null
-                                    : _sourceBadge(entryOrigin.sourceId);
-                                return ActionChip(
-                                  key: ValueKey('media-play-from-${entry.id}'),
-                                  avatar: CircleAvatar(
-                                    backgroundColor:
-                                        badge?.color ??
-                                        _LiveTvMediaPaint.accent,
-                                    radius: 8,
-                                  ),
-                                  label: Text(
-                                    [
-                                      entry.title,
-                                      ?entryOrigin?.sourceName,
-                                      if (identical(entry, item)) 'this copy',
-                                    ].join(' ? '),
-                                  ),
-                                  onPressed: () =>
-                                      close(ctx, () => _openMovie(entry)),
-                                );
-                              }).toList(),
-                            ),
-                          ],
                           if (extras.isNotEmpty) ...[
                             heading('Extras'),
                             Wrap(
@@ -4266,7 +4277,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                           if (relatedElsewhere.isNotEmpty) ...[
                             heading('Related titles not in your library'),
                             Text(
-                              relatedElsewhere.take(12).join('   ?   '),
+                              relatedElsewhere.take(12).join('   ·   '),
                               style: const TextStyle(color: muted, height: 1.6),
                             ),
                           ],

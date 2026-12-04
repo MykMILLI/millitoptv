@@ -16,9 +16,9 @@ export function validateMessages(body) {
     const expectedRole = i % 2 === 0 ? 'user' : 'assistant';
     if (!item || item.role !== expectedRole || typeof item.text !== 'string') return null;
     const text = item.text.trim();
-    if (!text || text.length > 4000) return null;
+    if (!text || text.length > 12000) return null;
     chars += text.length;
-    if (chars > 12000) return null;
+    if (chars > 40000) return null;
     result.push({role: item.role, text});
   }
   if (result.at(-1).role !== 'user') return null;

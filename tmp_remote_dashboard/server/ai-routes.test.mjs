@@ -238,7 +238,8 @@ test('sports route validates inputs', async () => {
 });
 
 test('conversation bounds enforced', () => {
-  assert.equal(validateMessages({ messages: [{ role: 'user', text: 'x'.repeat(4001) }] }), null);
+  assert.equal(validateMessages({ messages: [{ role: 'user', text: 'x'.repeat(12001) }] }), null);
+  assert.equal(validateMessages({ messages: [{ role: 'user', text: 'x'.repeat(12000) }] })?.length, 1, 'long context fits');
   assert.equal(validateMessages({ messages: [] }), null);
 });
 

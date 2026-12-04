@@ -64,7 +64,7 @@ class _MillitopAiScreenState extends State<MillitopAiScreen> {
   void _send([String? suggestion]) {
     final text = suggestion ?? _input.text;
     if (_controller.busy || text.trim().isEmpty) return;
-    if (text.trim().length <= 4000) _input.clear();
+    if (text.trim().length <= 12000) _input.clear();
     _controller.send(text);
   }
 
@@ -212,7 +212,7 @@ class _MillitopAiScreenState extends State<MillitopAiScreen> {
                           controller: _input,
                           minLines: 1,
                           maxLines: 4,
-                          maxLength: 4000,
+                          maxLength: 12000,
                           textInputAction: TextInputAction.send,
                           onSubmitted: (_) => _send(),
                           decoration: const InputDecoration(
