@@ -327,11 +327,11 @@ Navidrome history). Release process: `.\ship.cmd` (see `tools/README-release.md`
 ### 8.4 Checklist (tick as you go; newest status at the bottom)
 - [x] P0a Movies & Series: "Play from" chips under the Play button (TV app)
 - [x] P0b Bigger chat + raised caps: Hub panel, Mavae app, `mavae.py`, `hub-mavae-routes.mjs`, TV app, `ai-routes.mjs`
-- [ ] P1a `mavae-study-schema.sql` + verify script + deploy wiring
+- [x] P1a `mavae-study-schema.sql` + verify script + deploy wiring
 - [x] P1b `mavae-books.mjs` (EPUB + PDF ingest) + tests
 - [x] P1c `mavae-stories.mjs` (bible, parts, voices, replay, read-a-book) + tests
 - [x] P1d `mavae-teacher.mjs` (course, lessons, quizzes, tutoring, grading, mastery, report cards) + tests
-- [ ] P1e `mavae-study-routes.mjs` (device, hub, drive, uploads) + tests; voice per character in `mavae-voice.mjs`; persona paragraph
+- [x] P1e `mavae-study-routes.mjs` (device, hub, drive, uploads) + tests; voice per character in `mavae-voice.mjs`; persona paragraph
 - [ ] P1f Deploy dashboard (web deploy) and apply schema
 - [ ] P2a Home Hub study proxy routes + tests
 - [ ] P2b Kids' corner page + story player + "Read a story" beside Bedtime
@@ -349,3 +349,5 @@ Status log:
   - MILLITOP dashboard part goes live with the next web deploy (P1f). TV app part ships with the next paired release (P4b).
   - Gotcha: piping non-ASCII text from PowerShell into `python -` turns it into '?'. Use the edit tool or a script file for anything with ·, …, emoji.
 - Dec 4: P1a schema written (`mavae-study-schema.sql` + verify script; not applied yet, goes with P1f). P1b `mavae-books.mjs` (pdfjs-dist 6.5.438 added to package.json; the host keeps its own package.json, so install-web-app.sh must `npm install` it like the watch-party installer did nodemailer). P1c `mavae-stories.mjs`, P1d `mavae-teacher.mjs`, shared `mavae-study-model.mjs` (Ollama JSON with schema check + retry; `scriptedModel` for tests). All unit-tested. Next: P1e service + routes.
+- Dec 4: P1e done (`de62228`). `mavae-study.mjs` = `StudyService.run(who, action, args)` + `PgStudyStore` (+ `MemoryStudyStore` for tests); verified against PGlite (real Postgres in WASM, scratch folder `%TEMP%\pgcheck`, not in repo). Actions: `library`, `book.add_text`, `course.create/get/enrol`, `lesson.start/ask/check`, `quiz.create/get/submit`, `assignment.create/submit`, `grades`, `report.card`, `story.start/next/ask/get/list`, `book.read`; uploads via `addBook`. Routes in `mavae-study-routes.mjs` (see its header). Speech takes `voice`. Drive routes need a new secret `drive_bridge_key` (or env `DRIVE_BRIDGE_KEY`) on the dashboard and the same key in Drive; until then they answer 503.
+- Plan change: the **Drive server writes the readable copies** into each person's `/Study/<Course>/` itself when it proxies (it owns the files); MILLITOP does not write to Drive for Study.
