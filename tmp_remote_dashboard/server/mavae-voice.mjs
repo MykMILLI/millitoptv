@@ -119,16 +119,58 @@ export class MavaeVoice {
     return !known.size || known.has(name) ? name : fallback;
   }
 
+  /** What the expressive voice is asked for a line: the same for speaking, preparing and checking. */
+  expressiveLine(rawText, { mood, voice: requested } = {}) {
+    const input = speechText(rawText);
+    if (!input) return null;
+    const feeling = STORY_MOODS.includes(String(mood ?? '').toLowerCase()) ? String(mood).toLowerCase() : 'warm';
+    // Her voice is cloned from the Kokoro voice she uses everywhere else, so she still sounds like Mavae.
+    const name = /^[a-z]{2}_[a-z]{2,20}$/.test(String(requested ?? '')) ? requested : /^[a-z]{2}_[a-z]{2,20}$/.test(this.voice) ? this.voice : DEFAULT_VOICE;
+    return { input, voice: name, mood: feeling };
+  }
+
+  async expressiveCall(path, body, timeout = 15000) {
+    const remote = this.expressive();
+    if (!remote) return null;
+    const response = await this.fetch(`${remote.url}${path}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeout),
+      headers: { 'Content-Type': 'application/json', 'x-voice-key': remote.key }, body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(`Expressive voice answered ${response.status}`);
+    return response.json();
+  }
+
+  /** Voices story lines in the background (as soon as a part is written), so they play without waiting. */
+  async prepare(segments) {
+    const items = segments.map(s => this.expressiveLine(s.text, s)).filter(Boolean);
+    if (!items.length) return null;
+    try {
+      return await this.expressiveCall('/v1/audio/prepare', { items });
+    } catch (error) {
+      this.log.warn?.(`Could not prepare story lines: ${error?.message ?? error}`);
+      return null;
+    }
+  }
+
+  /** For each line: voiced already, and how long it is. Null when there is no expressive voice. */
+  async ready(segments) {
+    const items = segments.map(s => this.expressiveLine(s.text, s) ?? { input: '.', voice: DEFAULT_VOICE, mood: 'warm' });
+    try {
+      const reply = await this.expressiveCall('/v1/audio/ready', { items });
+      return Array.isArray(reply?.items) ? reply.items : null;
+    } catch {
+      return null;
+    }
+  }
+
   async synthesize(rawText, { mood, voice: requested, expressive = false } = {}) {
     const text = speechText(rawText);
     if (!text) return null;
     this.prune();
-    const feeling = STORY_MOODS.includes(String(mood ?? '').toLowerCase()) ? String(mood).toLowerCase() : null;
     const remote = expressive ? this.expressive() : null;
     if (remote) {
-      // Her voice is cloned from the Kokoro voice she uses everywhere else, so she still sounds like Mavae.
-      const name = /^[a-z]{2}_[a-z]{2,20}$/.test(String(requested ?? '')) ? requested : /^[a-z]{2}_[a-z]{2,20}$/.test(this.voice) ? this.voice : DEFAULT_VOICE;
-      const sha = createHash('sha256').update(`expressive|${name}|${feeling ?? 'warm'}|${text}`).digest('hex');
+      const line = this.expressiveLine(text, { mood, voice: requested });
+      const sha = createHash('sha256').update(`expressive|${line.voice}|${line.mood}|${line.input}`).digest('hex');
       const cached = this.byText.get(sha);
       if (cached) {
         cached.at = this.now();
@@ -140,7 +182,7 @@ export class MavaeVoice {
           redirect: 'error',
           signal: AbortSignal.timeout(120000),
           headers: { 'Content-Type': 'application/json', 'x-voice-key': remote.key },
-          body: JSON.stringify({ input: text, voice: name, mood: feeling ?? 'warm', response_format: 'mp3' }),
+          body: JSON.stringify({ ...line, response_format: 'mp3' }),
         });
         if (!response.ok) throw new Error(`Expressive voice answered ${response.status}`);
         const audio = Buffer.from(await response.arrayBuffer());

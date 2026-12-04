@@ -22,7 +22,7 @@ import { registerTelemetryRoutes } from './telemetry-routes.mjs';
 import { registerAccountRoutes, serviceRoleKey } from './account-routes.mjs';
 import { registerPlaybackDiagnosticsRoutes } from './playback-diagnostics-routes.mjs';
 import { readBridgeKey, registerHubMavaeRoutes, sameKey as mavaeSameKey } from './hub-mavae-routes.mjs';
-import { registerMavaeVoiceRoutes } from './mavae-voice.mjs';
+import { MavaeVoice, registerMavaeVoiceRoutes } from './mavae-voice.mjs';
 import { DriveClient, DriveLinkStore, DrivePairings, DriveSealer, createDriveTools } from './mavae-drive.mjs';
 import { LessonNotifier, LessonStore, registerMavaeLessonRoutes } from './mavae-lessons.mjs';
 import { registerHomeAssistantRoutes } from './home-assistant.mjs';
@@ -398,12 +398,17 @@ registerEarsRoutes(app, {
   householdFor: query => mavaeLessonStore.householdFor(query),
   householdProblem: query => mavaeLessonStore.householdProblem(query)
 });
-registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey });
-// Mavae the teacher and storyteller (Home Hub, TV app and Drive's Study section).
+const mavaeVoice = new MavaeVoice();
+registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey, voice: mavaeVoice });
+// Mavae the teacher and storyteller (Home Hub, TV app and Drive's Study section). Stories are
+// voiced ahead by her expressive voice (mavae-voice-expressive on the AI server) when it is set up.
 registerMavaeStudyRoutes(app, {
   pool, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey,
   householdFor: query => mavaeLessonStore.householdFor(query),
-  study: new StudyService({ store: new PgStudyStore(pool), model: createStudyModel() })
+  study: new StudyService({
+    store: new PgStudyStore(pool), model: createStudyModel(),
+    voice: { prepare: segments => mavaeVoice.prepare(segments), ready: segments => mavaeVoice.expressive() ? mavaeVoice.ready(segments) : null }
+  })
 });
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
 const mavaeJournal = registerMavaeJournalRoutes(app, {

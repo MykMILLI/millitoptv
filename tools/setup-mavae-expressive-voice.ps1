@@ -14,6 +14,10 @@ param(
   [string]$AiServer = 'ai-server',
   [string]$Drive = 'G:',
   [int]$Port = 8795,
+  # standard = the emotional model the owner chose (richest feeling); turbo = faster, imitates an emotion bank.
+  [ValidateSet('standard', 'turbo')][string]$Model = 'standard',
+  # Decoder steps for the standard model: 10 = as released (approved sound); 5 is ~20% faster.
+  [ValidateRange(2, 10)][int]$Steps = 10,
   [string]$DashboardAlias = 'millitop-host',
   [string]$Container = 'millitop-tv-dashboard-dashboard-1'
 )
@@ -109,7 +113,7 @@ $keyFile = "$r\data\secrets\voice_key"
 [IO.File]::WriteAllText($keyFile, $key)
 icacls "$r\data\secrets" /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' | Out-Null
 
-$run = "@echo off`r`nset MAVAE_VOICE_HOME=$r\data`r`nset HF_HOME=$r\hf`r`nset TEMP=$r\tmp`r`nset TMP=$r\tmp`r`ncd /d $r\app`r`n`"$r\venv\Scripts\python.exe`" -m uvicorn app:app --host 0.0.0.0 --port __PORT__ >> `"$r\data\voice.log`" 2>&1`r`n"
+$run = "@echo off`r`nset MAVAE_VOICE_HOME=$r\data`r`nset MAVAE_VOICE_MODEL=__MODEL__`r`nset MAVAE_VOICE_STEPS=__STEPS__`r`nset HF_HOME=$r\hf`r`nset TEMP=$r\tmp`r`nset TMP=$r\tmp`r`ncd /d $r\app`r`n`"$r\venv\Scripts\python.exe`" -m uvicorn app:app --host 0.0.0.0 --port __PORT__ >> `"$r\data\voice.log`" 2>&1`r`n"
 [IO.File]::WriteAllText("$r\run.cmd", $run)
 $task = 'Mavae expressive voice'
 Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue
@@ -134,7 +138,7 @@ Write-Output "OK: the expressive voice is running on $($h.device)"
 $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notmatch '^(127\.|169\.254\.)' -and $_.InterfaceAlias -notmatch 'vEthernet|WSL|Docker|Loopback|Bluetooth' } | Select-Object -First 1).IPAddress
 Write-Output "VOICE_IP=$ip"
 '@
-$result = Invoke-RemoteWindows $AiServer $win.Replace('__DRIVE__', $Drive).Replace('__PORT__', "$Port") $key
+$result = Invoke-RemoteWindows $AiServer $win.Replace('__DRIVE__', $Drive).Replace('__PORT__', "$Port").Replace('__MODEL__', $Model).Replace('__STEPS__', "$Steps") $key
 if ($result.Code -ne 0) { throw "Installing the expressive voice on $AiServer failed (exit $($result.Code))." }
 $ip = (($result.Lines | Where-Object { $_ -match '^VOICE_IP=' }) -replace '^VOICE_IP=', '') | Select-Object -First 1
 if ($ip -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "Could not read $AiServer's address." }

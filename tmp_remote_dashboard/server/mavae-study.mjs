@@ -11,7 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import { excerpt, ingestBook, passages } from './mavae-books.mjs';
 import {
-  answerStoryQuestion, bookSegments, partsFor, planStory, segmentsText, writePart
+  LINE_MOODS, answerStoryQuestion, bookSegments, partsFor, planStory, segmentsText, writePart
 } from './mavae-stories.mjs';
 import {
   gradeQuiz, gradeSubmission, makeAssignment, makeQuiz, nextPace, planCourse, reportCard, syllabusText,
@@ -230,10 +230,35 @@ export class PgStudyStore {
 }
 
 // ==================================================================== service
+// Her storytelling voice makes speech a little slower than real time (MAVAE_VOICE_RATE, audio
+// seconds per second of work), so stories are voiced ahead in the background and only start
+// playing once enough is ready to carry on to the end without stopping.
+const VOICE_RATE = Math.min(4, Math.max(0.2, Number(process.env.MAVAE_VOICE_RATE) || 0.75));
+const PART_SECONDS = 220;
+
 export class StudyService {
-  constructor({ store, model, log = console }) {
-    this.store = store; this.model = model; this.log = log;
+  constructor({ store, model, voice = null, voiceRate = VOICE_RATE, log = console }) {
+    this.store = store; this.model = model; this.voice = voice; this.voiceRate = voiceRate; this.log = log;
     this.making = new Map();
+  }
+
+  /** How many parts to keep written (and voicing) ahead of the listener. */
+  partsAhead(story) {
+    const behind = story.minutes * 60 * Math.max(0, 1 - this.voiceRate);
+    return Math.min(story.parts_total, Math.max(2, Math.ceil(behind / PART_SECONDS) + 1));
+  }
+
+  /** Writes the next parts and queues their lines for her voice, in order, in the background. */
+  prepareAhead(who, story, position) {
+    const last = Math.min(story.parts_total - 1, position + this.partsAhead(story));
+    const job = (async () => {
+      for (let p = position; p <= last; p++) {
+        const part = await this.ensurePart(who, story, p);
+        await this.voice?.prepare?.(part.segments);
+      }
+    })();
+    job.catch(error => this.log.warn?.(`Story preparation stopped: ${error?.message ?? error}`));
+    return job;
   }
 
   /** Runs one action for one person. Returns plain JSON. */
@@ -630,8 +655,35 @@ const ACTIONS = {
     part = Math.max(0, part);
     const made = await this.ensurePart(who, story, part);
     await this.store.setPosition(who.householdId, who.email, story.id, part);
-    this.prefetch(who, story, part + 1);
+    if (this.voice) this.prepareAhead(who, story, part);
+    else this.prefetch(who, story, part + 1);
     return { story: this.storyDto(story), part: { position: part, segments: made.segments }, has_more: part + 1 < story.parts_total };
+  },
+
+  /**
+   * Is her voice ready? From line `from` of part `part`: how many seconds are voiced in a row,
+   * how many are needed to play to the end without stopping, and roughly how long until then.
+   */
+  async 'story.audio'(who, args) {
+    const story = await this.storyOf(who, args.storyId);
+    const part = Math.max(0, Math.min(story.parts_total - 1, Number.isInteger(args.part) ? args.part : 0));
+    if (!this.voice?.ready) return { can_start: true, ready_seconds: 0, needed_seconds: 0, wait_seconds: 0 };
+    const segments = [];
+    for (let p = part; p < Math.min(story.parts_total, part + this.partsAhead(story) + 1); p++) {
+      const written = await this.store.getPart(story.id, p);
+      if (!written) break;
+      segments.push(...(p === part ? written.segments.slice(Math.max(0, Number(args.from) || 0)) : written.segments));
+    }
+    const states = segments.length ? await this.voice.ready(segments) : [];
+    if (!states) return { can_start: true, ready_seconds: 0, needed_seconds: 0, wait_seconds: 0 };
+    let ready = 0;
+    for (const s of states) { if (!s?.ready) break; ready += Number(s.seconds) || 0; }
+    const firstReady = Boolean(states[0]?.ready);
+    const left = story.minutes * 60 * Math.max(0, story.parts_total - part - (Number(args.from) || 0) / Math.max(1, segments.length)) / story.parts_total;
+    const needed = Math.round(Math.min(left, left * Math.max(0, 1 - this.voiceRate) + 20));
+    const canStart = firstReady && (ready >= needed || states.length > 0 && states.every(s => s?.ready) && part + 1 >= story.parts_total);
+    return { can_start: canStart, ready_seconds: Math.round(ready), needed_seconds: needed,
+      wait_seconds: canStart ? 0 : Math.round(Math.max(needed - ready, 5) / this.voiceRate) };
   },
 
   /** A question in the middle of a story; the place is kept. */
@@ -657,8 +709,36 @@ const ACTIONS = {
   async 'story.list'(who) {
     const stories = await this.store.listStories(who.householdId);
     return { stories: stories.filter(s => who.kind !== 'child' || s.audience === 'kids' || s.owner_email === who.email) };
+  },
+
+  /** Lines read aloud outside a story (a lesson): voice them ahead, then check they're ready. */
+  async 'audio.prepare'(who, args) {
+    const lines = speakableLines(args.segments);
+    if (this.voice?.prepare && lines.length) await this.voice.prepare(lines);
+    return { queued: lines.length };
+  },
+
+  async 'audio.ready'(who, args) {
+    const lines = speakableLines(args.segments);
+    const states = lines.length && this.voice?.ready ? await this.voice.ready(lines) : null;
+    if (!states) return { can_start: true, ready_seconds: 0, needed_seconds: 0, wait_seconds: 0 };
+    let ready = 0;
+    for (const s of states) { if (!s?.ready) break; ready += Number(s.seconds) || 0; }
+    const total = lines.reduce((n, l) => n + l.text.split(/\s+/).length / 2.5, 0);
+    const needed = Math.round(Math.min(total, total * Math.max(0, 1 - this.voiceRate) + 10));
+    const canStart = Boolean(states[0]?.ready) && (ready >= needed || states.every(s => s?.ready));
+    return { can_start: canStart, ready_seconds: Math.round(ready), needed_seconds: needed,
+      wait_seconds: canStart ? 0 : Math.round(Math.max(needed - ready, 5) / this.voiceRate) };
   }
 };
+
+const LINE_MOOD_SET = new Set(LINE_MOODS);
+function speakableLines(raw) {
+  return (Array.isArray(raw) ? raw : []).slice(0, 150)
+    .filter(s => s && typeof s.text === 'string' && s.text.trim())
+    .map(s => ({ text: s.text.trim().slice(0, 600), voice: /^[a-z]{2}_[a-z]{2,20}$/.test(s.voice) ? s.voice : undefined,
+      mood: LINE_MOOD_SET.has(s.mood) ? s.mood : 'warm' }));
+}
 
 async function applyMastery(courseId, email, results) {
   const current = new Map((await this.store.getMastery(courseId, email)).map(m => [m.objective, m.score]));

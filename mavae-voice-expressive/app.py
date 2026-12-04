@@ -9,25 +9,31 @@ story character keeps their voice). Two models work together:
 - The fast model (Chatterbox Turbo, ~2x real time on the A2000) speaks live by
   imitating the bank recording that matches the line's mood.
 
-    GET  /health                         {ok, model, device, loaded, voices, bank, keyed}
+    GET  /health                         {ok, model, steps, device, loaded, voices, bank, preparing, keyed}
     GET  /v1/audio/voices                {voices: [...]}
-    POST /v1/audio/speech    x-voice-key {input, voice, mood?, response_format?: mp3|wav}
+    POST /v1/audio/speech    x-voice-key {input, voice, mood?, response_format?: mp3|wav}  (prepared lines come from disk)
+    POST /v1/audio/prepare   x-voice-key {items: [{input, voice, mood}]}  voice them in the background
+    POST /v1/audio/ready     x-voice-key {items: [...]} -> {items: [{ready, seconds}], waiting}
     PUT  /v1/voices/{name}   x-voice-key raw WAV body (a 6-20 s clean reference clip)
-    POST /v1/emotions/build  x-voice-key {voices?: [...], redo?: bool}  (runs in the background)
+    POST /v1/emotions/build  x-voice-key {voices?: [...], redo?: bool}  (turbo only; runs in the background)
 
+Finished lines are kept in <home>/cache (MP3 + length) for replays, four months.
 Home folder: MAVAE_VOICE_HOME (default ./data); key: MAVAE_VOICE_KEY or
-<home>/secrets/voice_key; live model: MAVAE_VOICE_MODEL=turbo (default) | standard."""
+<home>/secrets/voice_key; live model: MAVAE_VOICE_MODEL=standard (default, the
+owner's choice) | turbo; MAVAE_VOICE_STEPS decoder steps for standard (10)."""
 from __future__ import annotations
 
 import gc
+import hashlib
 import hmac
 import io
+import json
 import logging
 import os
 import threading
 import time
 import wave
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from pathlib import Path
 
 import numpy as np
@@ -39,7 +45,11 @@ import voice_core as vc
 HOME = Path(os.environ.get('MAVAE_VOICE_HOME') or Path(__file__).with_name('data'))
 VOICES = HOME / 'voices'
 VOICES.mkdir(parents=True, exist_ok=True)
-LIVE = 'standard' if os.environ.get('MAVAE_VOICE_MODEL', '').lower() == 'standard' else 'turbo'
+CACHE = HOME / 'cache'
+CACHE.mkdir(parents=True, exist_ok=True)
+LIVE = 'turbo' if os.environ.get('MAVAE_VOICE_MODEL', '').lower() == 'turbo' else 'standard'
+# Decoder steps for the emotional model (10 = as released; fewer is faster with a little less polish).
+STEPS = min(10, max(2, int(os.environ.get('MAVAE_VOICE_STEPS') or 10)))
 MAX_INPUT = 1200
 log = logging.getLogger('mavae-voice')
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
@@ -76,6 +86,34 @@ def _load(kind: str, device: str):
     return ChatterboxTTS.from_pretrained(device=device)
 
 
+def _standard(model, text: str, d: vc.Delivery):
+    """ChatterboxTTS.generate, with the decoder steps as a setting (MAVAE_VOICE_STEPS)."""
+    if STEPS >= 10:
+        return model.generate(text, exaggeration=d.exaggeration, cfg_weight=d.cfg_weight, temperature=d.temperature)
+    import torch
+    import torch.nn.functional as F
+    from chatterbox.models.s3tokenizer import drop_invalid_tokens
+    from chatterbox.models.t3.modules.cond_enc import T3Cond
+    from chatterbox.tts import punc_norm
+    if d.exaggeration != model.conds.t3.emotion_adv[0, 0, 0]:
+        c = model.conds.t3
+        model.conds.t3 = T3Cond(speaker_emb=c.speaker_emb, cond_prompt_speech_tokens=c.cond_prompt_speech_tokens,
+                                emotion_adv=d.exaggeration * torch.ones(1, 1, 1)).to(device=model.device)
+    tokens = model.tokenizer.text_to_tokens(punc_norm(text)).to(model.device)
+    if d.cfg_weight > 0.0:
+        tokens = torch.cat([tokens, tokens], dim=0)
+    tokens = F.pad(F.pad(tokens, (1, 0), value=model.t3.hp.start_text_token), (0, 1), value=model.t3.hp.stop_text_token)
+    with torch.inference_mode():
+        speech = model.t3.inference(t3_cond=model.conds.t3, text_tokens=tokens, max_new_tokens=1000, temperature=d.temperature,
+                                    cfg_weight=d.cfg_weight, repetition_penalty=1.2, min_p=0.05, top_p=1.0)[0]
+        speech = drop_invalid_tokens(speech)
+        speech = speech[speech < 6561].to(model.device)
+        wav, _ = model.s3gen.inference(speech_tokens=speech, ref_dict=model.conds.gen, n_cfm_timesteps=STEPS)
+        wav = wav.squeeze(0).detach().cpu().numpy()
+        wav = model.watermarker.apply_watermark(wav, sample_rate=model.sr)
+    return torch.from_numpy(wav).unsqueeze(0)
+
+
 class Voice:
     """The live model, loaded once; one generation at a time on the GPU."""
 
@@ -86,6 +124,11 @@ class Voice:
         self.conds: dict[tuple, tuple[float, object]] = {}
         self.cache: OrderedDict[tuple, np.ndarray] = OrderedDict()
         self.bank = {'running': False, 'done': 0, 'total': 0, 'error': None}
+        self.inflight_lock = threading.Lock()
+        self.inflight: dict[str, threading.Event] = {}
+        self.queue: deque = deque()
+        self.queued: set[str] = set()
+        self.wake = threading.Event()
 
     def load(self):
         if self.model is not None:
@@ -132,7 +175,7 @@ class Voice:
         if LIVE == 'turbo':
             wav = model.generate(text, temperature=d.temperature)
         else:
-            wav = model.generate(text, exaggeration=d.exaggeration, cfg_weight=d.cfg_weight, temperature=d.temperature)
+            wav = _standard(model, text, d)
         audio = _trim(wav.squeeze(0).detach().cpu().numpy().astype(np.float32), model.sr)
         self.cache[key] = audio
         while len(self.cache) > 600:
@@ -141,17 +184,88 @@ class Voice:
 
     def speak(self, text: str, name: str, mood: str | None, intensity: float | None) -> tuple[np.ndarray, int]:
         d = vc.delivery(mood, intensity)
-        with self.lock:
-            model = self.load()
-            sr = model.sr
-            parts: list[np.ndarray] = []
-            for phrase, pause_ms in vc.phrases(text, mood):
+        sr = self.load().sr
+        parts: list[np.ndarray] = []
+        for phrase, pause_ms in vc.phrases(text, mood):
+            # One phrase at a time on the GPU, so a live request never waits behind a whole prepared story.
+            with self.lock:
                 parts.append(self._phrase(phrase, name, mood, d))
-                if pause_ms:
-                    parts.append(np.zeros(int(sr * pause_ms / 1000), dtype=np.float32))
+            if pause_ms:
+                parts.append(np.zeros(int(sr * pause_ms / 1000), dtype=np.float32))
         if not parts:
             raise HTTPException(400, 'Nothing to say.')
         return _level(np.concatenate(parts), sr), sr
+
+    # ------------------------------------------------ finished lines, kept on disk
+    def item_key(self, text: str, name: str, mood: str | None) -> str:
+        return hashlib.sha256(f'{LIVE}|{STEPS}|{name}|{vc.family_for(mood) if LIVE == "turbo" else (mood or vc.DEFAULT_MOOD)}|{text}'.encode()).hexdigest()
+
+    def stored(self, key: str) -> tuple[bytes, float] | None:
+        audio, meta = CACHE / f'{key}.mp3', CACHE / f'{key}.json'
+        if audio.is_file() and meta.is_file():
+            try:
+                return audio.read_bytes(), float(json.loads(meta.read_text())['seconds'])
+            except (OSError, ValueError, KeyError):
+                return None
+        return None
+
+    def render(self, text: str, name: str, mood: str | None) -> tuple[bytes, float]:
+        """A whole line as MP3: from disk if it was prepared before, otherwise made now (once,
+        even if the background preparer is on the same line)."""
+        key = self.item_key(text, name, mood)
+        while True:
+            done = self.stored(key)
+            if done:
+                return done
+            with self.inflight_lock:
+                waiting = self.inflight.get(key)
+                if waiting is None:
+                    mine = self.inflight[key] = threading.Event()
+                    break
+            waiting.wait(600)
+        try:
+            started = time.time()
+            audio, sr = self.speak(text, name, mood, None)
+            mp3, seconds = _mp3_bytes(audio, sr), audio.size / sr
+            (CACHE / f'{key}.mp3').write_bytes(mp3)
+            (CACHE / f'{key}.json').write_text(json.dumps({'seconds': round(seconds, 2)}))
+            log.info('Voiced %.1fs of %s/%s in %.1fs', seconds, name, mood or vc.DEFAULT_MOOD, time.time() - started)
+            return mp3, seconds
+        finally:
+            with self.inflight_lock:
+                self.inflight.pop(key, None)
+            mine.set()
+
+    def prepare(self, items: list[tuple[str, str, str | None]]) -> int:
+        queued = 0
+        with self.inflight_lock:
+            for text, name, mood in items:
+                key = self.item_key(text, name, mood)
+                if key in self.queued or self.stored(key):
+                    continue
+                self.queued.add(key)
+                self.queue.append((key, text, name, mood))
+                queued += 1
+        self.wake.set()
+        return queued
+
+    def preparer(self):
+        while True:
+            self.wake.wait()
+            with self.inflight_lock:
+                job = self.queue.popleft() if self.queue else None
+                if job is None:
+                    self.wake.clear()
+            if job is None:
+                continue
+            key, text, name, mood = job
+            try:
+                self.render(text, name, mood)
+            except Exception:
+                log.exception('Preparing a line failed')
+            finally:
+                with self.inflight_lock:
+                    self.queued.discard(key)
 
     def build_bank(self, names: list[str], redo: bool):
         """Records each voice in each feeling with the emotional model (one clip at a time, so live
@@ -254,6 +368,15 @@ app = FastAPI(title='Mavae expressive voice', docs_url=None, redoc_url=None)
 @app.on_event('startup')
 def _warm():
     threading.Thread(target=voice.load, daemon=True).start()
+    threading.Thread(target=voice.preparer, daemon=True).start()
+    # Prepared lines are kept for replays; old ones go after four months.
+    cutoff = time.time() - 120 * 86400
+    for f in CACHE.glob('*'):
+        try:
+            if f.stat().st_mtime < cutoff:
+                f.unlink()
+        except OSError:
+            pass
 
 
 def _voices() -> list[str]:
@@ -262,8 +385,8 @@ def _voices() -> list[str]:
 
 @app.get('/health')
 def health():
-    return {'ok': True, 'model': LIVE, 'loaded': voice.model is not None, 'device': voice.device,
-            'voices': _voices(), 'bank': voice.bank, 'keyed': bool(_key())}
+    return {'ok': True, 'model': LIVE, 'steps': STEPS, 'loaded': voice.model is not None, 'device': voice.device,
+            'voices': _voices(), 'bank': voice.bank, 'preparing': len(voice.queue), 'keyed': bool(_key())}
 
 
 @app.get('/v1/audio/voices')
@@ -271,25 +394,52 @@ def voices():
     return {'voices': _voices()}
 
 
+def _item(raw) -> tuple[str, str, str | None] | None:
+    if not isinstance(raw, dict):
+        return None
+    text = vc.clean(str(raw.get('input') or ''))[:MAX_INPUT]
+    mood = str(raw.get('mood') or '').strip().lower() or None
+    return (text, vc.voice_id(raw.get('voice')) or 'af_heart', mood if mood in vc.MOODS else None) if text else None
+
+
 @app.post('/v1/audio/speech')
 async def speech(request: Request, x_voice_key: str | None = Header(default=None)):
     if not _allowed(x_voice_key):
         raise HTTPException(401, 'Not allowed.')
     body = await request.json()
-    text = vc.clean(str(body.get('input') or ''))[:MAX_INPUT]
-    name = vc.voice_id(body.get('voice')) or 'af_heart'
-    if not text:
+    item = _item(body)
+    if not item:
         raise HTTPException(400, 'Nothing to say.')
-    intensity = body.get('intensity')
-    started = time.time()
     import anyio
-    audio, sr = await anyio.to_thread.run_sync(
-        voice.speak, text, name, body.get('mood'), float(intensity) if isinstance(intensity, (int, float)) else None)
-    seconds = audio.size / sr
-    log.info('Spoke %.1fs of %s/%s in %.1fs', seconds, name, body.get('mood') or vc.DEFAULT_MOOD, time.time() - started)
     if body.get('response_format') == 'wav':
+        audio, sr = await anyio.to_thread.run_sync(voice.speak, *item, None)
         return Response(_wav_bytes(audio, sr), media_type='audio/wav')
-    return Response(_mp3_bytes(audio, sr), media_type='audio/mpeg', headers={'X-Audio-Seconds': f'{seconds:.2f}'})
+    mp3, seconds = await anyio.to_thread.run_sync(voice.render, *item)
+    return Response(mp3, media_type='audio/mpeg', headers={'X-Audio-Seconds': f'{seconds:.2f}'})
+
+
+@app.post('/v1/audio/prepare')
+async def prepare(request: Request, x_voice_key: str | None = Header(default=None)):
+    """Voice these lines in the background (a story part as soon as it is written)."""
+    if not _allowed(x_voice_key):
+        raise HTTPException(401, 'Not allowed.')
+    body = await request.json()
+    items = [i for i in (_item(r) for r in (body.get('items') or [])[:400]) if i]
+    return {'ok': True, 'queued': voice.prepare(items), 'waiting': len(voice.queue)}
+
+
+@app.post('/v1/audio/ready')
+async def ready(request: Request, x_voice_key: str | None = Header(default=None)):
+    """Which of these lines are voiced already, and how long each is."""
+    if not _allowed(x_voice_key):
+        raise HTTPException(401, 'Not allowed.')
+    body = await request.json()
+    out = []
+    for raw in (body.get('items') or [])[:400]:
+        item = _item(raw)
+        done = voice.stored(voice.item_key(*item)) if item else None
+        out.append({'ready': bool(done), 'seconds': done[1] if done else None})
+    return {'items': out, 'waiting': len(voice.queue)}
 
 
 @app.put('/v1/voices/{name}')

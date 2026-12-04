@@ -117,6 +117,34 @@ test('a told story is written part by part, remembered, and can be stopped for q
   assert.equal(model.calls.filter(c => /Write part/.test(c.prompt)).length, 2, 'replay needs no model');
 });
 
+test('with her storytelling voice, parts are voiced ahead and the story waits until it can play through', async () => {
+  const store = new MemoryStudyStore();
+  const voiced = new Map();
+  const queued = [];
+  const voice = {
+    async prepare(segments) { for (const s of segments) queued.push(s.text); },
+    async ready(segments) { return segments.map(s => (voiced.has(s.text) ? { ready: true, seconds: voiced.get(s.text) } : { ready: false, seconds: null })); }
+  };
+  const study = new StudyService({ store, model: fakeModel(), voice, voiceRate: 0.5, log: { warn() {} } });
+  const started = await study.run(kid, 'story.start', { prompt: 'a mouse with a lantern', minutes: 10 });
+  await settle();
+  assert.equal(started.story.parts_total, 3);
+  assert.deepEqual(queued, ['Part 1 begins.', 'Look!', 'Part 2 begins.', 'Look!', 'Part 3 begins.', 'Look!'], 'every part queued for her voice, in order');
+
+  const id = started.story.id;
+  let audio = await study.run(kid, 'story.audio', { storyId: id, part: 0 });
+  assert.equal(audio.can_start, false);
+  assert.ok(audio.wait_seconds > 0 && audio.needed_seconds > 0);
+  voiced.set('Part 1 begins.', 200).set('Look!', 120);
+  voiced.set('Part 2 begins.', 200);
+  audio = await study.run(kid, 'story.audio', { storyId: id, part: 0 });
+  assert.equal(audio.ready_seconds, 640, 'counts what is ready in a row, up to the first line still being voiced');
+  assert.equal(audio.can_start, true, 'enough is ready to play to the end at half speed');
+
+  const lesson = await study.run(kid, 'audio.ready', { segments: [{ text: 'Not voiced yet.', mood: 'teaching' }] });
+  assert.equal(lesson.can_start, false);
+});
+
 test('books are read aloud word for word from where the listener left off', async () => {
   const { study } = setup();
   const book = await study.run(mom, 'book.add_text', { title: 'Owl', text: '"Hoo," said Owl.\n\nThe night was long.', audience: 'kids' });
