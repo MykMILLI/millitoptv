@@ -177,3 +177,170 @@ Mavae can find, read, play and save things in each person's own Drive (`github.c
 - **TV app:** `lib/features/millitop_ai/mavae_drive.dart`, with small hooks in `mavae_agent_service.dart`, `device_connection.dart` and `DriveStreamPlayerScreen` in `live_tv_media_screen.dart`. **Not compiled or run yet**: run `flutter analyze` and `flutter test test/features/millitop_ai/mavae_drive_test.dart`.
 - **To switch it on:** `psql -v ON_ERROR_STOP=1 -f server/mavae-drive-schema.sql`, then `node server/verify-mavae-drive-schema.mjs`. Set `MAVAE_DRIVE_URL` (default `https://files.millitop.net`).
 - **Still open:** one link per TV profile and per Home Hub member (no auto-matching, so a renamed profile can't reach someone else's Drive); the Drive Go build, `go vet` and frontend checks haven't been run against the real repo.
+
+
+---
+
+## 8. Mavae the teacher and storyteller (started Dec 4, 2026; IN PROGRESS)
+
+> **Next agent: start here.** The owner asked for this on Dec 4, 2026. Work through the
+> phases in order and tick the checklist at the bottom of this section as each item lands
+> (commit after each item, so nothing is lost if credits run out). Keep the §2 workflow:
+> tests with every change, CRLF files stay CRLF, plain-language replies to the owner.
+
+### 8.0 What was already shipped before this (Dec 3, 2026)
+Paired release **2.1.0+79** (Windows + Android, registered paused, Quick downloads verified),
+commit `9ea095c` on `feat/mavae-drive`: watch parties live (routes were never registered),
+player controls auto-hide, fullscreen fix, PiP expands to the same player, password-manager
+autofill on every login, sleep timer fixed, Sleep Sounds through one SoLoud mixer with
+seamless FLAC loops, Jellyfin-style Movies & Series pages, Jellyfin subtitle files in the
+picker, Mavae in the players/Live TV/Music (button or F2), and **Mavae the music curator**
+(`lib/services/mavae_music_curator.dart`, "Curated by Mavae" playlists from each person's
+Navidrome history). Release process: `.\ship.cmd` (see `tools/README-release.md`).
+
+### 8.1 What the owner asked for (Dec 4)
+1. Movies & Series detail page: move the **"Play from"** chips (same title from other
+   sources) to the top, directly under the Play button.
+2. **Mavae's chat box is too small**: the owner ran out of characters trying to give her
+   context. Make the input big (multi-line, grows) and raise every length cap end to end.
+3. New ability: **professional storyteller and teacher with 30+ years of experience.**
+   - Specialties: children's books, children's learning, self-help; 30+ years teaching
+     pre-K through Master's courses.
+   - Teacher: plan syllabuses and classes, write quizzes and tests, tutor, ingest an
+     **EPUB or PDF** and build a whole class around it, then teach it with curated lessons,
+     Q&A sessions, progress tracking and report cards. Gauge how well the student is
+     grasping each lesson and adjust (re-teach, slow down, or move ahead).
+   - Assignments: students submit work to her; she grades it and returns it with feedback.
+   - Storyteller: read books to kids (from ingested/uploaded EPUB/PDF), or tell an original
+     in-depth story from a prompt or topic, **a few minutes up to about an hour**, with the
+     ability to stop for questions and continue from the same place. She remembers her
+     stories and can replay or re-read them. Different (updated) voices for different
+     characters. She knows the common stories; niche ones can be given to her to read.
+4. **Study section in the Drive app**, like a college course site (Springboard-style):
+   courses, syllabus, lesson plans, books for the class, assignments with submissions and
+   graded returns, progress and report cards per student.
+5. **Home Hub**: children's books, stories and learning exercises reachable from the Hub,
+   and a **"Read a story"** button next to Bedtime; she also reads stories on request.
+
+### 8.2 Design decisions (keep these unless the owner says otherwise)
+- **One brain, three front ends.** All teaching/story logic lives in the MILLITOP dashboard
+  server (`tmp_remote_dashboard/server/`), next to her other skills, using the same Ollama
+  model (`qwen3:8b` via `MILLITOP_AI_OLLAMA_URL`). Home Hub, the TV app and Drive only call it.
+- **Postgres is the source of truth** for structured study data (courses, enrolments,
+  lessons, quizzes, attempts, submissions, grades, mastery, report cards, stories and
+  reading positions). Schema file: `server/mavae-study-schema.sql` (additive, `IF NOT
+  EXISTS`, RLS on like the other millitop_tv tables), applied by `install-web-app.sh`.
+  Rows are keyed by household + **person email** (the Hub already sends member emails;
+  TV profiles map to a person the same way Mavae-in-Drive does).
+- **Drive stores the files.** Uploaded books and readable copies of syllabuses, lesson
+  plans, graded work and report cards are written to the person's Drive under
+  `/Study/<Course>/...` through the existing Mavae-in-Drive link (`mavae-drive.mjs`,
+  credential `mv1.`). If the person hasn't linked Drive, Study still works (data in
+  Postgres); files are added once they link.
+- **Book ingest without new native deps:** EPUB = zip of XHTML, read with Node's `zlib`
+  (`inflateRawSync`) and a tiny zip directory reader, tags stripped, split by spine order
+  into chapters. PDF = `pdfjs-dist` (pure JS, legacy build; add to `package.json`, the
+  Docker build runs `npm ci`). Cap uploads (e.g. 40 MB) and extracted text (e.g. 2 M chars);
+  scanned/image-only PDFs are reported as "no text found" (OCR is out of scope for now).
+- **Long output is generated in pieces.** The 8B model can't write an hour-long story or a
+  full course in one call. Course = outline call (JSON: units -> lessons -> objectives),
+  then one call per lesson on demand. Story = a short "story bible" call (characters with
+  voices, setting, beat outline sized to the requested length; ~150 spoken words/minute,
+  so 60 min ≈ 9,000 words ≈ 15 parts of ~600 words), then one call per part, each given
+  the bible + a running summary so it stays consistent. Every part is saved, so replay
+  needs no model and "continue" resumes at the saved part/paragraph.
+- **JSON from the model is always validated** (same pattern as `ai-planner.mjs`); invalid
+  output is retried once, then a plain-language error.
+- **Adaptive teaching:** each lesson has objectives; quiz/answer results update a per-
+  objective mastery score (0-1, exponential moving average). Below 0.6 -> re-teach with a
+  different explanation and easier questions; above 0.85 -> move on / stretch questions.
+  Report cards summarise mastery, completed work, grades and teacher comments.
+- **Grading:** rubric-based (from the assignment), returns score, per-criterion notes and
+  overall feedback; the student sees it as "returned" and can review/resubmit if allowed.
+- **Voices:** Kokoro (container `mavae-voice`). `mavae-voice.mjs` gains an explicit
+  `voice` option (validated against `/v1/audio/voices`). Story parts are written with
+  speaker tags (`[NARRATOR]`, `[Character Name]`); each character gets a distinct Kokoro
+  voice from a pool (narrator `af_heart`; others e.g. `am_michael`, `bf_emma`, `bm_george`,
+  `af_bella`, `am_adam`, `bf_isabella`, `af_sky`), chosen once per story and saved, so a
+  replay sounds the same. Clips are spoken in order by the player.
+- **Copyright:** she tells public-domain classics (Grimm, Andersen, Aesop, Peter Rabbit,
+  Alice, etc.) and original stories freely. Copyrighted books are read **only from files
+  the family uploads** (personal use); she does not recite copyrighted books from memory,
+  she offers to read it if they upload it, or to tell a story "in the spirit of" it.
+- **Child safety:** kids' stories and lessons stay age-appropriate (persona rules + the
+  existing child limits); a child can't change grades or delete courses; grown-ups/admins
+  manage courses and see every student's progress (Hub roles from §1 `_rank`).
+
+### 8.3 Pieces to build (file map)
+**MILLITOP dashboard (`tmp_remote_dashboard/`)**
+- `server/mavae-study-schema.sql` + `server/verify-mavae-study-schema.mjs` (tables:
+  `study_courses`, `study_enrolments`, `study_materials`, `study_lessons`,
+  `study_quizzes`, `study_attempts`, `study_assignments`, `study_submissions`,
+  `study_mastery`, `study_report_cards`, `mavae_stories`, `mavae_story_parts`,
+  `mavae_reading_positions`).
+- `server/mavae-books.mjs` (+ test): EPUB/PDF to chapters; chunking helpers.
+- `server/mavae-teacher.mjs` (+ test): teacher persona block, course outline, lesson,
+  quiz/test, tutoring reply, answer checking, assignment grading, mastery update,
+  report card. Pure functions taking an injected `ask(model prompt)` so tests fake it.
+- `server/mavae-stories.mjs` (+ test): story bible, parts, voice cast, speaker-tag parsing
+  into `[{speaker, voice, text}]`, read-a-book segmentation, positions, library.
+- `server/mavae-study-routes.mjs` (+ test): HTTP API for the three front ends:
+  device credential (`/api/device/mavae/study/*`), Hub bridge with `x-hub-key` + member
+  (`/api/hub/mavae/study/*`), Drive (`/api/drive/mavae/study/*`, authenticated with the
+  person's `mv1.` link), and uploads (`multipart` is not available in Express 5 by default:
+  accept the file as raw body `application/octet-stream` with `?name=`, size-limited).
+- `server/mavae-voice.mjs`: optional `voice` per request; `voices()` list.
+- `server/mavae-persona.mjs`: add the teacher/storyteller paragraph (like the curator one).
+- `server/hub-mavae-routes.mjs`: route story/teaching intents to the new module; raise caps.
+- Wire in `server/index.mjs`, `Dockerfile` (node --check + tests),
+  `tools/web-deploy/deploy-web-app.ps1` `$added`, `install-web-app.sh` (schema apply +
+  rollback list). **New files only reach production if listed in `$added`.**
+
+**Home Hub (`C:\clones\homehub`)**
+- Bigger chat: `templates/_mavae.html` input -> auto-growing `<textarea>` (Enter sends,
+  Shift+Enter new line), `maxlength` 12000, an expand button for a tall/wide panel;
+  `templates/mavae_app.html` same; `app/blueprints/mavae.py` caps 800 -> 12000 (message)
+  and 800 -> 4000 (history items).
+- `app/blueprints/mavae_study.py`: Hub routes proxying to MILLITOP's hub study API
+  (register in `app/__init__.py` permission maps, `home_screen` module).
+- `templates/mavae_stories.html` (Kids' corner: story library, "tell me a story", read a
+  book, learning exercises) and a story player JS (`static/js/mavae_story_player.js`:
+  text + per-character audio queue, Pause / Ask a question / Continue).
+- "📖 Read a story" button beside Bedtime: `templates/index.html` bedtime card and the
+  bedtime scene in `templates/mavae.html`.
+- `static/js/mavae.js`: story/lesson replies open the player; attach EPUB/PDF in chat.
+- Tests: `tests/test_mavae_study.py` (add to the deploy one-liner in §2.3).
+
+**Drive (`C:\clones\drive`, Go + Vue frontend)**
+- `http/study.go`: `/api/study/*` proxies to MILLITOP `/api/drive/mavae/study/*` as the
+  signed-in user (reuse the Mavae link from `http/mavae.go`).
+- Frontend: a **Study** section in the sidebar -> course list, course page (Syllabus,
+  Lessons, Books, Assignments with Submit, Grades, Report card), and a roster view for
+  grown-ups. Files shown are the ones in `/Study/`.
+
+**TV app (`lib/`)**
+- Bigger chat box: `mavae_host.dart` input (maxLength 4000 -> 12000, more lines);
+  `ai-routes.mjs validateMessages` caps 4000/12000 -> 12000/40000.
+- Story and lesson intents in `mavae_agent_service.dart` call the device study API; a
+  `MavaeStoryPlayerScreen` (text + voices, pause/ask/continue).
+
+### 8.4 Checklist (tick as you go; newest status at the bottom)
+- [ ] P0a Movies & Series: "Play from" chips under the Play button (TV app)
+- [ ] P0b Bigger chat + raised caps: Hub panel, Mavae app, `mavae.py`, `hub-mavae-routes.mjs`, TV app, `ai-routes.mjs`
+- [ ] P1a `mavae-study-schema.sql` + verify script + deploy wiring
+- [ ] P1b `mavae-books.mjs` (EPUB + PDF ingest) + tests
+- [ ] P1c `mavae-stories.mjs` (bible, parts, voices, replay, read-a-book) + tests
+- [ ] P1d `mavae-teacher.mjs` (course, lessons, quizzes, tutoring, grading, mastery, report cards) + tests
+- [ ] P1e `mavae-study-routes.mjs` (device, hub, drive, uploads) + tests; voice per character in `mavae-voice.mjs`; persona paragraph
+- [ ] P1f Deploy dashboard (web deploy) and apply schema
+- [ ] P2a Home Hub study proxy routes + tests
+- [ ] P2b Kids' corner page + story player + "Read a story" beside Bedtime
+- [ ] P2c Hub deploy (one-liner §2.3, with the new test file)
+- [ ] P3a Drive `http/study.go` proxy
+- [ ] P3b Drive Study section UI (courses, syllabus, lessons, books, assignments/submit, grades, report cards)
+- [ ] P3c Drive build/test/deploy
+- [ ] P4a TV app story/lesson intents + story player
+- [ ] P4b Paired release (`.\ship.cmd`) when TV app changes are done
+
+Status log:
+- Dec 4: plan written (this section). Starting P0a.
