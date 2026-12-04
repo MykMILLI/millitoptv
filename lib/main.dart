@@ -271,13 +271,26 @@ class _MillitopAppState extends State<MillitopApp> {
               child: AppPipOverlay(
                 onExpand: (session) async {
                   final navigator = overnightNavigatorKey.currentState;
-                  if (navigator != null) {
-                    await navigator.push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (_) => _PipExpandedScreen(session: session),
-                      ),
-                    );
+                  if (navigator == null) {
+                    return;
                   }
+                  final restore = session.restore;
+                  if (restore != null) {
+                    if (session.restoreReopens) {
+                      await PipPlaybackController.instance.close();
+                    } else {
+                      PipPlaybackController.instance.release(session);
+                    }
+                    await navigator.push<Object?>(
+                      MaterialPageRoute<Object?>(builder: (_) => restore()),
+                    );
+                    return;
+                  }
+                  await navigator.push<void>(
+                    MaterialPageRoute<void>(
+                      builder: (_) => _PipExpandedScreen(session: session),
+                    ),
+                  );
                 },
                 child: WatchPartyOverlay(
                   child: AppUpdateOverlay(

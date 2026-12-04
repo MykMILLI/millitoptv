@@ -1,9 +1,12 @@
+import 'package:millitop_tv/services/web_fullscreen.dart';
+import 'package:millitop_tv/services/player_fullscreen.dart';
 // ignore_for_file: prefer_collection_literals
 
 import 'dart:async';
 import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
 import 'package:millitop_tv/services/io_compat.dart';
 import 'dart:math';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -16,6 +19,7 @@ import '../services/device_connection.dart';
 import '../services/home_preferences.dart';
 import '../services/profile_sync.dart';
 import '../services/video_playback_memory.dart';
+import '../services/viewing_sessions.dart';
 import '../theme/millitop_visual_theme.dart';
 
 class LibraryMediaScreen extends StatefulWidget {
@@ -54,6 +58,7 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
       renderVideo = true,
       buffering = false,
       fullscreen = false,
+      fullscreenOnEntry = false,
       muted = false,
       attemptedRecovery = false;
   Duration position = Duration.zero, duration = Duration.zero;
@@ -67,10 +72,26 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
   late Future<void> initialization;
   Future<void>? closeTask;
   bool get image => widget.item.kind == LibraryMediaKind.image;
+  late final String _viewingSessionKey =
+      'library-player:${identityHashCode(this)}';
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (!image) {
+      try {
+        // The viewing (screen-off) timer closes this player when it runs out.
+        ViewingSessions.instance.register(_viewingSessionKey, _back);
+      } catch (_) {}
+    }
+    unawaited(
+      currentWindowFullscreen().then((value) {
+        fullscreenOnEntry = value;
+        if (mounted && value != fullscreen) {
+          setState(() => fullscreen = value);
+        }
+      }),
+    );
     initialization = _initialize();
   }
 
@@ -337,8 +358,8 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
       closing = true;
       renderVideo = false;
     });
-    if (fullscreen) {
-      await _setFullscreen(false);
+    if (fullscreen != fullscreenOnEntry) {
+      await _setFullscreen(fullscreenOnEntry);
     }
     await WidgetsBinding.instance.endOfFrame;
     try {
@@ -369,6 +390,7 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
   void dispose() {
     closing = true;
     WidgetsBinding.instance.removeObserver(this);
+    ViewingSessions.instance.remove(_viewingSessionKey);
     unawaited(WakelockPlus.disable());
     unawaited(_close().catchError((Object _) {}));
     super.dispose();
@@ -805,8 +827,11 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
         await SystemChrome.setPreferredOrientations(const []);
       }
     } catch (_) {}
+    if (kIsWeb) {
+      await setBrowserFullscreen(value);
+    }
     try {
-      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+      if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
         await windowManager.setFullScreen(value);
       }
     } catch (_) {}

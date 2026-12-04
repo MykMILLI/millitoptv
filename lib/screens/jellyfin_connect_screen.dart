@@ -2,6 +2,7 @@ import '../services/app_log.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show TextInput;
 
 import '../services/jellyfin_client.dart';
 import '../services/profile_sync.dart';
@@ -180,6 +181,8 @@ class _JellyfinConnectScreenState extends State<JellyfinConnectScreen> {
     try {
       final api = await _api();
       final auth = await api.authenticateByName(user, passwordController.text);
+      // Offer to save the working credentials before the field is cleared.
+      TextInput.finishAutofillContext();
       passwordController.clear();
       await _finishSignIn(auth);
     } catch (e) {
@@ -444,27 +447,39 @@ class _JellyfinConnectScreenState extends State<JellyfinConnectScreen> {
             style: TextStyle(fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
-          TextField(
-            key: const ValueKey('jellyfin-username'),
-            controller: userController,
-            enabled: !busy,
-            decoration: const InputDecoration(
-              labelText: 'Username',
-              border: OutlineInputBorder(),
+          AutofillGroup(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  key: const ValueKey('jellyfin-username'),
+                  controller: userController,
+                  enabled: !busy,
+                  autocorrect: false,
+                  autofillHints: const [AutofillHints.username],
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Username',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  key: const ValueKey('jellyfin-password'),
+                  controller: passwordController,
+                  enabled: !busy,
+                  obscureText: true,
+                  autofillHints: const [AutofillHints.password],
+                  decoration: const InputDecoration(
+                    labelText: 'Password',
+                    helperText:
+                        'Used once to get a sign-in token. Never saved by MILLITOP.',
+                    border: OutlineInputBorder(),
+                  ),
+                  onSubmitted: (_) => _signInWithPassword(),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            key: const ValueKey('jellyfin-password'),
-            controller: passwordController,
-            enabled: !busy,
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'Password',
-              helperText: 'Used once to get a sign-in token. Never saved.',
-              border: OutlineInputBorder(),
-            ),
-            onSubmitted: (_) => _signInWithPassword(),
           ),
           const SizedBox(height: 12),
           FilledButton(

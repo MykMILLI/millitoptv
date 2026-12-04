@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:convert';
-import 'dart:io' hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
+import 'dart:io'
+    hide Platform, HttpClient, HttpClientRequest, HttpClientResponse;
 import 'package:millitop_tv/services/io_compat.dart';
 import 'dart:math';
 
@@ -209,6 +210,25 @@ class MusicPlaylist {
       tracks: tracks,
     );
   }
+}
+
+/// A song with the listener's own history from Navidrome.
+class MusicSongStats {
+  const MusicSongStats({
+    required this.track,
+    this.playCount = 0,
+    this.lastPlayedUtc,
+    this.starred = false,
+    this.rating = 0,
+  });
+
+  final MusicTrack track;
+  final int playCount;
+  final DateTime? lastPlayedUtc;
+  final bool starred;
+
+  /// The listener's own 1-5 rating; 0 when unrated.
+  final int rating;
 }
 
 class MusicDownloadEntry {
@@ -1826,10 +1846,7 @@ class MusicService {
         continue;
       }
       final previous = byId[id];
-      byId[id] = {
-        ...?previous,
-        ...incoming,
-      };
+      byId[id] = {...?previous, ...incoming};
     }
     final next = byId.values.toList()
       ..sort((a, b) {
@@ -3511,10 +3528,7 @@ class NavidromeClient {
     final map = Map<String, dynamic>.from(root);
     final name = map['name']?.toString().trim() ?? fallbackName?.trim() ?? id;
     final createdAt = _parseTimestamp(
-      map['created'] ??
-          map['changed'] ??
-          map['updated'] ??
-          map['createdAtUtc'],
+      map['created'] ?? map['changed'] ?? map['updated'] ?? map['createdAtUtc'],
     );
     final tracks = <MusicTrack>[];
     final rawEntries = map['entry'];
@@ -3857,6 +3871,145 @@ class NavidromeClient {
       (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
     );
     return values.take(limit).toList();
+  }
+
+  /// Listening history for the signed-in Navidrome user: songs from the
+  /// albums they play most and most recently, plus their starred songs, each
+  /// with Navidrome's own play count, last-played time, star and rating.
+  Future<List<MusicSongStats>> listeningStats({
+    int frequentAlbums = 40,
+    int recentAlbums = 30,
+    int ratedAlbums = 15,
+  }) async {
+    final albumIds = <String>{};
+    Future<void> collect(String type, int size) async {
+      if (size <= 0) return;
+      try {
+        final payload = await _get(
+          'getAlbumList2.view',
+          query: {'type': type, 'size': '$size', 'offset': '0'},
+        );
+        final root = payload['albumList2'];
+        final albums = root is Map ? root['album'] : null;
+        if (albums is! List) return;
+        for (final album in albums) {
+          final id = album is Map ? album['id']?.toString().trim() ?? '' : '';
+          if (id.isNotEmpty) albumIds.add(id);
+        }
+      } catch (_) {}
+    }
+
+    await collect('frequent', frequentAlbums);
+    await collect('recent', recentAlbums);
+    await collect('highest', ratedAlbums);
+    final stats = <String, MusicSongStats>{};
+    void addSong(Map<String, dynamic> json) {
+      try {
+        final track = _parseTrack(json);
+        stats[track.id] = MusicSongStats(
+          track: track,
+          playCount: int.tryParse(json['playCount']?.toString() ?? '') ?? 0,
+          lastPlayedUtc: _parseTimestamp(json['played']),
+          starred: json['starred'] != null,
+          rating: int.tryParse(json['userRating']?.toString() ?? '') ?? 0,
+        );
+      } catch (_) {}
+    }
+
+    final ids = albumIds.toList();
+    // A few albums at a time keeps this quick without hammering the server.
+    for (var start = 0; start < ids.length; start += 4) {
+      final batch = ids.skip(start).take(4);
+      await Future.wait(
+        batch.map((albumId) async {
+          try {
+            final payload = await _get('getAlbum.view', query: {'id': albumId});
+            final album = payload['album'];
+            final songs = album is Map ? album['song'] : null;
+            if (songs is! List) return;
+            for (final song in songs) {
+              if (song is Map) addSong(Map<String, dynamic>.from(song));
+            }
+          } catch (_) {}
+        }),
+      );
+    }
+    try {
+      final payload = await _get('getStarred2.view');
+      final root = payload['starred2'];
+      final songs = root is Map ? root['song'] : null;
+      if (songs is List) {
+        for (final song in songs) {
+          if (song is Map) addSong(Map<String, dynamic>.from(song));
+        }
+      }
+    } catch (_) {}
+    return stats.values.toList();
+  }
+
+  /// Songs of the newest albums on the server, for discovery.
+  Future<List<MusicTrack>> newestSongs({int albums = 12}) async {
+    final payload = await _get(
+      'getAlbumList2.view',
+      query: {'type': 'newest', 'size': '$albums', 'offset': '0'},
+    );
+    final root = payload['albumList2'];
+    final list = root is Map ? root['album'] : null;
+    if (list is! List) return const [];
+    final values = <MusicTrack>[];
+    for (final album in list) {
+      final id = album is Map ? album['id']?.toString().trim() ?? '' : '';
+      if (id.isEmpty) continue;
+      try {
+        final detail = await _get('getAlbum.view', query: {'id': id});
+        final songs = detail['album'] is Map ? detail['album']['song'] : null;
+        if (songs is! List) continue;
+        for (final song in songs) {
+          if (song is! Map) continue;
+          try {
+            values.add(_parseTrack(Map<String, dynamic>.from(song)));
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
+    return values;
+  }
+
+  /// Creates a playlist on the server and returns its id.
+  Future<String> createPlaylist(
+    String name,
+    List<String> songIds, {
+    String? comment,
+  }) async {
+    final payload = await _get(
+      'createPlaylist.view',
+      query: {'name': name, 'songId': songIds},
+    );
+    final playlist = payload['playlist'];
+    var id = playlist is Map ? playlist['id']?.toString().trim() ?? '' : '';
+    if (id.isEmpty) {
+      // Older servers answer without the playlist; find it by name.
+      final summaries = await playlistSummaries();
+      for (final entry in summaries) {
+        if (entry.name == name) id = entry.id;
+      }
+    }
+    if (id.isEmpty) {
+      throw StateError('The music server did not create the playlist.');
+    }
+    if (comment != null && comment.trim().isNotEmpty) {
+      try {
+        await _get(
+          'updatePlaylist.view',
+          query: {'playlistId': id, 'comment': comment.trim()},
+        );
+      } catch (_) {}
+    }
+    return id;
+  }
+
+  Future<void> deletePlaylist(String playlistId) async {
+    await _get('deletePlaylist.view', query: {'id': playlistId});
   }
 
   DateTime? _parseTimestamp(Object? value) {

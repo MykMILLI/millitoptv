@@ -26,6 +26,8 @@ import '../widgets/live_tv_viewport_layout.dart';
 import '../widgets/live_tv_remote_view.dart';
 import '../services/pip_playback.dart';
 import '../services/sleep_mode.dart';
+import '../features/millitop_ai/mavae_access.dart';
+import '../widgets/mavae_mark.dart';
 import '../services/viewing_sessions.dart';
 import '../theme/millitop_visual_theme.dart';
 import '../widgets/live_tv_osd.dart';
@@ -1090,6 +1092,13 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         title: channel.title,
         subtitle: channel.sourceName,
         seekable: false,
+        restoreReopens: true,
+        restore: () => LiveTvScreen(
+          profileId: widget.profileId,
+          initialSourceId: channel.sourceId,
+          initialChannelId: _channelKey(channel),
+          initialChannelOptional: true,
+        ),
         onClose: () async {
           WatchPartyService.instance.unregisterLocalPlayback(current);
           try {
@@ -3672,6 +3681,8 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           TvRemoteAction('Sleep timer', () async {
             await showSleepModeSheet(context, profileId: widget.profileId);
           }),
+          if (MavaeAccess.available)
+            TvRemoteAction('Ask Mavae', MavaeAccess.show),
         ],
         onGuide: _showEpgGuide,
         onBack: () => unawaited(_minimizeToPipAndGoHome()),
@@ -3945,6 +3956,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                         icon: const Icon(Icons.arrow_back),
                       ),
                       actions: [
+                        if (MavaeAccess.available)
+                          IconButton(
+                            tooltip: 'Ask Mavae',
+                            onPressed: () => unawaited(MavaeAccess.show()),
+                            icon: const MavaeMark(size: 26),
+                          ),
                         const WatchPartyIconButton(),
                         IconButton(
                           tooltip: 'Sleep timer',

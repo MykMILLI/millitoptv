@@ -1,3 +1,4 @@
+import WatchPartyPanel from './WatchPartyPanel.jsx';
 import CommunityPanel from './CommunityPanel.jsx';
 import BillingPanel from './BillingPanel.jsx';
 import WebAppsPanel from './WebAppsPanel.jsx';
@@ -53,6 +54,28 @@ const DASHBOARD_THEMES = [
   }
 ];
 const DASHBOARD_THEME_IDS = new Set(DASHBOARD_THEMES.map(theme => theme.id));
+
+// Tells the browser's password manager the sign-in worked so it offers to
+// save or update the login. Browsers without this API use the form itself.
+function rememberCredential(id, password) {
+  try {
+    if (typeof window.PasswordCredential !== 'function' || !navigator.credentials?.store) return;
+    navigator.credentials.store(new window.PasswordCredential({ id, password, name: id })).catch(() => {});
+  } catch {
+    // Saving is a convenience; never block sign-in on it.
+  }
+}
+
+// Fills the form from a login the browser already saved for this site.
+async function savedCredential() {
+  try {
+    if (typeof window.PasswordCredential !== 'function' || !navigator.credentials?.get) return null;
+    const credential = await navigator.credentials.get({ password: true, mediation: 'optional' });
+    return credential?.type === 'password' ? credential : null;
+  } catch {
+    return null;
+  }
+}
 
 function App() {
   const [token, setToken] = useState(() => {
@@ -179,6 +202,17 @@ function App() {
     }
   }, [dashboardTheme]);
 
+  useEffect(() => {
+    if (token) return;
+    let cancelled = false;
+    savedCredential().then(credential => {
+      if (cancelled || !credential) return;
+      setEmail(credential.id);
+      setPassword(current => current || credential.password || '');
+    });
+    return () => { cancelled = true; };
+  }, [token]);
+
   async function login(event) {
     event.preventDefault();
     setBusy(true);
@@ -192,6 +226,7 @@ function App() {
 
       setPassword('');
       setToken(result.accessToken);
+      rememberCredential(email, password);
     } catch (exception) {
       setPassword('');
       setError(exception.message);
@@ -229,19 +264,25 @@ function App() {
           <p>Authorized administrators only.</p>
           <p><a href={HOMEHUB_HOME_SCREEN_URL}>← Back to the family Home Screen</a></p>
 
-          <form onSubmit={login}>
-            <label>Email
+          <form id="dashboard-sign-in" name="dashboard-sign-in" method="post" action="/api/login" onSubmit={login}>
+            <label htmlFor="sign-in-email">Email
               <input
+                id="sign-in-email"
+                name="email"
                 type="email"
                 autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
                 required
                 value={email}
                 onChange={event => setEmail(event.target.value)}
               />
             </label>
 
-            <label>Password
+            <label htmlFor="sign-in-password">Password
               <input
+                id="sign-in-password"
+                name="password"
                 type="password"
                 autoComplete="current-password"
                 required
@@ -252,7 +293,7 @@ function App() {
 
             {error && <div role="alert" className="error">{error}</div>}
 
-            <button disabled={busy}>
+            <button type="submit" disabled={busy}>
               {busy ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
@@ -261,7 +302,7 @@ function App() {
     );
   }
 
-  const navigation = [['overview','Overview'],['households','Households'],['logins','Household logins'],['devices','Devices'],['playback','Playback diagnostics'],['lessons',"Mavae's lessons"],['journal',"Mavae's journal"],['providers','Live TV providers'],['smb','SMB Shares'],['billing','Billing & projects'],['webapps','Web apps'],['messages','Messages'],['community','Support & content'],['releases','Releases']];
+  const navigation = [['overview','Overview'],['households','Households'],['logins','Household logins'],['devices','Devices'],['playback','Playback diagnostics'],['lessons',"Mavae's lessons"],['journal',"Mavae's journal"],['providers','Live TV providers'],['smb','SMB Shares'],['billing','Billing & projects'],['webapps','Web apps'],['messages','Messages'],['community','Support & content'],['releases','Releases'],['watchparty','Watch parties']];
   return <div className="admin-shell">
     <a className="skip-link" href="#workspace">Skip to workspace</a>
     <aside className="sidebar"><div className="sidebar-brand">MILLITOP TV<small>ADMIN CONSOLE</small></div>
@@ -355,6 +396,7 @@ function App() {
       {page==='messages'&&<MessagesPanel request={request} token={token} households={households}/>}
       {page==='community'&&<CommunityPanel request={request} token={token} households={households}/>}
       {page==='releases'&&<ReleasesPanel request={request} token={token}/>}
+      {page==='watchparty'&&<WatchPartyPanel request={request} token={token}/>}
     </main><footer className="workspace-footer"><span>Database migration: {overview?.schema_version??'checking'}</span><span>Dashboard layout v2</span></footer></div>
   </div>;
 

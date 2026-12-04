@@ -1,3 +1,5 @@
+import 'package:millitop_tv/services/web_fullscreen.dart';
+import 'package:millitop_tv/services/player_fullscreen.dart';
 import 'package:millitop_tv/services/android_tv_platform.dart';
 // ignore_for_file: deprecated_member_use, use_build_context_synchronously, prefer_collection_literals, unnecessary_brace_in_string_interps, unnecessary_string_interpolations
 
@@ -40,6 +42,8 @@ import '../services/playback_diagnostics.dart';
 import '../services/playback_performance.dart';
 import '../services/pip_playback.dart';
 import '../services/playlist_playback.dart';
+import '../services/viewing_sessions.dart';
+import '../features/millitop_ai/mavae_access.dart';
 import '../services/sleep_mode.dart';
 import '../services/live_tv_source.dart';
 import '../services/media_catalog_cache.dart';
@@ -3599,49 +3603,44 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       libraryItem.mediaId,
     );
     final tokens = context.millitopTheme;
-    Widget section(String title, List<Widget> children) => Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(top: 16),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: tokens.panelColor.withAlpha(130),
-        borderRadius: BorderRadius.circular(tokens.cardRadius),
-        border: Border.all(color: tokens.panelBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
-          ),
-          const SizedBox(height: 8),
-          ...children,
-        ],
-      ),
-    );
     final origin = mediaItemOrigins[item];
     final inCollections = _seasonalCollections
         .where((collection) => collection.matches(item))
         .toList();
-    final directors = [
+    List<String> creditsFor(bool Function(String role) wanted) => [
       for (final credit in crewCredits)
-        if ((credit.role ?? '').toLowerCase().contains('director')) credit.name,
-    ];
+        if (wanted((credit.role ?? '').toLowerCase())) credit.name,
+    ].toSet().toList();
+    final directors = creditsFor((role) => role.contains('director'));
+    final writers = creditsFor(
+      (role) =>
+          role.contains('writer') ||
+          role.contains('screenplay') ||
+          role.contains('novel') ||
+          role.contains('story'),
+    );
     final allGenres = <String>{
       for (final genre in genres.isNotEmpty ? genres : item.genres)
         if (genre.trim().isNotEmpty) genre.trim(),
     }.toList();
     final moreLikeThis = _moreLikeThis(item, allGenres);
     final contentRating = metadata?.contentRating?.trim();
+    // Like Jellyfin: when the title would end if started (or resumed) now.
+    String? endsAt;
+    if (!item.series && runtime != null && runtime > 0) {
+      final left = runtime - resumeMs ~/ 60000;
+      if (left > 0) {
+        endsAt =
+            'Ends at ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(DateTime.now().add(Duration(minutes: left))))}';
+      }
+    }
     final metaLine = [
       ?year?.toString(),
-      if (contentRating != null && contentRating.isNotEmpty) contentRating,
       if (runtime != null) _runtimeLabel(runtime),
       if (item.series) 'Series',
-      if (quality != 'Adaptive / source-defined') quality,
+      ?endsAt,
       if (watched) 'Watched',
-    ].join(' · ');
+    ].join('   ');
     final relatedElsewhere = [
       for (final entry in relatedItems)
         if (!moreLikeThis.any(
@@ -3659,7 +3658,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       ?origin?.sourceName,
       if (added != null)
         'Added ${added.year}-${_two(added.month)}-${_two(added.day)}',
-    ].join(' · ');
+    ].join(' ? ');
+    const muted = Color(0xB3FFFFFF);
 
     void close(BuildContext ctx, Future<void> Function() then) {
       Navigator.pop(ctx);
@@ -3674,556 +3674,611 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       child: const Icon(Icons.movie, size: 44),
     );
 
-    Widget hero(BuildContext ctx, bool narrow) {
+    Widget roundAction({
+      Key? key,
+      required String tooltip,
+      required IconData icon,
+      required VoidCallback onPressed,
+      bool active = false,
+    }) => Tooltip(
+      message: tooltip,
+      child: Material(
+        key: key,
+        color: Colors.white.withAlpha(active ? 64 : 30),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
+          child: SizedBox(
+            width: 50,
+            height: 50,
+            child: Icon(
+              icon,
+              color: active ? tokens.accentColor : Colors.white,
+              size: 26,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    Widget plainRow(String label, String value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 104,
+            child: Text(
+              label,
+              style: const TextStyle(color: muted, fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(
+            child: Text(value, style: const TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+
+    Widget heading(String title, {Key? key}) => Padding(
+      key: key,
+      padding: const EdgeInsets.only(top: 32, bottom: 12),
+      child: Text(
+        title,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+
+    Widget actions(BuildContext ctx) {
       final primaryLabel = item.series
           ? 'Browse episodes'
           : resumeMs > 15000
           ? 'Resume'
           : 'Play';
-      return ClipRRect(
-        key: const ValueKey('media-detail-hero'),
-        borderRadius: BorderRadius.circular(24),
-        child: Stack(
+      return Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          FilledButton.icon(
+            key: const ValueKey('media-detail-play'),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 16),
+              shape: const StadiumBorder(),
+              textStyle: const TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            onPressed: () => close(
+              ctx,
+              () => item.series ? _openSeries(item) : _openMovie(item),
+            ),
+            icon: Icon(
+              item.series ? Icons.list_alt_outlined : Icons.play_arrow,
+            ),
+            label: Text(primaryLabel),
+          ),
+          if (!item.series && resumeMs > 15000)
+            roundAction(
+              tooltip: 'Play from the beginning',
+              icon: Icons.replay,
+              onPressed: () => close(ctx, () async {
+                if (jellyfinItemId != null) {
+                  jellyfinUserData[jellyfinItemId] = const JellyfinUserData();
+                }
+                await playbackMemory.saveProgress(
+                  item.streamUrl,
+                  positionMs: 0,
+                  durationMs: 0,
+                  complete: false,
+                );
+                await _openMovie(item);
+              }),
+            ),
+          if (trailerUrl != null && trailerUrl.isNotEmpty)
+            roundAction(
+              tooltip: 'Trailer',
+              icon: Icons.theaters_outlined,
+              onPressed: () => FirefoxBrowser.open(
+                context,
+                profileId: widget.profileId,
+                url: trailerUrl,
+              ),
+            ),
+          if (!item.series)
+            roundAction(
+              key: const ValueKey('media-mark-watched'),
+              tooltip: watched ? 'Mark unwatched' : 'Mark watched',
+              icon: Icons.check,
+              active: watched,
+              onPressed: () =>
+                  close(ctx, () => _setWatched(item, played: !watched)),
+            ),
+          roundAction(
+            tooltip: watchlisted ? 'Remove from my list' : 'Add to my list',
+            icon: watchlisted ? Icons.favorite : Icons.favorite_border,
+            active: watchlisted,
+            onPressed: () => close(ctx, () => _toggleFavorite(libraryItem)),
+          ),
+          PopupMenuButton<String>(
+            key: const ValueKey('media-detail-more'),
+            tooltip: 'More actions',
+            onSelected: (value) {
+              if (value == 'playlist') {
+                close(ctx, () => _addToPlaylist(libraryItem));
+              } else if (value == 'identify') {
+                close(
+                  ctx,
+                  () => _identifyLibraryItemWithTmdb(
+                    libraryItem,
+                    reference: item,
+                  ),
+                );
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'playlist', child: Text('Add to playlist')),
+              PopupMenuItem(
+                value: 'identify',
+                child: Text('Identify (fix metadata)'),
+              ),
+            ],
+            child: Container(
+              width: 50,
+              height: 50,
+              decoration: BoxDecoration(
+                color: Colors.white.withAlpha(30),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.more_horiz, color: Colors.white),
+            ),
+          ),
+        ],
+      );
+    }
+
+    var synopsisExpanded = false;
+    Widget overview() => StatefulBuilder(
+      builder: (ctx, setExpanded) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            description,
+            maxLines: synopsisExpanded ? null : 5,
+            overflow: synopsisExpanded
+                ? TextOverflow.visible
+                : TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Color(0xE6FFFFFF),
+              height: 1.55,
+              fontSize: 16,
+            ),
+          ),
+          if (description.length > 320)
+            TextButton(
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              onPressed: () =>
+                  setExpanded(() => synopsisExpanded = !synopsisExpanded),
+              child: Text(synopsisExpanded ? 'Less' : 'More'),
+            ),
+        ],
+      ),
+    );
+
+    // Title, actions and the plain facts below them, like Jellyfin.
+    Widget details(BuildContext ctx) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          item.title,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 40,
+            fontWeight: FontWeight.w800,
+            height: 1.1,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 14,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Positioned.fill(
-              child: backdrop != null && backdrop.trim().isNotEmpty
-                  ? Image.network(
-                      backdrop,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) =>
-                          ColoredBox(color: tokens.panelColor),
+            Text(
+              metaLine,
+              key: const ValueKey('media-detail-meta'),
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+                fontSize: 15,
+              ),
+            ),
+            if (contentRating != null && contentRating.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  border: Border.all(color: muted),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  contentRating,
+                  style: const TextStyle(color: muted, fontSize: 13),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        actions(ctx),
+        const SizedBox(height: 24),
+        Column(
+          key: const ValueKey('media-detail-metadata'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            plainRow('Video', quality),
+            plainRow('Audio', audioHint),
+            plainRow('Subtitles', subtitleHint),
+            const SizedBox(height: 18),
+            overview(),
+            if (inCollections.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                key: const ValueKey('media-detail-collections'),
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text(
+                    'In collections',
+                    style: TextStyle(color: muted, fontWeight: FontWeight.w600),
+                  ),
+                  for (final collection in inCollections)
+                    ActionChip(
+                      avatar: Icon(collection.icon, size: 16),
+                      label: Text(
+                        SeasonalThemes.lookFor(
+                          collection.id,
+                          label: collection.label,
+                        ).title,
+                      ),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _openSeasonal(collection);
+                      },
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 18),
+            if (allGenres.isNotEmpty) plainRow('Genres', allGenres.join(', ')),
+            if (directors.isNotEmpty)
+              plainRow(
+                directors.length > 1 ? 'Directors' : 'Director',
+                directors.take(3).join(', '),
+              )
+            else if (crew.isNotEmpty)
+              plainRow('Crew', crew.take(3).join(', ')),
+            if (writers.isNotEmpty)
+              plainRow('Writers', writers.take(4).join(', ')),
+            if (castCredits.isEmpty && cast.isNotEmpty)
+              plainRow('Cast', cast.take(5).join(', ')),
+            if (contentRating != null &&
+                contentRating.isNotEmpty &&
+                advisories.isNotEmpty)
+              plainRow('Advisory', advisories.take(3).join(', ')),
+            if (sourceLine.isNotEmpty) plainRow('Source', sourceLine),
+          ],
+        ),
+      ],
+    );
+
+    Widget posterCard(
+      BuildContext ctx,
+      LiveTvMediaItem entry, {
+      double width = 140,
+    }) {
+      final art = entry.posterUrl ?? entry.backdropUrl;
+      final height = width * 1.5;
+      return SizedBox(
+        width: width,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => close(ctx, () => _showMediaDetails(entry)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: art == null || art.trim().isEmpty
+                    ? fallbackArt(width, height)
+                    : Image.network(
+                        art,
+                        width: width,
+                        height: height,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) =>
+                            fallbackArt(width, height),
+                      ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                entry.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (entry.year != null)
+                Text(
+                  '${entry.year}',
+                  style: const TextStyle(color: muted, fontSize: 12),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget personCard(LiveTvPersonCredit entry) {
+      final photo = entry.photoUrl?.trim();
+      return SizedBox(
+        width: 120,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: photo == null || photo.isEmpty
+                  ? Container(
+                      width: 120,
+                      height: 160,
+                      color: tokens.panelColor,
+                      alignment: Alignment.center,
+                      child: const Icon(Icons.person, size: 48, color: muted),
                     )
-                  : DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            tokens.accentColor.withAlpha(90),
-                            tokens.panelColor,
-                          ],
-                        ),
+                  : Image.network(
+                      photo,
+                      width: 120,
+                      height: 160,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        width: 120,
+                        height: 160,
+                        color: tokens.panelColor,
+                        alignment: Alignment.center,
+                        child: const Icon(Icons.person, size: 48),
                       ),
                     ),
             ),
-            const Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0x33000000), Color(0xE6000000)],
-                  ),
-                ),
+            const SizedBox(height: 6),
+            Text(
+              entry.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
               ),
             ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                narrow ? 18 : 28,
-                narrow ? 96 : 150,
-                narrow ? 18 : 28,
-                narrow ? 18 : 24,
+            if (entry.role?.trim().isNotEmpty == true)
+              Text(
+                entry.role!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: muted, fontSize: 12),
               ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (!narrow) ...[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: poster == null || poster.trim().isEmpty
-                          ? fallbackArt(140, 210)
-                          : Image.network(
-                              poster,
-                              width: 140,
-                              height: 210,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) =>
-                                  fallbackArt(140, 210),
-                            ),
-                    ),
-                    const SizedBox(width: 20),
-                  ],
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.title,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: narrow ? 26 : 36,
-                            fontWeight: FontWeight.w800,
-                            height: 1.1,
-                          ),
-                        ),
-                        if (metaLine.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            metaLine,
-                            key: const ValueKey('media-detail-meta'),
-                            style: const TextStyle(
-                              color: Color(0xD9FFFFFF),
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 16),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: [
-                            FilledButton.icon(
-                              key: const ValueKey('media-detail-play'),
-                              onPressed: () => close(
-                                ctx,
-                                () => item.series
-                                    ? _openSeries(item)
-                                    : _openMovie(item),
-                              ),
-                              icon: Icon(
-                                item.series
-                                    ? Icons.list_alt_outlined
-                                    : Icons.play_arrow,
-                              ),
-                              label: Text(primaryLabel),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () => close(
-                                ctx,
-                                () => _toggleFavorite(libraryItem),
-                              ),
-                              icon: Icon(watchlisted ? Icons.check : Icons.add),
-                              label: Text(
-                                watchlisted ? 'In my list' : 'My list',
-                              ),
-                            ),
-                            if (trailerUrl != null && trailerUrl.isNotEmpty)
-                              OutlinedButton.icon(
-                                onPressed: () => FirefoxBrowser.open(
-                                  context,
-                                  profileId: widget.profileId,
-                                  url: trailerUrl,
-                                ),
-                                icon: const Icon(Icons.ondemand_video),
-                                label: const Text('Trailer'),
-                              ),
-                            if (!item.series && resumeMs > 15000)
-                              OutlinedButton.icon(
-                                onPressed: () => close(ctx, () async {
-                                  if (jellyfinItemId != null) {
-                                    jellyfinUserData[jellyfinItemId] =
-                                        const JellyfinUserData();
-                                  }
-                                  await playbackMemory.saveProgress(
-                                    item.streamUrl,
-                                    positionMs: 0,
-                                    durationMs: 0,
-                                    complete: false,
-                                  );
-                                  await _openMovie(item);
-                                }),
-                                icon: const Icon(Icons.replay),
-                                label: const Text('Restart'),
-                              ),
-                            if (!item.series)
-                              OutlinedButton.icon(
-                                key: const ValueKey('media-mark-watched'),
-                                onPressed: () => close(
-                                  ctx,
-                                  () => _setWatched(item, played: !watched),
-                                ),
-                                icon: Icon(
-                                  watched ? Icons.remove_done : Icons.done_all,
-                                ),
-                                label: Text(
-                                  watched ? 'Mark unwatched' : 'Mark watched',
-                                ),
-                              ),
-                            PopupMenuButton<String>(
-                              key: const ValueKey('media-detail-more'),
-                              tooltip: 'More actions',
-                              onSelected: (value) {
-                                if (value == 'playlist') {
-                                  close(ctx, () => _addToPlaylist(libraryItem));
-                                } else if (value == 'identify') {
-                                  close(
-                                    ctx,
-                                    () => _identifyLibraryItemWithTmdb(
-                                      libraryItem,
-                                      reference: item,
-                                    ),
-                                  );
-                                }
-                              },
-                              itemBuilder: (_) => const [
-                                PopupMenuItem(
-                                  value: 'playlist',
-                                  child: Text('Add to playlist'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'identify',
-                                  child: Text('Identify (fix metadata)'),
-                                ),
-                              ],
-                              child: const Padding(
-                                padding: EdgeInsets.all(10),
-                                child: Icon(
-                                  Icons.more_horiz,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ],
         ),
       );
     }
 
-    Widget infoRow(String label, String value) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 96,
-            child: Text(
-              label,
-              style: TextStyle(
-                color: _LiveTvMediaPaint.onSurface70,
-                fontWeight: FontWeight.w600,
-                fontSize: 13,
-              ),
-            ),
-          ),
-          Expanded(child: Text(value, style: const TextStyle(fontSize: 14))),
-        ],
+    Widget row(double height, List<Widget> children) => SizedBox(
+      height: height,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: children.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 16),
+        itemBuilder: (_, index) => children[index],
       ),
     );
 
-    Widget metadataPanel() => Container(
-      key: const ValueKey('media-detail-metadata'),
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: tokens.panelColor.withAlpha(150),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: tokens.panelBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (directors.isNotEmpty)
-            infoRow(
-              directors.length > 1 ? 'Directors' : 'Director',
-              directors.take(3).join(' · '),
-            )
-          else if (crew.isNotEmpty)
-            infoRow('Crew', crew.take(3).join(' · ')),
-          if (cast.isNotEmpty) infoRow('Cast', cast.take(4).join(' · ')),
-          if (allGenres.isNotEmpty) infoRow('Genres', allGenres.join(' · ')),
-          infoRow('Audio', audioHint),
-          infoRow('Subtitles', subtitleHint),
-          infoRow('Quality', quality),
-          if (runtime != null) infoRow('Runtime', _runtimeLabel(runtime)),
-          if (sourceLine.isNotEmpty) infoRow('Source', sourceLine),
-        ],
-      ),
-    );
-
-    Widget moreLikeThisRow(BuildContext ctx) => Column(
-      key: const ValueKey('media-detail-more-like-this'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'More like this',
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 250,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: moreLikeThis.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 14),
-            itemBuilder: (_, index) {
-              final entry = moreLikeThis[index];
-              final art = entry.posterUrl ?? entry.backdropUrl;
-              return SizedBox(
-                width: 130,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => close(ctx, () => _showMediaDetails(entry)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(12),
-                        child: art == null || art.trim().isEmpty
-                            ? fallbackArt(130, 195)
-                            : Image.network(
-                                art,
-                                width: 130,
-                                height: 195,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) =>
-                                    fallbackArt(130, 195),
-                              ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        entry.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      Text(
-                        [
-                          ?entry.year?.toString(),
-                          if (entry.genres.isNotEmpty) entry.genres.first,
-                        ].join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: _LiveTvMediaPaint.onSurface70,
-                          fontSize: 12,
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (ctx) {
+          final background = Theme.of(ctx).scaffoldBackgroundColor;
+          return Scaffold(
+            backgroundColor: background,
+            body: LayoutBuilder(
+              builder: (ctx, box) {
+                final narrow = box.maxWidth < 820;
+                final pad = narrow ? 18.0 : 48.0;
+                return Stack(
+                  children: [
+                    if (backdrop != null && backdrop.trim().isNotEmpty)
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: box.maxHeight * (narrow ? 0.5 : 0.85),
+                        child: Image.network(
+                          backdrop,
+                          fit: BoxFit.cover,
+                          alignment: Alignment.topCenter,
+                          errorBuilder: (_, __, ___) => const SizedBox(),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-
-    var synopsisExpanded = false;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      // Material's default caps sheets at 640 px, which would force the
-      // stacked phone layout on desktop.
-      constraints: const BoxConstraints(maxWidth: 1180),
-      builder: (ctx) => SafeArea(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1180),
-            child: SizedBox(
-              height: MediaQuery.of(ctx).size.height * .92,
-              child: LayoutBuilder(
-                builder: (ctx, box) {
-                  final narrow = box.maxWidth < 820;
-                  final overview = StatefulBuilder(
-                    builder: (ctx, setSheetState) => Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          description,
-                          maxLines: synopsisExpanded ? null : 3,
-                          overflow: synopsisExpanded
-                              ? TextOverflow.visible
-                              : TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: _LiveTvMediaPaint.onSurface70,
-                            height: 1.5,
-                            fontSize: 16,
-                          ),
-                        ),
-                        if (description.length > 180)
-                          TextButton(
-                            onPressed: () => setSheetState(
-                              () => synopsisExpanded = !synopsisExpanded,
-                            ),
-                            child: Text(synopsisExpanded ? 'Less' : 'More'),
-                          ),
-                        if (inCollections.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          Wrap(
-                            key: const ValueKey('media-detail-collections'),
-                            spacing: 8,
-                            runSpacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                'In collections',
-                                style: TextStyle(
-                                  color: _LiveTvMediaPaint.onSurface70,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              for (final collection in inCollections)
-                                ActionChip(
-                                  avatar: Icon(collection.icon, size: 16),
-                                  label: Text(
-                                    SeasonalThemes.lookFor(
-                                      collection.id,
-                                      label: collection.label,
-                                    ).title,
-                                  ),
-                                  onPressed: () {
-                                    Navigator.pop(ctx);
-                                    _openSeasonal(collection);
-                                  },
-                                ),
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            stops: const [0, 0.3, 0.62],
+                            colors: [
+                              background.withAlpha(90),
+                              background.withAlpha(170),
+                              background,
                             ],
                           ),
-                        ],
-                        if (contentRating != null &&
-                            contentRating.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          Text(
-                            'Rated $contentRating'
-                            '${metadata?.ratingSystem == null ? '' : ' · ${metadata!.ratingSystem}'}'
-                            '${advisories.isEmpty ? '' : ' · ${advisories.take(3).join(', ')}'}',
-                            style: TextStyle(
-                              color: _LiveTvMediaPaint.onSurface70,
+                        ),
+                      ),
+                    ),
+                    if (!narrow)
+                      Positioned.fill(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                background.withAlpha(220),
+                                background.withAlpha(0),
+                              ],
+                              stops: const [0, 0.7],
                             ),
                           ),
-                        ],
-                      ],
-                    ),
-                  );
-                  return ListView(
-                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-                    children: [
-                      hero(ctx, narrow),
-                      const SizedBox(height: 20),
-                      if (narrow) ...[
-                        overview,
-                        const SizedBox(height: 16),
-                        metadataPanel(),
-                      ] else
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: overview),
-                            const SizedBox(width: 24),
-                            SizedBox(width: 380, child: metadataPanel()),
-                          ],
                         ),
-                      if (moreLikeThis.isNotEmpty) ...[
-                        const SizedBox(height: 24),
-                        moreLikeThisRow(ctx),
-                      ],
-                      if (castCredits.isNotEmpty)
-                        section('Cast', [
-                          Wrap(
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: [
-                              for (final entry in castCredits)
-                                SizedBox(
-                                  width: 120,
-                                  child: Column(
+                      ),
+                    SafeArea(
+                      child: ListView(
+                        padding: EdgeInsets.fromLTRB(pad, 8, pad, 40),
+                        children: [
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: IconButton(
+                              tooltip: 'Back',
+                              color: Colors.white,
+                              icon: const Icon(Icons.arrow_back),
+                              onPressed: () => Navigator.pop(ctx),
+                            ),
+                          ),
+                          SizedBox(height: narrow ? 120 : box.maxHeight * 0.22),
+                          Container(
+                            key: const ValueKey('media-detail-hero'),
+                            child: narrow
+                                ? details(ctx)
+                                : Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      CircleAvatar(
-                                        radius: 28,
-                                        backgroundImage:
-                                            entry.photoUrl?.trim().isNotEmpty ==
-                                                true
-                                            ? NetworkImage(entry.photoUrl!)
-                                            : null,
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(8),
                                         child:
-                                            entry.photoUrl?.trim().isNotEmpty ==
-                                                true
-                                            ? null
-                                            : const Icon(Icons.person),
+                                            poster == null ||
+                                                poster.trim().isEmpty
+                                            ? fallbackArt(240, 360)
+                                            : Image.network(
+                                                poster,
+                                                width: 240,
+                                                height: 360,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, __, ___) =>
+                                                    fallbackArt(240, 360),
+                                              ),
                                       ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        entry.name,
-                                        textAlign: TextAlign.center,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      if (entry.role?.trim().isNotEmpty == true)
-                                        Text(
-                                          entry.role!,
-                                          textAlign: TextAlign.center,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: Theme.of(
-                                            ctx,
-                                          ).textTheme.bodySmall,
+                                      const SizedBox(width: 36),
+                                      Expanded(
+                                        child: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 900,
+                                          ),
+                                          child: details(ctx),
                                         ),
+                                      ),
                                     ],
                                   ),
-                                ),
-                            ],
                           ),
-                        ]),
-                      if (editions.length > 1)
-                        section('Play from', [
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: editions.map((entry) {
-                              final entryOrigin = mediaItemOrigins[entry];
-                              final badge = entryOrigin == null
-                                  ? null
-                                  : _sourceBadge(entryOrigin.sourceId);
-                              return ActionChip(
-                                key: ValueKey('media-play-from-${entry.id}'),
-                                avatar: CircleAvatar(
-                                  backgroundColor:
-                                      badge?.color ?? _LiveTvMediaPaint.accent,
-                                  radius: 8,
-                                ),
-                                label: Text(
-                                  [
-                                    entry.title,
-                                    ?entryOrigin?.sourceName,
-                                    if (identical(entry, item)) 'this copy',
-                                  ].join(' · '),
-                                ),
-                                onPressed: () =>
-                                    close(ctx, () => _openMovie(entry)),
-                              );
-                            }).toList(),
-                          ),
-                        ]),
-                      if (extras.isNotEmpty)
-                        section('Extras', [
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (final entry in extras)
-                                ActionChip(
-                                  label: Text(entry.label),
-                                  onPressed: () => FirefoxBrowser.open(
-                                    context,
-                                    profileId: widget.profileId,
-                                    url: entry.url,
+                          if (castCredits.isNotEmpty) ...[
+                            heading('Cast & Crew'),
+                            row(214, [
+                              for (final entry in castCredits.take(30))
+                                personCard(entry),
+                            ]),
+                          ],
+                          if (moreLikeThis.isNotEmpty)
+                            Column(
+                              key: const ValueKey(
+                                'media-detail-more-like-this',
+                              ),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                heading('More Like This'),
+                                row(262, [
+                                  for (final entry in moreLikeThis)
+                                    posterCard(ctx, entry),
+                                ]),
+                              ],
+                            ),
+                          if (editions.length > 1) ...[
+                            heading('Play from'),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: editions.map((entry) {
+                                final entryOrigin = mediaItemOrigins[entry];
+                                final badge = entryOrigin == null
+                                    ? null
+                                    : _sourceBadge(entryOrigin.sourceId);
+                                return ActionChip(
+                                  key: ValueKey('media-play-from-${entry.id}'),
+                                  avatar: CircleAvatar(
+                                    backgroundColor:
+                                        badge?.color ??
+                                        _LiveTvMediaPaint.accent,
+                                    radius: 8,
                                   ),
-                                ),
-                            ],
-                          ),
-                        ]),
-                      if (relatedElsewhere.isNotEmpty)
-                        section('Related titles not in your library', [
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (final title in relatedElsewhere.take(12))
-                                Chip(label: Text(title)),
-                            ],
-                          ),
-                        ]),
-                    ],
-                  );
-                },
-              ),
+                                  label: Text(
+                                    [
+                                      entry.title,
+                                      ?entryOrigin?.sourceName,
+                                      if (identical(entry, item)) 'this copy',
+                                    ].join(' ? '),
+                                  ),
+                                  onPressed: () =>
+                                      close(ctx, () => _openMovie(entry)),
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                          if (extras.isNotEmpty) ...[
+                            heading('Extras'),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final entry in extras)
+                                  ActionChip(
+                                    label: Text(entry.label),
+                                    onPressed: () => FirefoxBrowser.open(
+                                      context,
+                                      profileId: widget.profileId,
+                                      url: entry.url,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                          if (relatedElsewhere.isNotEmpty) ...[
+                            heading('Related titles not in your library'),
+                            Text(
+                              relatedElsewhere.take(12).join('   ?   '),
+                              style: const TextStyle(color: muted, height: 1.6),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -7982,6 +8037,10 @@ class _MediaPlayerScreen extends StatefulWidget {
   /// episode when autoplay advances.
   final JellyfinPlaybackReporter? jellyfin;
   final JellyfinPlaybackReporter? Function(String streamUrl)? jellyfinFor;
+
+  /// Set when the picture-in-picture window is expanded: the screen takes
+  /// over the player that kept running in PiP instead of opening a new one.
+  final _AdoptedPlayback? adopted;
   const _MediaPlayerScreen({
     required this.profileKey,
     required this.title,
@@ -8006,10 +8065,33 @@ class _MediaPlayerScreen extends StatefulWidget {
     this.onToggleFavorite,
     this.isFavoriteForStream,
     this.onShowDetailsForStream,
+    this.adopted,
   });
 
   @override
   State<_MediaPlayerScreen> createState() => _MediaPlayerScreenState();
+}
+
+class _AdoptedPlayback {
+  final Player player;
+  final VideoController video;
+  final _ActivePlaybackMedia media;
+  final JellyfinPlaybackReporter? jellyfin;
+  final String? mixedEntryId;
+  final bool autoSeries;
+  final String qualityRoute;
+  final bool fullscreenOnEntry;
+
+  const _AdoptedPlayback({
+    required this.player,
+    required this.video,
+    required this.media,
+    required this.jellyfin,
+    required this.mixedEntryId,
+    required this.autoSeries,
+    required this.qualityRoute,
+    required this.fullscreenOnEntry,
+  });
 }
 
 class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
@@ -8035,6 +8117,12 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   Timer? controlsHideTimer;
   bool fullscreen = false;
   bool controlsVisible = true;
+  void Function()? _stopFullscreenListener;
+  bool _fullscreenOnEntry = false;
+  List<JellyfinSubtitle> _serverSubtitles = const [];
+  JellyfinSubtitle? _selectedServerSubtitle;
+  late final String _viewingSessionKey =
+      'media-player:${identityHashCode(this)}';
   bool autoplayNext = true;
   bool muted = false;
   double volume = 100;
@@ -8256,9 +8344,39 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       _seriesEpisodeIndex = 0;
     }
     _syncActiveMediaFromState();
+    final adopted = widget.adopted;
+    if (adopted != null) {
+      _activeMedia = adopted.media;
+      jellyfin = adopted.jellyfin;
+      _activeMixedEntryId = adopted.mixedEntryId;
+      _autoSeries = adopted.autoSeries;
+      qualityRoute = adopted.qualityRoute;
+    }
     FocusManager.instance.addListener(_handleGlobalFocusChanged);
     _handleGlobalFocusChanged();
     WidgetsBinding.instance.addObserver(this);
+    try {
+      // The viewing (screen-off) timer closes this player when it runs out.
+      ViewingSessions.instance.register(
+        _viewingSessionKey,
+        _closeForViewingTimer,
+      );
+    } catch (_) {}
+    if (kIsWeb) {
+      _stopFullscreenListener = listenBrowserFullscreen((value) {
+        if (mounted && value != fullscreen) {
+          setState(() => fullscreen = value);
+        }
+      });
+    }
+    unawaited(
+      currentWindowFullscreen().then((value) {
+        _fullscreenOnEntry = widget.adopted?.fullscreenOnEntry ?? value;
+        if (mounted && value != fullscreen) {
+          setState(() => fullscreen = value);
+        }
+      }),
+    );
     unawaited(_initialize());
   }
 
@@ -8280,10 +8398,12 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       },
     );
     WidgetsBinding.instance.removeObserver(this);
+    ViewingSessions.instance.remove(_viewingSessionKey);
+    _stopFullscreenListener?.call();
     FocusManager.instance.removeListener(_handleGlobalFocusChanged);
     _panelFocusNode.dispose();
-    if (fullscreen) {
-      unawaited(_setFullscreen(false));
+    if (fullscreen != _fullscreenOnEntry) {
+      unawaited(_setFullscreen(_fullscreenOnEntry));
     }
     unawaited(_saveFinalProgress());
     playbackStatusTimer?.cancel();
@@ -8388,7 +8508,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     if (state == AppLifecycleState.resumed) {
       unawaited(WakelockPlus.enable());
       if (error.isNotEmpty) {
-        unawaited(_attemptStreamRecovery(reason: 'app_resumed', byListener: true));
+        unawaited(
+          _attemptStreamRecovery(reason: 'app_resumed', byListener: true),
+        );
       }
       return;
     }
@@ -8551,7 +8673,320 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     }
   }
 
+  void _listenToPlayer(Player created) {
+    subscriptions.add(
+      created.stream.track.listen((value) {
+        if (mounted) {
+          setState(() => selectedTrack = value);
+        }
+      }),
+    );
+    subscriptions.add(
+      created.stream.duration.listen((value) {
+        if (mounted) {
+          setState(() => duration = value);
+        }
+      }),
+    );
+    subscriptions.add(
+      created.stream.position.listen((value) {
+        final nowUtc = DateTime.now().toUtc();
+        final recentSeek =
+            _lastManualSeekAtUtc != null &&
+            nowUtc.difference(_lastManualSeekAtUtc!) <
+                const Duration(seconds: 2);
+        final seekTargetMs = _lastManualSeekTargetMs;
+        if (recentSeek &&
+            seekTargetMs != null &&
+            seekTargetMs > 15000 &&
+            value.inMilliseconds < 2000) {
+          unawaited(created.seek(Duration(milliseconds: seekTargetMs)));
+          return;
+        }
+        if (mounted) {
+          setState(() {
+            position = value;
+            final totalMs = duration.inMilliseconds;
+            if (totalMs > 0) {
+              if (_hasNextMovieQueueItem) {
+                final remainingMs = max(0, totalMs - value.inMilliseconds);
+                if (playNextPromptDismissed) {
+                  playNextPromptVisible = false;
+                } else {
+                  playNextPromptVisible =
+                      remainingMs <= nextMoviePromptRemainingMs;
+                }
+                creditsVisible = false;
+              } else {
+                final creditsThreshold = max(
+                  0,
+                  totalMs - const Duration(seconds: 45).inMilliseconds,
+                );
+                creditsVisible = value.inMilliseconds >= creditsThreshold;
+                playNextPromptVisible = false;
+              }
+            } else {
+              creditsVisible = false;
+              playNextPromptVisible = false;
+            }
+          });
+        }
+        if (nowUtc.difference(lastProgressWrite) >=
+            const Duration(seconds: 5)) {
+          lastProgressWrite = nowUtc;
+          unawaited(_saveProgressSnapshot());
+        }
+      }),
+    );
+    subscriptions.add(
+      created.stream.playing.listen((value) {
+        if (mounted) {
+          setState(() => playing = value);
+          _scheduleControlsAutoHide();
+        }
+      }),
+    );
+    subscriptions.add(
+      created.stream.buffering.listen((value) {
+        if (value) {
+          unawaited(_emitBufferingStartTelemetry());
+        } else {
+          _finishBufferingTelemetry();
+        }
+        if (mounted) {
+          setState(() => buffering = value);
+          _scheduleControlsAutoHide();
+        }
+      }),
+    );
+    subscriptions.add(
+      created.stream.volume.listen((value) {
+        if (mounted) {
+          setState(() {
+            volume = value;
+            muted = value <= 0.0001;
+          });
+        } else {
+          volume = value;
+          muted = value <= 0.0001;
+        }
+      }),
+    );
+    subscriptions.add(
+      created.stream.tracks.listen((value) {
+        if (mounted) {
+          setState(() => tracks = value);
+          if (!compatibilityProfileApplied) {
+            compatibilityProfileApplied = true;
+            unawaited(_applyBandwidthPolicy());
+          }
+          unawaited(_autoSelectCompatibleTracks());
+        }
+      }),
+    );
+    subscriptions.add(
+      created.stream.error.listen((message) {
+        if (kIsWeb) {
+          switch (classifyWebPlayError(message)) {
+            case WebPlayError.interrupted:
+              // A seek or new load cut a play() short; nothing failed.
+              return;
+            case WebPlayError.needsUserGesture:
+              // Retrying can't help: the browser waits for a tap on play.
+              AppLog.info(
+                LogCategory.playback,
+                'Browser blocked autoplay for "${_activeMedia.title}"',
+              );
+              if (mounted) {
+                setState(() {
+                  playing = false;
+                  statusMessage = 'Press play to start.';
+                  controlsVisible = true;
+                });
+              }
+              return;
+            case WebPlayError.failure:
+              break;
+          }
+        } else {
+          // The native player reports every error-level log line here.
+          // Most are not failures; reopening the stream for each one
+          // restarted the video every few seconds.
+          switch (classifyNativePlayError(message)) {
+            case NativePlayError.harmless:
+              AppLog.debug(
+                LogCategory.playback,
+                'Player notice (not a failure)',
+                details: {'message': message.toString()},
+              );
+              return;
+            case NativePlayError.transient:
+              _lastTransientErrorAtUtc = DateTime.now().toUtc();
+              AppLog.warn(
+                LogCategory.playback,
+                'Player reported a problem it may recover from during '
+                '"${_activeMedia.title}"',
+                error: message,
+                details: {
+                  'positionMs': position.inMilliseconds,
+                  'playing': playing,
+                  'buffering': buffering,
+                  'route': qualityRoute,
+                },
+              );
+              return;
+            case NativePlayError.fatal:
+              break;
+          }
+        }
+        AppLog.error(
+          LogCategory.playback,
+          'Player error during "${_activeMedia.title}"',
+          error: message,
+          details: {
+            'route': qualityRoute,
+            'positionMs': position.inMilliseconds,
+            'recoveries': _totalRecoveries,
+          },
+        );
+        if (mounted) {
+          setState(
+            () => error =
+                'Playback encountered an error. Attempting recovery with current profile...',
+          );
+        }
+        unawaited(_attemptStreamRecovery(reason: 'player_error'));
+      }),
+    );
+    subscriptions.add(
+      created.stream.completed.listen((done) {
+        if (!done) {
+          return;
+        }
+        // A stream that fails to load also reports "completed" (notably in
+        // browsers). Only move on when the video really reached its end,
+        // otherwise every next episode fails the same way in a tight loop
+        // and freezes the page.
+        if (!_reachedEnd()) {
+          AppLog.warn(
+            LogCategory.playback,
+            'Playback ended early for "${_activeMedia.title}"; not moving to the next item',
+            details: {
+              'positionMs': position.inMilliseconds,
+              'durationMs': duration.inMilliseconds,
+              'recoveries': _totalRecoveries,
+            },
+          );
+          if (!kIsWeb && position > const Duration(seconds: 5)) {
+            // On mobile data a dropped connection ends the stream. Pick
+            // up from the same point instead of stopping with an error.
+            unawaited(_attemptStreamRecovery(reason: 'ended_early'));
+            return;
+          }
+          if (mounted) {
+            setState(
+              () => error =
+                  'This video stopped unexpectedly. Try again, or choose another episode.',
+            );
+          }
+          return;
+        }
+        unawaited(_handlePlaybackCompleted());
+      }),
+    );
+  }
+
+  /// Takes over a player that kept running in picture-in-picture, keeping its
+  /// position, tracks and state; nothing is reopened.
+  Future<void> _adoptPlayback(_AdoptedPlayback adopted) async {
+    final created = adopted.player;
+    try {
+      await _loadPlayerPreferences();
+    } catch (_) {}
+    outputEnvironment = _detectOutputEnvironment();
+    final state = created.state;
+    duration = state.duration;
+    position = state.position;
+    playing = state.playing;
+    buffering = state.buffering;
+    tracks = state.tracks;
+    selectedTrack = state.track;
+    volume = state.volume;
+    muted = state.volume <= 0.0001;
+    playbackSpeed = state.rate;
+    compatibilityProfileApplied = true;
+    _listenToPlayer(created);
+    try {
+      await WakelockPlus.enable();
+      await _applySubtitleRenderingPreferences();
+    } catch (_) {}
+    if (!mounted) {
+      WatchPartyService.instance.unregisterLocalPlayback(created);
+      await created.dispose();
+      return;
+    }
+    await _refreshPlaybackEngineStatus(created);
+    playbackStatusTimer?.cancel();
+    playbackStatusTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      final current = player;
+      if (current == null || !mounted) {
+        return;
+      }
+      unawaited(_refreshPlaybackEngineStatus(current));
+      _watchForStall(current);
+    });
+    setState(() {
+      player = created;
+      video = adopted.video;
+    });
+    _scheduleControlsAutoHide();
+  }
+
+  /// The player screen as it is now, wrapped around [current] so expanding
+  /// picture-in-picture brings back this exact screen.
+  Widget _restoredScreen(Player current, VideoController controller) =>
+      _MediaPlayerScreen(
+        profileKey: widget.profileKey,
+        title: widget.title,
+        subtitle: widget.subtitle,
+        streamUrl: widget.streamUrl,
+        streamUrlCandidates: widget.streamUrlCandidates,
+        posterUrl: widget.posterUrl,
+        description: widget.description,
+        playbackPerformance: widget.playbackPerformance,
+        nextEpisodeStreamUrl: widget.nextEpisodeStreamUrl,
+        nextEpisodeTitle: widget.nextEpisodeTitle,
+        seriesEpisodePlayback: widget.seriesEpisodePlayback,
+        movieQueue: List<_MovieQueueEntry>.from(_movieQueue),
+        movieQueueIndex: _movieQueueIndex,
+        seriesEpisodes: List<_SeriesEpisodeEntry>.from(_seriesEpisodes),
+        seriesEpisodeIndex: _seriesEpisodeIndex,
+        jellyfin: widget.jellyfin,
+        jellyfinFor: widget.jellyfinFor,
+        mixedSession: widget.mixedSession,
+        mixedSessionEntryId: widget.mixedSessionEntryId,
+        onAddToPlaylist: widget.onAddToPlaylist,
+        onToggleFavorite: widget.onToggleFavorite,
+        isFavoriteForStream: widget.isFavoriteForStream,
+        onShowDetailsForStream: widget.onShowDetailsForStream,
+        adopted: _AdoptedPlayback(
+          player: current,
+          video: controller,
+          media: _activeMedia,
+          jellyfin: jellyfin,
+          mixedEntryId: _activeMixedEntryId,
+          autoSeries: _autoSeries,
+          qualityRoute: qualityRoute,
+          fullscreenOnEntry: _fullscreenOnEntry,
+        ),
+      );
+
   Future<void> _initialize() async {
+    final adopted = widget.adopted;
+    if (adopted != null) {
+      await _adoptPlayback(adopted);
+      return;
+    }
     try {
       await _loadPlayerPreferences();
       final prior = await memory.loadProgress(_activeMedia.streamUrl);
@@ -8610,226 +9045,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       }
       final controller = VideoController(created);
       outputEnvironment = _detectOutputEnvironment();
-      subscriptions.add(
-        created.stream.track.listen((value) {
-          if (mounted) {
-            setState(() => selectedTrack = value);
-          }
-        }),
-      );
-      subscriptions.add(
-        created.stream.duration.listen((value) {
-          if (mounted) {
-            setState(() => duration = value);
-          }
-        }),
-      );
-      subscriptions.add(
-        created.stream.position.listen((value) {
-          final nowUtc = DateTime.now().toUtc();
-          final recentSeek =
-              _lastManualSeekAtUtc != null &&
-              nowUtc.difference(_lastManualSeekAtUtc!) <
-                  const Duration(seconds: 2);
-          final seekTargetMs = _lastManualSeekTargetMs;
-          if (recentSeek &&
-              seekTargetMs != null &&
-              seekTargetMs > 15000 &&
-              value.inMilliseconds < 2000) {
-            unawaited(created.seek(Duration(milliseconds: seekTargetMs)));
-            return;
-          }
-          if (mounted) {
-            setState(() {
-              position = value;
-              final totalMs = duration.inMilliseconds;
-              if (totalMs > 0) {
-                if (_hasNextMovieQueueItem) {
-                  final remainingMs = max(0, totalMs - value.inMilliseconds);
-                  if (playNextPromptDismissed) {
-                    playNextPromptVisible = false;
-                  } else {
-                    playNextPromptVisible =
-                        remainingMs <= nextMoviePromptRemainingMs;
-                  }
-                  creditsVisible = false;
-                } else {
-                  final creditsThreshold = max(
-                    0,
-                    totalMs - const Duration(seconds: 45).inMilliseconds,
-                  );
-                  creditsVisible = value.inMilliseconds >= creditsThreshold;
-                  playNextPromptVisible = false;
-                }
-              } else {
-                creditsVisible = false;
-                playNextPromptVisible = false;
-              }
-            });
-          }
-          if (nowUtc.difference(lastProgressWrite) >=
-              const Duration(seconds: 5)) {
-            lastProgressWrite = nowUtc;
-            unawaited(_saveProgressSnapshot());
-          }
-        }),
-      );
-      subscriptions.add(
-        created.stream.playing.listen((value) {
-          if (mounted) {
-            setState(() => playing = value);
-            _scheduleControlsAutoHide();
-          }
-        }),
-      );
-      subscriptions.add(
-        created.stream.buffering.listen((value) {
-          if (value) {
-            unawaited(_emitBufferingStartTelemetry());
-          } else {
-            _finishBufferingTelemetry();
-          }
-          if (mounted) {
-            setState(() => buffering = value);
-            _scheduleControlsAutoHide();
-          }
-        }),
-      );
-      subscriptions.add(
-        created.stream.volume.listen((value) {
-          if (mounted) {
-            setState(() {
-              volume = value;
-              muted = value <= 0.0001;
-            });
-          } else {
-            volume = value;
-            muted = value <= 0.0001;
-          }
-        }),
-      );
-      subscriptions.add(
-        created.stream.tracks.listen((value) {
-          if (mounted) {
-            setState(() => tracks = value);
-            if (!compatibilityProfileApplied) {
-              compatibilityProfileApplied = true;
-              unawaited(_applyBandwidthPolicy());
-            }
-            unawaited(_autoSelectCompatibleTracks());
-          }
-        }),
-      );
-      subscriptions.add(
-        created.stream.error.listen((message) {
-          if (kIsWeb) {
-            switch (classifyWebPlayError(message)) {
-              case WebPlayError.interrupted:
-                // A seek or new load cut a play() short; nothing failed.
-                return;
-              case WebPlayError.needsUserGesture:
-                // Retrying can't help: the browser waits for a tap on play.
-                AppLog.info(
-                  LogCategory.playback,
-                  'Browser blocked autoplay for "${_activeMedia.title}"',
-                );
-                if (mounted) {
-                  setState(() {
-                    playing = false;
-                    statusMessage = 'Press play to start.';
-                    controlsVisible = true;
-                  });
-                }
-                return;
-              case WebPlayError.failure:
-                break;
-            }
-          } else {
-            // The native player reports every error-level log line here.
-            // Most are not failures; reopening the stream for each one
-            // restarted the video every few seconds.
-            switch (classifyNativePlayError(message)) {
-              case NativePlayError.harmless:
-                AppLog.debug(
-                  LogCategory.playback,
-                  'Player notice (not a failure)',
-                  details: {'message': message.toString()},
-                );
-                return;
-              case NativePlayError.transient:
-                _lastTransientErrorAtUtc = DateTime.now().toUtc();
-                AppLog.warn(
-                  LogCategory.playback,
-                  'Player reported a problem it may recover from during '
-                  '"${_activeMedia.title}"',
-                  error: message,
-                  details: {
-                    'positionMs': position.inMilliseconds,
-                    'playing': playing,
-                    'buffering': buffering,
-                    'route': qualityRoute,
-                  },
-                );
-                return;
-              case NativePlayError.fatal:
-                break;
-            }
-          }
-          AppLog.error(
-            LogCategory.playback,
-            'Player error during "${_activeMedia.title}"',
-            error: message,
-            details: {
-              'route': qualityRoute,
-              'positionMs': position.inMilliseconds,
-              'recoveries': _totalRecoveries,
-            },
-          );
-          if (mounted) {
-            setState(
-              () => error =
-                  'Playback encountered an error. Attempting recovery with current profile...',
-            );
-          }
-          unawaited(_attemptStreamRecovery(reason: 'player_error'));
-        }),
-      );
-      subscriptions.add(
-        created.stream.completed.listen((done) {
-          if (!done) {
-            return;
-          }
-          // A stream that fails to load also reports "completed" (notably in
-          // browsers). Only move on when the video really reached its end,
-          // otherwise every next episode fails the same way in a tight loop
-          // and freezes the page.
-          if (!_reachedEnd()) {
-            AppLog.warn(
-              LogCategory.playback,
-              'Playback ended early for "${_activeMedia.title}"; not moving to the next item',
-              details: {
-                'positionMs': position.inMilliseconds,
-                'durationMs': duration.inMilliseconds,
-                'recoveries': _totalRecoveries,
-              },
-            );
-            if (!kIsWeb && position > const Duration(seconds: 5)) {
-              // On mobile data a dropped connection ends the stream. Pick
-              // up from the same point instead of stopping with an error.
-              unawaited(_attemptStreamRecovery(reason: 'ended_early'));
-              return;
-            }
-            if (mounted) {
-              setState(
-                () => error =
-                    'This video stopped unexpectedly. Try again, or choose another episode.',
-              );
-            }
-            return;
-          }
-          unawaited(_handlePlaybackCompleted());
-        }),
-      );
+      _listenToPlayer(created);
       final startMs = _chosenStartMs ?? 0;
       await _openWithPolicy(
         created,
@@ -8934,42 +9150,74 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
 
   String get _effectiveStreamUrl => jellyfin?.playUrl ?? _activeMedia.streamUrl;
 
-  /// Adds Jellyfin's separate subtitle files (.srt/.ass/.vtt next to the
-  /// video) to the player; the direct stream only carries embedded ones.
+  /// Loads the subtitles Jellyfin has for this title. Native players get
+  /// the files beside the video added as tracks (the direct stream already
+  /// carries the embedded ones); browsers play an HLS stream with no
+  /// subtitles, so there every text subtitle is offered as a WebVTT file.
+  /// All of them are listed in the subtitle picker either way.
   Future<void> _addJellyfinSubtitles(
     Player target,
     JellyfinPlaybackReporter? reporter,
   ) async {
-    if (reporter == null) return;
-    final platform = target.platform;
-    if (platform is! NativePlayer) return;
+    if (reporter == null) {
+      if (mounted && _serverSubtitles.isNotEmpty) {
+        setState(() {
+          _serverSubtitles = const [];
+          _selectedServerSubtitle = null;
+        });
+      }
+      return;
+    }
     try {
-      final subtitles = await reporter.externalSubtitles();
+      final subtitles = await reporter.subtitleFiles();
       // The first open happens before the player is stored; later ones must
       // still be the current player (not one already replaced).
-      if (subtitles.isEmpty || (player != null && !identical(player, target))) {
+      if (player != null && !identical(player, target)) {
         return;
       }
-      for (final subtitle in subtitles) {
-        try {
-          // `command` exists only in the desktop/mobile player; the web
-          // build's stand-in lacks it, so call it dynamically (this code
-          // never runs on the web, where the platform is not NativePlayer).
-          await (platform as dynamic).command(<String>[
-            'sub-add',
-            subtitle.url,
-            'auto',
-            subtitle.title,
-            subtitle.language ?? '',
-          ]);
-        } catch (_) {
-          await platform.setProperty('sub-files-append', subtitle.url);
-        }
+      if (mounted) {
+        setState(() {
+          _serverSubtitles = subtitles;
+          _selectedServerSubtitle = null;
+        });
       }
-      // Re-apply the viewer's subtitle preference now that more tracks exist.
-      await Future<void>.delayed(const Duration(milliseconds: 600));
-      if (mounted && identical(player, target) && subtitlesEnabled) {
-        await _selectSubtitleByPolicy();
+      if (subtitles.isEmpty) return;
+      final platform = target.platform;
+      if (platform is NativePlayer) {
+        for (final subtitle in subtitles.where((s) => s.isExternal)) {
+          try {
+            // `command` exists only in the desktop/mobile player; the web
+            // build's stand-in lacks it, so call it dynamically.
+            await (platform as dynamic).command(<String>[
+              'sub-add',
+              subtitle.url,
+              'auto',
+              subtitle.title,
+              subtitle.language ?? '',
+            ]);
+          } catch (error) {
+            // Still reachable from the subtitle picker, which loads the
+            // file directly.
+            AppLog.warn(
+              LogCategory.playback,
+              'Jellyfin subtitle file could not be added as a track',
+              error: error,
+              details: {'title': subtitle.title},
+            );
+          }
+        }
+        // Re-apply the viewer's subtitle preference now that more tracks exist.
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        if (mounted && identical(player, target) && subtitlesEnabled) {
+          await _selectSubtitleByPolicy();
+        }
+        return;
+      }
+      if (subtitlesEnabled) {
+        final choice = _serverSubtitleByPolicy(subtitles);
+        if (choice != null) {
+          await _loadServerSubtitle(target, choice);
+        }
       }
     } catch (error) {
       AppLog.warn(
@@ -8977,6 +9225,72 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         'Jellyfin subtitle files could not be added',
         error: error,
       );
+    }
+  }
+
+  /// Subtitles from Jellyfin that the player's own track list doesn't
+  /// already show (on native players those are only files mpv failed to add).
+  List<JellyfinSubtitle> get _pickableServerSubtitles {
+    if (kIsWeb) return _serverSubtitles;
+    final listed = {
+      for (final track in _realSubtitles)
+        (track.title ?? '').trim().toLowerCase(),
+    };
+    return [
+      for (final subtitle in _serverSubtitles)
+        if (subtitle.isExternal &&
+            !listed.contains(subtitle.title.trim().toLowerCase()))
+          subtitle,
+    ];
+  }
+
+  JellyfinSubtitle? _serverSubtitleByPolicy(List<JellyfinSubtitle> options) {
+    if (options.isEmpty) return null;
+    final preferred = preferredSubtitleLanguage.toLowerCase();
+    bool matchesLanguage(JellyfinSubtitle s) =>
+        (s.language ?? '').toLowerCase().contains(preferred);
+    bool isSdh(JellyfinSubtitle s) {
+      final lower = s.title.toLowerCase();
+      return lower.contains('sdh') ||
+          lower.contains('cc') ||
+          lower.contains('closed caption');
+    }
+
+    JellyfinSubtitle? first(bool Function(JellyfinSubtitle) test) {
+      for (final option in options) {
+        if (test(option)) return option;
+      }
+      return null;
+    }
+
+    JellyfinSubtitle? chosen;
+    if (preferForcedSubtitles) chosen = first((s) => s.isForced);
+    if (chosen == null && preferSdh) chosen = first(isSdh);
+    chosen ??= first((s) => s.isDefault && matchesLanguage(s));
+    chosen ??= first(matchesLanguage);
+    return chosen ?? options.first;
+  }
+
+  /// Loads one Jellyfin subtitle file straight into the player and shows it.
+  Future<void> _loadServerSubtitle(
+    Player target,
+    JellyfinSubtitle subtitle,
+  ) async {
+    final url = kIsWeb
+        ? WebProxy.instance.media(subtitle.vttUrl)
+        : subtitle.url;
+    await target.setSubtitleTrack(
+      SubtitleTrack.uri(
+        url,
+        title: subtitle.title,
+        language: subtitle.language,
+      ),
+    );
+    if (mounted) {
+      setState(() {
+        _selectedServerSubtitle = subtitle;
+        statusMessage = 'Subtitles: ${subtitle.title}';
+      });
     }
   }
 
@@ -9962,6 +10276,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       attemptedRecovery = false;
     }
   }
+
   Future<void> _handlePlaybackCompleted({bool force = false}) async {
     await _saveFinalProgress();
     if (_hasMixedSession) {
@@ -10898,7 +11213,35 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       !_backActionInProgress &&
       !showMovieQueuePanel &&
       !showSeriesEpisodesPanel &&
-      !fullscreen;
+      !(fullscreen && !_fullscreenOnEntry);
+
+  /// Stops playback and leaves the player when the viewing timer runs out.
+  Future<void> _closeForViewingTimer() async {
+    try {
+      await player?.pause();
+    } catch (_) {}
+    await _saveProgressSnapshot();
+    if (!mounted || _routeExitTriggered) {
+      return;
+    }
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
+    // Close any sheet or dialog that is open over the player.
+    navigator.popUntil((r) => identical(r, route) || r.isFirst);
+    if (fullscreen != _fullscreenOnEntry) {
+      await _setFullscreen(_fullscreenOnEntry);
+    }
+    if (!mounted || _routeExitTriggered || route?.isCurrent != true) {
+      return;
+    }
+    _routeExitTriggered = true;
+    if (_hasMixedSession) {
+      widget.mixedSession?.stop();
+      _exitMixed(const PlaylistPlaybackExit.explicitBack());
+    } else {
+      navigator.pop();
+    }
+  }
 
   Future<void> _handleBackIntent({bool didPop = false}) async {
     if (didPop) {
@@ -10917,7 +11260,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       _backActionInProgress = false;
       return;
     }
-    if (fullscreen) {
+    if (fullscreen && !_fullscreenOnEntry) {
       await _setFullscreen(false);
       _backActionInProgress = false;
       return;
@@ -11305,10 +11648,14 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         await SystemChrome.setPreferredOrientations(const []);
       }
     } catch (_) {}
+    if (kIsWeb) {
+      await setBrowserFullscreen(value);
+    }
     try {
-      if (defaultTargetPlatform == TargetPlatform.windows ||
-          defaultTargetPlatform == TargetPlatform.linux ||
-          defaultTargetPlatform == TargetPlatform.macOS) {
+      if (!kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.windows ||
+              defaultTargetPlatform == TargetPlatform.linux ||
+              defaultTargetPlatform == TargetPlatform.macOS)) {
         await windowManager.setFullScreen(value);
         if (!value) {
           await windowManager.show();
@@ -11334,7 +11681,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     if (!mounted) {
       return;
     }
-    if (fullscreen && !controlsVisible) {
+    if (!controlsVisible) {
       setState(() => controlsVisible = true);
     }
     _scheduleControlsAutoHide();
@@ -11343,11 +11690,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   void _scheduleControlsAutoHide() {
     controlsHideTimer?.cancel();
     final shouldAutoHide =
-        fullscreen &&
         playing &&
         !buffering &&
         error.isEmpty &&
-        statusMessage.isEmpty &&
         !creditsVisible &&
         !showMovieQueuePanel &&
         !showSeriesEpisodesPanel;
@@ -11360,7 +11705,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       return;
     }
     controlsHideTimer = Timer(const Duration(seconds: 4), () {
-      if (!mounted || !fullscreen || !playing || buffering) {
+      if (!mounted || !playing || buffering) {
         return;
       }
       setState(() => controlsVisible = false);
@@ -12283,8 +12628,8 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   }
 
   Future<void> _minimizeToPipAndGoHome() async {
-    if (fullscreen) {
-      await _setFullscreen(false);
+    if (fullscreen != _fullscreenOnEntry) {
+      await _setFullscreen(_fullscreenOnEntry);
     }
     final current = player;
     final controller = video;
@@ -12310,6 +12655,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         title: _activeMedia.title,
         subtitle: _activeMedia.subtitle,
         seekable: true,
+        restore: () => _restoredScreen(current, controller),
         onClose: () async {
           WatchPartyService.instance.unregisterLocalPlayback(current);
           try {
@@ -12360,11 +12706,64 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                 await _openSubtitleAccessibilitySettings();
               },
             ),
-            if (options.isEmpty)
+            if (options.isEmpty && _pickableServerSubtitles.isEmpty)
               const ListTile(
                 leading: Icon(Icons.info_outline),
                 title: Text('No embedded subtitle tracks'),
                 subtitle: Text('Import a subtitle file to continue.'),
+              ),
+            if (_pickableServerSubtitles.isNotEmpty || options.isNotEmpty)
+              ListTile(
+                leading: Icon(
+                  selectedTrack.subtitle.id == 'no'
+                      ? Icons.check_circle
+                      : Icons.subtitles_off_outlined,
+                ),
+                title: const Text('Subtitles off'),
+                onTap: () async {
+                  try {
+                    await current.setSubtitleTrack(SubtitleTrack.no());
+                  } catch (_) {}
+                  if (mounted) {
+                    setState(() => _selectedServerSubtitle = null);
+                  }
+                  if (ctx.mounted) {
+                    Navigator.pop(ctx);
+                  }
+                },
+              ),
+            for (final subtitle in _pickableServerSubtitles)
+              ListTile(
+                leading: Icon(
+                  identical(_selectedServerSubtitle, subtitle) &&
+                          selectedTrack.subtitle.uri
+                      ? Icons.check_circle
+                      : Icons.subtitles_outlined,
+                ),
+                title: Text(subtitle.title),
+                subtitle: Text(
+                  [
+                    if (_langLabel(subtitle.language) != 'Unknown')
+                      _langLabel(subtitle.language),
+                    subtitle.isExternal ? 'Subtitle file' : 'From the video',
+                    if (subtitle.isForced) 'Forced',
+                  ].join(' • '),
+                ),
+                onTap: () async {
+                  try {
+                    await _loadServerSubtitle(current, subtitle);
+                  } catch (_) {
+                    if (mounted) {
+                      setState(
+                        () => error =
+                            'These subtitles could not be loaded. Try another track.',
+                      );
+                    }
+                  }
+                  if (ctx.mounted) {
+                    Navigator.pop(ctx);
+                  }
+                },
               ),
             for (var i = 0; i < options.length; i++)
               Builder(
@@ -12702,6 +13101,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         const SingleActivator(LogicalKeyboardKey.keyH): () {
           unawaited(_showRemoteControlHelp());
         },
+      const SingleActivator(LogicalKeyboardKey.f2): () {
+        unawaited(MavaeAccess.show());
+      },
     };
 
     return PopScope(
@@ -12714,6 +13116,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         child: Focus(
           autofocus: true,
           child: MouseRegion(
+            cursor: controlsVisible
+                ? MouseCursor.defer
+                : SystemMouseCursors.none,
             onHover: (_) => _registerControlsInteraction(),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -12787,6 +13192,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                           onSpeed: () => unawaited(_openSpeedPicker()),
                           onSettings: () => unawaited(_openPlaybackSettings()),
                           onFullscreen: () => unawaited(_toggleFullscreen()),
+                          onMavae: MavaeAccess.available
+                              ? () => unawaited(MavaeAccess.show())
+                              : null,
                           onBack: () => unawaited(_handleBackIntent()),
                           onSleepTimer: () => unawaited(
                             showSleepModeSheet(
@@ -12830,8 +13238,8 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                                 )
                               : null,
                           fullscreen: fullscreen,
-                          visible: !fullscreen || controlsVisible,
-                          onReveal: fullscreen && !controlsVisible
+                          visible: controlsVisible,
+                          onReveal: !controlsVisible
                               ? () {
                                   _registerControlsInteraction();
                                   setState(() => controlsVisible = true);
@@ -12900,419 +13308,499 @@ class _SeriesDetailsScreenState extends State<_SeriesDetailsScreen> {
       widget.details.episodes.map((item) => item.season).toSet().toList()
         ..sort();
 
+  LiveTvSeriesEpisode? get _nextUpEpisode {
+    final label = widget.nextUpLabel?.trim() ?? '';
+    final episodes = widget.details.episodes;
+    for (final episode in episodes) {
+      if (label.startsWith('S${episode.season}E${episode.episode} ') ||
+          label.startsWith(
+            'S${episode.season}E${episode.episode.toString().padLeft(2, '0')}',
+          ) ||
+          label == 'S${episode.season}E${episode.episode}') {
+        return episode;
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final tokens = context.millitopTheme;
+    final background = Theme.of(context).scaffoldBackgroundColor;
+    const muted = Color(0xB3FFFFFF);
     final visible = widget.details.episodes
         .where((item) => item.season == season)
         .toList();
-    final sectionCardDecoration = BoxDecoration(
-      color: context.millitopTheme.panelColor.withAlpha(130),
-      borderRadius: BorderRadius.circular(context.millitopTheme.cardRadius),
-      border: Border.all(color: context.millitopTheme.panelBorder),
-    );
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.details.title),
-        actions: [
-          IconButton(
-            tooltip: 'Add series to playlist',
-            onPressed: () => unawaited(widget.onAddToPlaylist()),
-            icon: const Icon(Icons.playlist_add),
-          ),
-          IconButton(
-            tooltip: followed ? 'Unfollow series' : 'Follow series',
-            onPressed: () async {
-              await widget.onToggleFollow();
-              if (mounted) {
-                setState(() => followed = !followed);
-              }
-            },
-            icon: Icon(
-              followed ? Icons.notifications_active : Icons.notifications_none,
+    final nextUp = _nextUpEpisode;
+    final playTarget = nextUp ?? (visible.isEmpty ? null : visible.first);
+    final description = widget.details.description?.trim().isNotEmpty == true
+        ? widget.details.description!
+        : 'Series details are not provided by this source.';
+    final metaLine = [
+      '${seasons.length} season${seasons.length == 1 ? '' : 's'}',
+      '${widget.details.episodes.length} episodes',
+      if (widget.status?.trim().isNotEmpty == true) widget.status!.trim(),
+      if (widget.hasNewEpisode) 'New episodes',
+    ].join('   ');
+
+    Widget art(String? url, double width, double height, IconData icon) =>
+        ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: url == null || url.trim().isEmpty
+              ? Container(
+                  width: width,
+                  height: height,
+                  color: tokens.panelColor,
+                  alignment: Alignment.center,
+                  child: Icon(icon, size: 40, color: muted),
+                )
+              : Image.network(
+                  url,
+                  width: width,
+                  height: height,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(
+                    width: width,
+                    height: height,
+                    color: tokens.panelColor,
+                    alignment: Alignment.center,
+                    child: Icon(icon, size: 40, color: muted),
+                  ),
+                ),
+        );
+
+    Widget roundAction({
+      required String tooltip,
+      required IconData icon,
+      required VoidCallback onPressed,
+      bool active = false,
+    }) => Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.white.withAlpha(active ? 64 : 30),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
+          child: SizedBox(
+            width: 50,
+            height: 50,
+            child: Icon(
+              icon,
+              color: active ? tokens.accentColor : Colors.white,
+              size: 26,
             ),
           ),
-          IconButton(
-            tooltip: spoilerSafe
-                ? 'Disable spoiler-safe mode'
-                : 'Enable spoiler-safe mode',
-            onPressed: () => setState(() => spoilerSafe = !spoilerSafe),
-            icon: Icon(spoilerSafe ? Icons.visibility_off : Icons.visibility),
+        ),
+      ),
+    );
+
+    Widget heading(String title) => Padding(
+      padding: const EdgeInsets.only(top: 32, bottom: 12),
+      child: Text(
+        title,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+
+    Widget details() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          widget.details.title,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 40,
+            fontWeight: FontWeight.w800,
+            height: 1.1,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 14,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              metaLine,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+                fontSize: 15,
+              ),
+            ),
+            if (widget.contentRating?.trim().isNotEmpty == true)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  border: Border.all(color: muted),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  widget.contentRating!.trim(),
+                  style: const TextStyle(color: muted, fontSize: 13),
+                ),
+              ),
+          ],
+        ),
+        if (widget.genres.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(
+            widget.genres.join(', '),
+            style: const TextStyle(color: muted, fontSize: 15),
           ),
         ],
-      ),
-      body: SafeArea(
-        child: Column(
+        const SizedBox(height: 22),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            SizedBox(
-              height: 270,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (widget.details.backdropUrl != null &&
-                      widget.details.backdropUrl!.trim().isNotEmpty)
-                    Image.network(
-                      widget.details.backdropUrl!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) =>
-                          ColoredBox(color: context.millitopTheme.panelColor),
-                    )
-                  else
-                    ColoredBox(color: context.millitopTheme.panelColor),
-                  Container(
-                    color: Theme.of(context).colorScheme.surface.withAlpha(170),
+            if (playTarget != null)
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 26,
+                    vertical: 16,
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child:
-                              widget.details.posterUrl == null ||
-                                  widget.details.posterUrl!.trim().isEmpty
-                              ? Container(
-                                  width: 160,
-                                  height: 220,
-                                  color: context.millitopTheme.panelColor,
-                                  alignment: Alignment.center,
-                                  child: const Icon(Icons.tv, size: 52),
-                                )
-                              : Image.network(
-                                  widget.details.posterUrl!,
-                                  width: 160,
-                                  height: 220,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Container(
-                                    width: 160,
-                                    height: 220,
-                                    color: context.millitopTheme.panelColor,
-                                    alignment: Alignment.center,
-                                    child: const Icon(Icons.tv, size: 52),
-                                  ),
-                                ),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                widget.details.title,
-                                style: const TextStyle(
-                                  fontSize: 34,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  if (widget.status?.trim().isNotEmpty == true)
-                                    Chip(
-                                      label: Text('Status: ${widget.status!}'),
-                                    ),
-                                  if (widget.contentRating?.trim().isNotEmpty ==
-                                      true)
-                                    Chip(
-                                      label: Text(
-                                        'Rating: ${widget.contentRating!}',
-                                      ),
-                                    ),
-                                  Chip(
-                                    label: Text(
-                                      widget.hasNewEpisode
-                                          ? 'New episodes available'
-                                          : 'Up to date',
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              LinearProgressIndicator(
-                                value: widget.seriesProgress.clamp(0.0, 1.0),
-                                minHeight: 6,
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Series progress ${(widget.seriesProgress * 100).toStringAsFixed(0)}%',
-                                style: TextStyle(
-                                  color: _LiveTvMediaPaint.onSurface70,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              if (widget.nextUpLabel != null) ...[
-                                const SizedBox(height: 4),
-                                Text(
-                                  'Next Up: ${widget.nextUpLabel}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: _LiveTvMediaPaint.onSurface70,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                              if (widget.genres.isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 6,
-                                  children: widget.genres
-                                      .map((genre) => Chip(label: Text(genre)))
-                                      .toList(),
-                                ),
-                              ],
-                              const SizedBox(height: 10),
-                              Text(
-                                widget.details.description?.trim().isNotEmpty ==
-                                        true
-                                    ? widget.details.description!
-                                    : 'Series details are not provided by this source.',
-                                maxLines: 4,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: _LiveTvMediaPaint.onSurface70,
-                                  fontSize: 15,
-                                  height: 1.35,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                  shape: const StadiumBorder(),
+                  textStyle: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                onPressed: () => unawaited(widget.onPlay(playTarget)),
+                icon: const Icon(Icons.play_arrow),
+                label: Text('Play S${playTarget.season}E${playTarget.episode}'),
+              ),
+            roundAction(
+              tooltip: followed ? 'Unfollow series' : 'Follow series',
+              icon: followed
+                  ? Icons.notifications_active
+                  : Icons.notifications_none,
+              active: followed,
+              onPressed: () async {
+                await widget.onToggleFollow();
+                if (mounted) {
+                  setState(() => followed = !followed);
+                }
+              },
+            ),
+            roundAction(
+              tooltip: 'Add series to playlist',
+              icon: Icons.playlist_add,
+              onPressed: () => unawaited(widget.onAddToPlaylist()),
+            ),
+            roundAction(
+              tooltip: spoilerSafe
+                  ? 'Show episode pictures and synopses'
+                  : 'Hide episode pictures and synopses (spoiler-safe)',
+              icon: spoilerSafe ? Icons.visibility_off : Icons.visibility,
+              active: spoilerSafe,
+              onPressed: () => setState(() => spoilerSafe = !spoilerSafe),
+            ),
+          ],
+        ),
+        if (widget.nextUpLabel != null || widget.seriesProgress > 0) ...[
+          const SizedBox(height: 18),
+          if (widget.nextUpLabel != null)
+            Text(
+              'Next Up: ${widget.nextUpLabel}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white),
+            ),
+          if (widget.seriesProgress > 0) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: 320,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: widget.seriesProgress.clamp(0.0, 1.0),
+                  minHeight: 5,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${(widget.seriesProgress * 100).toStringAsFixed(0)}% watched',
+              style: const TextStyle(color: muted, fontSize: 12),
+            ),
+          ],
+        ],
+        const SizedBox(height: 18),
+        Text(
+          description,
+          style: const TextStyle(
+            color: Color(0xE6FFFFFF),
+            height: 1.55,
+            fontSize: 16,
+          ),
+        ),
+      ],
+    );
+
+    Widget episodeRow(LiveTvSeriesEpisode episode) => InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => unawaited(widget.onEpisodeDetails(episode)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                art(
+                  spoilerSafe ? null : episode.posterUrl,
+                  200,
+                  112,
+                  Icons.ondemand_video_outlined,
+                ),
+                Material(
+                  color: Colors.black54,
+                  shape: const CircleBorder(),
+                  child: IconButton(
+                    tooltip: 'Play',
+                    color: Colors.white,
+                    icon: const Icon(Icons.play_arrow),
+                    onPressed: () => unawaited(widget.onPlay(episode)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${episode.episode}. ${episode.title}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
                     ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    spoilerSafe
+                        ? 'Spoiler-safe mode is on.'
+                        : episode.description?.trim().isNotEmpty == true
+                        ? episode.description!
+                        : 'No episode synopsis available from source.',
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: muted, height: 1.4),
                   ),
                 ],
               ),
             ),
-            if (widget.castCredits.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: sectionCardDecoration,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Cast',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 16,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: widget.castCredits
-                            .map(
-                              (entry) => SizedBox(
-                                width: 118,
-                                child: Column(
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 26,
-                                      backgroundImage:
-                                          entry.photoUrl?.trim().isNotEmpty ==
-                                              true
-                                          ? NetworkImage(entry.photoUrl!)
-                                          : null,
-                                      child:
-                                          entry.photoUrl?.trim().isNotEmpty ==
-                                              true
-                                          ? null
-                                          : const Icon(Icons.person),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      entry.name,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                    ),
-                                    if (entry.role?.trim().isNotEmpty == true)
-                                      Text(
-                                        entry.role!,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        textAlign: TextAlign.center,
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.bodySmall,
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                    ],
+          ],
+        ),
+      ),
+    );
+
+    return Scaffold(
+      backgroundColor: background,
+      body: LayoutBuilder(
+        builder: (context, box) {
+          final narrow = box.maxWidth < 820;
+          final pad = narrow ? 18.0 : 48.0;
+          final backdrop = widget.details.backdropUrl;
+          return Stack(
+            children: [
+              if (backdrop != null && backdrop.trim().isNotEmpty)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: box.maxHeight * (narrow ? 0.5 : 0.85),
+                  child: Image.network(
+                    backdrop,
+                    fit: BoxFit.cover,
+                    alignment: Alignment.topCenter,
+                    errorBuilder: (_, __, ___) => const SizedBox(),
+                  ),
+                ),
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: const [0, 0.3, 0.62],
+                      colors: [
+                        background.withAlpha(90),
+                        background.withAlpha(170),
+                        background,
+                      ],
+                    ),
                   ),
                 ),
               ),
-            if (widget.relatedItems.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: sectionCardDecoration,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Similar titles',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 16,
-                        ),
+              if (!narrow)
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          background.withAlpha(220),
+                          background.withAlpha(0),
+                        ],
+                        stops: const [0, 0.7],
                       ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: widget.relatedItems
-                            .map(
-                              (entry) => Chip(
-                                avatar:
-                                    entry.posterUrl?.trim().isNotEmpty == true
-                                    ? CircleAvatar(
-                                        backgroundImage: NetworkImage(
-                                          entry.posterUrl!,
-                                        ),
-                                      )
-                                    : null,
-                                label: Text(
-                                  entry.year == null
-                                      ? entry.title
-                                      : '${entry.title} (${entry.year})',
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: sectionCardDecoration,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+              SafeArea(
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(pad, 8, pad, 40),
                   children: [
-                    for (final value in seasons)
-                      ChoiceChip(
-                        label: Text('Season $value'),
-                        selected: season == value,
-                        onSelected: (_) => setState(() => season = value),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: IconButton(
+                        tooltip: 'Back',
+                        color: Colors.white,
+                        icon: const Icon(Icons.arrow_back),
+                        onPressed: () => Navigator.maybePop(context),
                       ),
-                  ],
-                ),
-              ),
-            ),
-            Expanded(
-              child: ListView.separated(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                itemCount: visible.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (context, index) {
-                  final episode = visible[index];
-                  return Card(
-                    elevation: 1,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () => unawaited(widget.onEpisodeDetails(episode)),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(6),
-                              child:
-                                  spoilerSafe ||
-                                      episode.posterUrl == null ||
-                                      episode.posterUrl!.trim().isEmpty
-                                  ? Container(
-                                      width: 130,
-                                      height: 74,
-                                      color: _LiveTvMediaPaint.panel,
-                                      alignment: Alignment.center,
-                                      child: const Icon(
-                                        Icons.ondemand_video_outlined,
-                                      ),
-                                    )
-                                  : Image.network(
-                                      episode.posterUrl!,
-                                      width: 130,
-                                      height: 74,
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => Container(
-                                        width: 130,
-                                        height: 74,
-                                        color: _LiveTvMediaPaint.panel,
-                                        alignment: Alignment.center,
-                                        child: const Icon(
-                                          Icons.ondemand_video_outlined,
-                                        ),
-                                      ),
-                                    ),
+                    ),
+                    SizedBox(height: narrow ? 120 : box.maxHeight * 0.22),
+                    if (narrow)
+                      details()
+                    else
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          art(widget.details.posterUrl, 240, 360, Icons.tv),
+                          const SizedBox(width: 36),
+                          Expanded(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 900),
+                              child: details(),
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
+                          ),
+                        ],
+                      ),
+                    if (widget.castCredits.isNotEmpty) ...[
+                      heading('Cast & Crew'),
+                      SizedBox(
+                        height: 214,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: widget.castCredits.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(width: 16),
+                          itemBuilder: (_, index) {
+                            final entry = widget.castCredits[index];
+                            return SizedBox(
+                              width: 120,
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
+                                  art(entry.photoUrl, 120, 160, Icons.person),
+                                  const SizedBox(height: 6),
                                   Text(
-                                    'E${episode.episode.toString().padLeft(2, '0')} · ${episode.title}',
+                                    entry.name,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 16,
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    spoilerSafe
-                                        ? 'Spoiler-safe mode is on.'
-                                        : episode.description
-                                                  ?.trim()
-                                                  .isNotEmpty ==
-                                              true
-                                        ? episode.description!
-                                        : 'No episode synopsis available from source.',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: _LiveTvMediaPaint.onSurface70,
-                                      fontSize: 13,
+                                  if (entry.role?.trim().isNotEmpty == true)
+                                    Text(
+                                      entry.role!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: muted,
+                                        fontSize: 12,
+                                      ),
                                     ),
-                                  ),
                                 ],
                               ),
-                            ),
-                            const Icon(Icons.play_circle_fill, size: 28),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                    heading(seasons.length > 1 ? 'Seasons' : 'Episodes'),
+                    if (seasons.length > 1)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final value in seasons)
+                              ChoiceChip(
+                                label: Text('Season $value'),
+                                selected: season == value,
+                                onSelected: (_) =>
+                                    setState(() => season = value),
+                              ),
                           ],
                         ),
                       ),
-                    ),
-                  );
-                },
+                    for (final episode in visible) episodeRow(episode),
+                    if (widget.relatedItems.isNotEmpty) ...[
+                      heading('More Like This'),
+                      SizedBox(
+                        height: 262,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: widget.relatedItems.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(width: 16),
+                          itemBuilder: (_, index) {
+                            final entry = widget.relatedItems[index];
+                            return SizedBox(
+                              width: 140,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  art(entry.posterUrl, 140, 210, Icons.tv),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    entry.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (entry.year != null)
+                                    Text(
+                                      '${entry.year}',
+                                      style: const TextStyle(
+                                        color: muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          );
+        },
       ),
     );
   }

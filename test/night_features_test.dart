@@ -1,5 +1,5 @@
 import 'dart:async';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:millitop_tv/services/global_playlists.dart';
@@ -554,6 +554,30 @@ file://local-path
       expect(sleep.overnight, true);
       await sleep.endOvernight();
       sleep.dispose();
+    },
+  );
+  testWidgets(
+    'off Windows the timer starts without the helper and ends on a dark screen',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      var now = DateTime(2026, 10, 24, 21);
+      var closed = false;
+      final sleep = SleepMode(
+        clock: () => now,
+        closeOverride: () async {
+          closed = true;
+        },
+      );
+      await sleep.startTimer(1);
+      now = now.add(const Duration(minutes: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(closed, true);
+      expect(sleep.darkScreenModeEnabled, true);
+      expect(sleep.deadline, isNull);
+      sleep.dispose();
+      debugDefaultTargetPlatformOverride = null;
     },
   );
   testWidgets('cancelled viewing timer never closes sessions', (tester) async {

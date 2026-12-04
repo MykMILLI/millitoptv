@@ -45,7 +45,15 @@ $added = @(
   # Mavae in each person's own Drive (and the tests that go with the changed AI routes).
   'server/mavae-drive.mjs', 'server/mavae-drive.test.mjs', 'server/hub-mavae-drive.test.mjs',
   'server/mavae-drive-schema.sql', 'server/verify-mavae-drive-schema.mjs',
-  'server/ai-routes.test.mjs', 'server/ai-planner.test.mjs', 'server/ai-registration.test.mjs'
+  'server/ai-routes.test.mjs', 'server/ai-planner.test.mjs', 'server/ai-registration.test.mjs',
+  # Watch parties (routes, relay, browser join page) and their admin panel.
+  'server/watch-party-routes.mjs', 'server/watch-party-routes.test.mjs', 'server/watch-party-relay.mjs',
+  'server/watch-party-crypto.mjs', 'server/watch-party-mailer.mjs', 'server/watch-party-validation.mjs',
+  'server/watch-party-schema.sql',
+  'server/watch-party-web/index.html', 'server/watch-party-web/watch.js', 'server/watch-party-web/watch.css',
+  'server/watch-party-web/voice.js', 'server/watch-party-web/icon.svg', 'server/watch-party-web/hls.min.js',
+  'server/watch-party-web/mpegts.min.js', 'server/watch-party-web/THIRD_PARTY_NOTICES.txt',
+  'web/WatchPartyPanel.jsx'
 )
 
 foreach ($f in $managed + $optional) {

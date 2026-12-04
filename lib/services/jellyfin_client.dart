@@ -986,12 +986,31 @@ class JellyfinApi {
   Future<List<JellyfinSubtitle>> externalSubtitles(
     String itemId, {
     String? userId,
+  }) async => [
+    for (final subtitle in await subtitleFiles(itemId, userId: userId))
+      if (subtitle.isExternal) subtitle,
+  ];
+
+  /// Every text subtitle Jellyfin has for [itemId]: files beside the video
+  /// and tracks inside it. Jellyfin serves each one on its own (and converts
+  /// it to WebVTT for browsers, whose HLS stream carries no subtitles).
+  Future<List<JellyfinSubtitle>> subtitleFiles(
+    String itemId, {
+    String? userId,
   }) async {
     final result = await _request(
       'GET',
       '/Items/$itemId/PlaybackInfo',
       query: {'userId': userId},
     );
+    return subtitlesFromPlaybackInfo(itemId, result);
+  }
+
+  /// Parses a PlaybackInfo response into subtitle files with playable URLs.
+  List<JellyfinSubtitle> subtitlesFromPlaybackInfo(
+    String itemId,
+    Object? result,
+  ) {
     if (result is! Map) return const [];
     final sources = result['MediaSources'];
     if (sources is! List || sources.isEmpty || sources.first is! Map) {
@@ -1005,25 +1024,26 @@ class JellyfinApi {
     for (final stream in streams) {
       if (stream is! Map ||
           stream['Type'] != 'Subtitle' ||
-          stream['IsExternal'] != true ||
           stream['IsTextSubtitleStream'] == false) {
         continue;
       }
       final index = stream['Index'];
-      if (index is! int) continue;
+      if (index is! num) continue;
       final codec = (stream['Codec']?.toString() ?? 'srt').toLowerCase();
       final extension = switch (codec) {
         'ass' || 'ssa' => codec,
         'webvtt' || 'vtt' => 'vtt',
         _ => 'srt',
       };
+      String file(String ext) => uri(
+        '/Videos/$itemId/$sourceId/Subtitles/${index.toInt()}/Stream.$ext',
+        tokenQuery(accessToken),
+      ).toString();
       final language = stream['Language']?.toString();
       subtitles.add(
         JellyfinSubtitle(
-          url: uri(
-            '/Videos/$itemId/$sourceId/Subtitles/$index/Stream.$extension',
-            tokenQuery(accessToken),
-          ).toString(),
+          url: file(extension),
+          vttUrl: file('vtt'),
           title:
               (stream['DisplayTitle'] ??
                       stream['Title'] ??
@@ -1033,6 +1053,7 @@ class JellyfinApi {
           language: language,
           isDefault: stream['IsDefault'] == true,
           isForced: stream['IsForced'] == true,
+          isExternal: stream['IsExternal'] == true,
         ),
       );
     }
@@ -1241,16 +1262,25 @@ class JellyfinSubtitle {
   const JellyfinSubtitle({
     required this.url,
     required this.title,
+    String? vttUrl,
     this.language,
     this.isDefault = false,
     this.isForced = false,
-  });
+    this.isExternal = true,
+  }) : vttUrl = vttUrl ?? url;
 
+  /// The file in its own format (for the native player).
   final String url;
+
+  /// The same subtitles as WebVTT (for browsers).
+  final String vttUrl;
   final String title;
   final String? language;
   final bool isDefault;
   final bool isForced;
+
+  /// A file beside the video rather than a track inside it.
+  final bool isExternal;
 }
 
 class JellyfinPlaybackReporter {
@@ -1282,6 +1312,9 @@ class JellyfinPlaybackReporter {
 
   Future<List<JellyfinSubtitle>> externalSubtitles() =>
       api.externalSubtitles(itemId, userId: userId);
+
+  Future<List<JellyfinSubtitle>> subtitleFiles() =>
+      api.subtitleFiles(itemId, userId: userId);
 
   /// The next episode of this show, if this is an episode.
   Future<({JellyfinEntry current, JellyfinEntry next})?> nextEpisode() {

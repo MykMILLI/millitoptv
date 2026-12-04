@@ -1,3 +1,4 @@
+import { registerWatchPartyRoutes } from './watch-party-routes.mjs';
 import {registerProfileSyncRoutes} from './profile-sync-routes.mjs';
 import {TmdbDiscovery,registerTmdbDiscoveryRoutes} from './tmdb-discovery.mjs';
 import {registerCommunityRoutes} from './community-routes.mjs';
@@ -539,6 +540,8 @@ app.use(
     setHeaders: noEdgeCache
   })
 );
+
+registerWatchPartyRoutes(app, pool, { publicOrigin: process.env.PUBLIC_ORIGIN ?? 'https://tvadmin.millitop.net' });
 
 app.use('/downloads', express.static('/releases', {index:false, dotfiles:'deny', redirect:false, maxAge:'1y', immutable:true}));
 

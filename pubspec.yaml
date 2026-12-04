@@ -71,6 +71,7 @@ dependencies:
   speech_to_text: ^7.3.0
   flutter_tts: ^4.2.3
   rxdart: ^0.28.0
+  flutter_soloud: 5.4.3
 
 dev_dependencies:
   flutter_test:
@@ -93,10 +94,10 @@ dependency_overrides:
 flutter:
   assets:
     - assets/native/
-    - assets/native/sleep_sounds/moodist/rain/heavy-rain.mp3
-    - assets/native/sleep_sounds/moodist/rain/thunder.mp3
-    - assets/native/sleep_sounds/moodist/noise/white-noise.wav
-    - assets/native/sleep_sounds/moodist/noise/pink-noise.wav
+    - assets/native/sleep_sounds/moodist/rain/heavy-rain-loop.flac
+    - assets/native/sleep_sounds/moodist/rain/thunder-loop.flac
+    - assets/native/sleep_sounds/moodist/noise/white-noise-loop.flac
+    - assets/native/sleep_sounds/moodist/noise/pink-noise-loop.flac
     - third_party/pstube_engine/LICENSE
     - third_party/moodist/LICENSE
     - third_party/moodist/ASSET-NOTICES.md

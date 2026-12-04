@@ -1,6 +1,7 @@
 import '../../screens/watch_party_panel.dart';
 import '../../services/watch_party/watch_party_service.dart';
 import 'package:flutter/material.dart';
+import '../mavae_mark.dart';
 
 enum PlayerSidePanel { none, queue, episodes }
 
@@ -33,6 +34,7 @@ class MediaPlayerChrome extends StatefulWidget {
     required this.onBack,
     this.onSleepTimer,
     this.onWatchParty,
+    this.onMavae,
     this.sleepTimerActive = false,
     this.onPipHome,
     this.onToggleFavorite,
@@ -71,6 +73,9 @@ class MediaPlayerChrome extends StatefulWidget {
   /// Defaults to starting/opening a watch party for whatever is registered
   /// with [WatchPartyService]. Pass a callback to override.
   final VoidCallback? onWatchParty;
+
+  /// Calls on Mavae over the player; hidden when null.
+  final VoidCallback? onMavae;
   final bool sleepTimerActive;
   final VoidCallback? onPipHome;
   final VoidCallback? onToggleFavorite;
@@ -384,6 +389,13 @@ class _MediaPlayerChromeState extends State<MediaPlayerChrome> {
             Icons.info_outline,
             widget.onDescription,
           ),
+          if (widget.onMavae != null)
+            IconButton(
+              key: const ValueKey('player-ask-mavae'),
+              tooltip: 'Ask Mavae',
+              onPressed: widget.onMavae,
+              icon: const MavaeMark(size: 26),
+            ),
           if (widget.onSleepTimer != null)
             _button(
               widget.sleepTimerActive ? 'Sleep timer running' : 'Sleep timer',

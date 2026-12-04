@@ -169,6 +169,16 @@ void main() {
     expect(layers.values.every((l) => l.disposed), isTrue);
   });
 
+  test('turning a sound back on while it fades out keeps it playing', () async {
+    await start(allOn);
+    final off = backend.setLayerEnabled('thunder', false);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await backend.setLayerEnabled('thunder', true);
+    await off;
+    expect(layers['thunder']!.playing, isTrue);
+    expect(layers['thunder']!.gain, closeTo(0.35, 1e-9));
+  });
+
   test('refuses to start with every sound off', () async {
     await backend.initialize(
       profileId: 1,

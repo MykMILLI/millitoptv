@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:media_kit/media_kit.dart';
 // ignore: unused_import
 import 'package:millitop_tv/services/mpv_property_access.dart';
@@ -10,13 +12,15 @@ import 'sleep_sounds_controller.dart';
 
 /// Bundled Moodist recordings used by the in-app Sleep Sounds mixer.
 ///
-/// Mirrors Moodist's playback model: one independent player per sound,
-/// each looping its own recording, mixed by the OS audio stack.
+/// Prepared as seamless loops: the end of each recording is crossfaded into
+/// its start and saved as lossless FLAC, so the wrap point has no click and
+/// no encoder padding. Thunder already starts and ends in silence.
 const Map<String, String> sleepSoundAssetPaths = <String, String>{
-  'heavy-rain': 'assets/native/sleep_sounds/moodist/rain/heavy-rain.mp3',
-  'thunder': 'assets/native/sleep_sounds/moodist/rain/thunder.mp3',
-  'white-noise': 'assets/native/sleep_sounds/moodist/noise/white-noise.wav',
-  'pink-noise': 'assets/native/sleep_sounds/moodist/noise/pink-noise.wav',
+  'heavy-rain': 'assets/native/sleep_sounds/moodist/rain/heavy-rain-loop.flac',
+  'thunder': 'assets/native/sleep_sounds/moodist/rain/thunder-loop.flac',
+  'white-noise':
+      'assets/native/sleep_sounds/moodist/noise/white-noise-loop.flac',
+  'pink-noise': 'assets/native/sleep_sounds/moodist/noise/pink-noise-loop.flac',
 };
 
 /// One looping audio layer. Abstracted so tests can run without libmpv.
@@ -36,9 +40,155 @@ abstract class SleepSoundLayer {
   Stream<String> get errors;
 }
 
+/// A layer whose engine ramps gain itself, sample by sample, instead of the
+/// backend stepping the volume (which can be heard as "zipper" noise).
+abstract class SmoothSleepSoundLayer {
+  Future<void> fadeGain(double gain, Duration duration);
+}
+
 typedef SleepSoundLayerFactory = SleepSoundLayer Function(String soundId);
 
-/// Native (libmpv via media_kit) looping layer.
+SleepSoundLayer defaultSleepSoundLayer(String soundId) {
+  final path = sleepSoundAssetPaths[soundId]!;
+  // SoLoud on the web needs extra scripts in index.html; the browser build
+  // keeps the media_kit (HTML audio) layer.
+  return kIsWeb
+      ? MediaKitSleepSoundLayer(soundId, path)
+      : SoLoudSleepSoundLayer(soundId, path);
+}
+
+/// Shared SoLoud engine for the Sleep Sounds layers.
+///
+/// All layers are voices in one mixer, like Moodist's Web Audio graph: one
+/// output stream, sample-accurate gapless loops and engine-side fades.
+class _SleepSoundsEngine {
+  static Future<void>? _starting;
+
+  static Future<void> ensureStarted() async {
+    final soloud = SoLoud.instance;
+    if (soloud.isInitialized) return;
+    _starting ??= soloud
+        .init(
+          // A roomy buffer instead of low-latency mode: steady, crackle-free
+          // output matters here, not reaction time.
+          bufferSize: 2048,
+          lowLatency: false,
+        )
+        .whenComplete(() => _starting = null);
+    await _starting;
+  }
+}
+
+/// SoLoud looping layer (Windows, Android, Linux, macOS, iOS).
+class SoLoudSleepSoundLayer implements SleepSoundLayer, SmoothSleepSoundLayer {
+  SoLoudSleepSoundLayer(this.soundId, this.assetPath);
+
+  final String soundId;
+  final String assetPath;
+  final StreamController<String> _errors = StreamController<String>.broadcast();
+  AudioSource? _source;
+  SoundHandle? _handle;
+  bool _playing = false;
+  double _gain = 0;
+
+  @override
+  bool get playing => _playing;
+
+  @override
+  Stream<String> get errors => _errors.stream;
+
+  SoundHandle? get _liveHandle {
+    final handle = _handle;
+    final soloud = SoLoud.instance;
+    if (handle == null || !soloud.isInitialized) return null;
+    return soloud.getIsValidVoiceHandle(handle) ? handle : null;
+  }
+
+  @override
+  Future<void> load() async {
+    if (_source != null) return;
+    await _SleepSoundsEngine.ensureStarted();
+    // Decoded once into memory so every loop is sample-exact.
+    _source = await SoLoud.instance.loadAsset(
+      assetPath,
+      mode: LoadMode.memory,
+    );
+  }
+
+  @override
+  Future<void> play() async {
+    final source = _source;
+    if (source == null) {
+      throw StateError('$soundId is not loaded.');
+    }
+    if (_playing) return;
+    final soloud = SoLoud.instance;
+    try {
+      final handle = _liveHandle;
+      if (handle != null) {
+        soloud.setVolume(handle, _gain);
+        soloud.setPause(handle, false);
+      } else {
+        _handle = soloud.play(source, volume: _gain, looping: true);
+      }
+    } catch (error) {
+      throw StateError('Could not start "$soundId": $error');
+    }
+    _playing = true;
+  }
+
+  @override
+  Future<void> pause() async {
+    final handle = _liveHandle;
+    if (handle != null) {
+      SoLoud.instance.setPause(handle, true);
+    }
+    _playing = false;
+  }
+
+  @override
+  Future<void> setGain(double gain) async {
+    _gain = gain.clamp(0.0, 1.0);
+    final handle = _liveHandle;
+    if (handle != null) {
+      // SoLoud's voice volume is linear gain, like Moodist (Howler).
+      SoLoud.instance.setVolume(handle, _gain);
+    }
+  }
+
+  @override
+  Future<void> fadeGain(double gain, Duration duration) async {
+    _gain = gain.clamp(0.0, 1.0);
+    final handle = _liveHandle;
+    if (handle == null) return;
+    if (duration <= Duration.zero) {
+      SoLoud.instance.setVolume(handle, _gain);
+    } else {
+      SoLoud.instance.fadeVolume(handle, _gain, duration);
+    }
+  }
+
+  @override
+  Future<void> dispose() async {
+    final soloud = SoLoud.instance;
+    final handle = _liveHandle;
+    final source = _source;
+    _handle = null;
+    _source = null;
+    _playing = false;
+    try {
+      if (handle != null) await soloud.stop(handle);
+      if (source != null && soloud.isInitialized) {
+        await soloud.disposeSource(source);
+      }
+    } catch (error) {
+      if (!_errors.isClosed) _errors.add('$soundId: $error');
+    }
+    await _errors.close();
+  }
+}
+
+/// Native (libmpv via media_kit) looping layer, used by the browser build.
 ///
 /// Notes on seamless looping:
 /// * The recording is queued twice in a looping playlist with
@@ -162,11 +312,9 @@ class MediaKitSleepSoundLayer implements SleepSoundLayer {
 /// the screen-off timer never stops it.
 class NativeSleepSoundsBackend implements SleepSoundsPlaybackBackend {
   NativeSleepSoundsBackend({SleepSoundLayerFactory? layerFactory})
-    : _layerFactory =
-          layerFactory ??
-          ((id) => MediaKitSleepSoundLayer(id, sleepSoundAssetPaths[id]!));
+    : _layerFactory = layerFactory ?? defaultSleepSoundLayer;
 
-  static const Duration fade = Duration(milliseconds: 250);
+  static const Duration fade = Duration(milliseconds: 600);
   static const int _fadeSteps = 10;
 
   final SleepSoundLayerFactory _layerFactory;
@@ -265,28 +413,37 @@ class NativeSleepSoundsBackend implements SleepSoundsPlaybackBackend {
   }
 
   /// Smooth gain ramp. A newer ramp on the same layer cancels older ones.
-  Future<void> _rampTo(String id, double target, {Duration? duration}) async {
+  /// Returns false when a newer ramp took over before this one finished.
+  Future<bool> _rampTo(String id, double target, {Duration? duration}) async {
     final layer = _layers[id];
-    if (layer == null) return;
+    if (layer == null) return false;
     final generation = (_fadeGeneration[id] ?? 0) + 1;
     _fadeGeneration[id] = generation;
+    bool current() => _fadeGeneration[id] == generation && !_disposed;
     final from = _gain[id] ?? 0;
     final total = duration ?? fade;
     if (total == Duration.zero || (from - target).abs() < 0.001) {
       _gain[id] = target;
       await layer.setGain(target);
-      return;
+      return current();
+    }
+    if (layer is SmoothSleepSoundLayer) {
+      _gain[id] = target;
+      await (layer as SmoothSleepSoundLayer).fadeGain(target, total);
+      await Future<void>.delayed(total);
+      return current();
     }
     final stepDelay = Duration(
       microseconds: total.inMicroseconds ~/ _fadeSteps,
     );
     for (var step = 1; step <= _fadeSteps; step++) {
-      if (_fadeGeneration[id] != generation || _disposed) return;
+      if (!current()) return false;
       final value = from + (target - from) * (step / _fadeSteps);
       _gain[id] = value;
       await layer.setGain(value);
       if (step < _fadeSteps) await Future<void>.delayed(stepDelay);
     }
+    return current();
   }
 
   Future<void> _startLayer(String id) async {
@@ -302,8 +459,10 @@ class NativeSleepSoundsBackend implements SleepSoundsPlaybackBackend {
   Future<void> _quietLayer(String id) async {
     final layer = _layers[id];
     if (layer == null) return;
-    await _rampTo(id, 0);
-    await layer.pause();
+    // Only pause if no newer ramp (the sound being turned back on) took over.
+    if (await _rampTo(id, 0)) {
+      await layer.pause();
+    }
   }
 
   @override
@@ -316,6 +475,8 @@ class NativeSleepSoundsBackend implements SleepSoundsPlaybackBackend {
       throw StateError('Turn on at least one sound.');
     }
     try {
+      // Load every layer first so they all start together.
+      await Future.wait(enabledIds.map(_ensureLayer));
       await Future.wait(enabledIds.map(_startLayer));
     } catch (_) {
       // Leave nothing half-playing after a failed start.

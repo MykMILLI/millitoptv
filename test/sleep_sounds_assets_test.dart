@@ -6,10 +6,10 @@ void main() {
 
   test('bundled sleep-sounds assets are loadable and non-empty', () async {
     const soundPaths = <String>[
-      'assets/native/sleep_sounds/moodist/rain/heavy-rain.mp3',
-      'assets/native/sleep_sounds/moodist/rain/thunder.mp3',
-      'assets/native/sleep_sounds/moodist/noise/white-noise.wav',
-      'assets/native/sleep_sounds/moodist/noise/pink-noise.wav',
+      'assets/native/sleep_sounds/moodist/rain/heavy-rain-loop.flac',
+      'assets/native/sleep_sounds/moodist/rain/thunder-loop.flac',
+      'assets/native/sleep_sounds/moodist/noise/white-noise-loop.flac',
+      'assets/native/sleep_sounds/moodist/noise/pink-noise-loop.flac',
     ];
 
     for (final path in soundPaths) {

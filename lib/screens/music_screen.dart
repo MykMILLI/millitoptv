@@ -27,6 +27,9 @@ import '../services/music_audio_focus.dart';
 import '../services/music_queue_order.dart';
 import '../services/music_search.dart';
 import '../services/music_service.dart';
+import '../services/mavae_music_curator.dart';
+import '../features/millitop_ai/mavae_access.dart';
+import '../widgets/mavae_mark.dart';
 import '../services/native_play_errors.dart';
 import '../services/playback_performance.dart';
 import '../services/music_widget_service.dart';
@@ -381,6 +384,10 @@ enum _TrackAction {
 
 enum _RepeatMode { off, all, one }
 
+class _AskMavaeIntent extends Intent {
+  const _AskMavaeIntent();
+}
+
 class _PlayPauseIntent extends Intent {
   const _PlayPauseIntent();
 }
@@ -613,6 +620,10 @@ class _MusicScreenState extends State<MusicScreen>
   List<MusicTrack> favorites = [];
   List<MusicPlaylist> playlists = [];
   List<MusicTrack> mostPlayed = [];
+
+  /// Playlists Mavae curated for this listener, newest first.
+  List<CuratedPlaylist> curated = [];
+  bool _mavaeCurating = false;
   Map<String, MusicDownloadEntry> downloadIndex = {};
   Map<String, int> playCounts = {};
   List<_QueueEntry> activeQueue = [];
@@ -727,6 +738,7 @@ class _MusicScreenState extends State<MusicScreen>
       props: {'profileId': widget.profileId, 'output': output},
     );
   }
+
   Duration _lastObservedPosition = Duration.zero;
   DateTime? _positionLastChangedAtUtc;
   DateTime? _lastAudioHealthLogAtUtc;
@@ -1144,10 +1156,7 @@ class _MusicScreenState extends State<MusicScreen>
     if (playing) {
       vinylController?.repeat();
     }
-    _logPlaybackAnalytics(
-      'music.player.attached',
-      details: _playerSnapshot(),
-    );
+    _logPlaybackAnalytics('music.player.attached', details: _playerSnapshot());
     subs.add(
       created.stream.position.listen((value) {
         if (mounted) {
@@ -1721,6 +1730,7 @@ class _MusicScreenState extends State<MusicScreen>
       recent = await music.recentlyPlayed(widget.profileId);
       favorites = await music.favorites(widget.profileId);
       playlists = await music.playlists(widget.profileId);
+      curated = await MavaeCuratedStore.instance.list(widget.profileId);
       playCounts = await music.playCounts(widget.profileId);
       mostPlayed = await music.mostPlayed(widget.profileId, limit: 12);
       savedQueueSessions = await music.savedQueues(widget.profileId);
@@ -1904,6 +1914,87 @@ class _MusicScreenState extends State<MusicScreen>
     if (mounted) {
       await _hydrateLibrary(nav);
     }
+    if (mounted) {
+      unawaited(_letMavaeCurate());
+    }
+  }
+
+  /// Now and then Mavae makes a playlist on her own, from this listener's
+  /// Navidrome history, in a mood that suits the hour.
+  Future<void> _letMavaeCurate() async {
+    if (_mavaeCurating) return;
+    _mavaeCurating = true;
+    try {
+      final made = await MavaeCuratorRunner(
+        music: music,
+      ).maybeCurateOnHerOwn(widget.profileId);
+      if (made != null) await _showCurated(made, announce: true);
+    } catch (error) {
+      AppLog.warn(
+        LogCategory.playback,
+        'Mavae could not curate a playlist on her own',
+        error: error,
+      );
+    } finally {
+      _mavaeCurating = false;
+    }
+  }
+
+  /// Asks Mavae for a new playlist right now and plays it.
+  Future<void> _askMavaeToCurate({String? request}) async {
+    if (_mavaeCurating) return;
+    _mavaeCurating = true;
+    if (mounted) {
+      setState(() => status = 'Mavae is curating a playlist for you…');
+    }
+    try {
+      final made = await MavaeCuratorRunner(
+        music: music,
+      ).curate(widget.profileId, requestText: request ?? '');
+      await _showCurated(made, announce: false);
+      if (mounted) {
+        setState(() => status = made.blurb);
+        await _playFromList(made.tracks, 0);
+        queueContextLabel = made.name;
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => status = error.toString().replaceFirst('Bad state: ', ''),
+        );
+      }
+    } finally {
+      _mavaeCurating = false;
+    }
+  }
+
+  Future<void> _showCurated(
+    CuratedPlaylist made, {
+    required bool announce,
+  }) async {
+    curated = await MavaeCuratedStore.instance.list(widget.profileId);
+    playlists = await music.playlists(widget.profileId);
+    if (!mounted) return;
+    setState(() {});
+    if (!announce) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 8),
+        content: Row(
+          children: [
+            const MavaeMark(size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text('Mavae curated a playlist for you: ${made.title}'),
+            ),
+          ],
+        ),
+        action: SnackBarAction(
+          label: 'Play',
+          onPressed: () => unawaited(_playFromList(made.tracks, 0)),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadSocialState() async {
@@ -2333,11 +2424,7 @@ class _MusicScreenState extends State<MusicScreen>
   }
 
   /// Asks the server for [text] and adds anything the device did not find.
-  Future<void> _search(
-    String text,
-    List<MusicTrack> local,
-    int localMs,
-  ) async {
+  Future<void> _search(String text, List<MusicTrack> local, int localMs) async {
     final nav = client;
     if (nav == null) {
       return;
@@ -2657,7 +2744,10 @@ class _MusicScreenState extends State<MusicScreen>
       await music.recordPlay(widget.profileId, track);
       final nextRecent = await music.recentlyPlayed(widget.profileId);
       final nextCounts = await music.playCounts(widget.profileId);
-      final nextMostPlayed = await music.mostPlayed(widget.profileId, limit: 12);
+      final nextMostPlayed = await music.mostPlayed(
+        widget.profileId,
+        limit: 12,
+      );
       if (mounted) {
         setState(() {
           recent = nextRecent;
@@ -4870,6 +4960,140 @@ class _MusicScreenState extends State<MusicScreen>
     unawaited(_persistUiState());
   }
 
+  /// The "Curated by Mavae" shelf on Music's home: her playlists, newest
+  /// first, and a card to ask her for a new one.
+  Widget _curatedByMavaeShelf(bool compact) {
+    final cardWidth = compact ? 200.0 : 250.0;
+    final mine = [
+      for (final list in curated)
+        if (list.tracks.isNotEmpty) list,
+    ];
+    return Column(
+      key: const ValueKey('music-curated-by-mavae'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(
+          children: [
+            MavaeMark(size: 30),
+            SizedBox(width: 10),
+            Text(
+              mavaeCuratedPrefix,
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Playlists Mavae makes from your own listening history.',
+          style: TextStyle(color: _MusicPaint.onSurface70),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: compact ? 250 : 290,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: mine.length + 1,
+            separatorBuilder: (_, __) => const SizedBox(width: 12),
+            itemBuilder: (context, index) {
+              if (index == mine.length) {
+                return SizedBox(
+                  width: cardWidth,
+                  child: Card(
+                    child: InkWell(
+                      key: const ValueKey('music-curate-new'),
+                      onTap: _mavaeCurating
+                          ? null
+                          : () => unawaited(_askMavaeToCurate()),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            MavaeMark(size: 64, animate: _mavaeCurating),
+                            const SizedBox(height: 14),
+                            Text(
+                              _mavaeCurating
+                                  ? 'Mavae is listening through your history…'
+                                  : 'Ask Mavae for a new playlist',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+              final list = mine[index];
+              final art = list.tracks.first;
+              return SizedBox(
+                width: cardWidth,
+                child: Tooltip(
+                  message: list.blurb,
+                  child: Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => unawaited(() async {
+                        await _playFromList(list.tracks, 0);
+                        queueContextLabel = list.name;
+                      }()),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                _coverArt(art, radius: 0),
+                                const Positioned(
+                                  left: 10,
+                                  top: 10,
+                                  child: MavaeMark(size: 34),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  list.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  '$mavaeCuratedPrefix · ${list.tracks.length} songs',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: _MusicPaint.onSurface70,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _withKeyboardShortcuts(Widget child) {
     return Shortcuts(
       shortcuts: const <ShortcutActivator, Intent>{
@@ -4879,9 +5103,13 @@ class _MusicScreenState extends State<MusicScreen>
             _NextIntent(),
         SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
             _PreviousIntent(),
+        SingleActivator(LogicalKeyboardKey.f2): _AskMavaeIntent(),
       },
       child: Actions(
         actions: <Type, Action<Intent>>{
+          _AskMavaeIntent: CallbackAction<_AskMavaeIntent>(
+            onInvoke: (_) => unawaited(MavaeAccess.show()),
+          ),
           _PlayPauseIntent: CallbackAction<_PlayPauseIntent>(
             onInvoke: (_) => unawaited(_togglePlayPause()),
           ),
@@ -6573,17 +6801,32 @@ class _MusicScreenState extends State<MusicScreen>
                       ),
                     ),
                     const SizedBox(height: 10),
-                    TextField(
-                      controller: setupUser,
-                      enabled: !busy,
-                      decoration: const InputDecoration(labelText: 'Username'),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: setupPass,
-                      enabled: !busy,
-                      obscureText: true,
-                      decoration: const InputDecoration(labelText: 'Password'),
+                    AutofillGroup(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          TextField(
+                            controller: setupUser,
+                            enabled: !busy,
+                            autocorrect: false,
+                            autofillHints: const [AutofillHints.username],
+                            textInputAction: TextInputAction.next,
+                            decoration: const InputDecoration(
+                              labelText: 'Username',
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: setupPass,
+                            enabled: !busy,
+                            obscureText: true,
+                            autofillHints: const [AutofillHints.password],
+                            decoration: const InputDecoration(
+                              labelText: 'Password',
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                     if (localError.isNotEmpty) ...[
                       const SizedBox(height: 10),
@@ -6607,6 +6850,7 @@ class _MusicScreenState extends State<MusicScreen>
                                   setupUser.text,
                                   setupPass.text,
                                 );
+                                TextInput.finishAutofillContext();
                               } catch (e) {
                                 setLocal(() {
                                   localError = e.toString().replaceFirst(
@@ -7969,9 +8213,19 @@ class _MusicScreenState extends State<MusicScreen>
               for (final list in playlists)
                 Card(
                   child: ExpansionTile(
-                    leading: const Icon(Icons.queue_music),
-                    title: Text(list.name),
-                    subtitle: Text('${list.tracks.length} tracks'),
+                    leading: isMavaeCurated(list.name)
+                        ? const MavaeMark(size: 30)
+                        : const Icon(Icons.queue_music),
+                    title: Text(
+                      isMavaeCurated(list.name)
+                          ? mavaeCuratedTitle(list.name)
+                          : list.name,
+                    ),
+                    subtitle: Text(
+                      isMavaeCurated(list.name)
+                          ? '$mavaeCuratedPrefix · ${list.tracks.length} tracks'
+                          : '${list.tracks.length} tracks',
+                    ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -8272,6 +8526,8 @@ class _MusicScreenState extends State<MusicScreen>
                 ),
               ),
             ),
+            const SizedBox(height: 18),
+            _curatedByMavaeShelf(compact),
             if (homeSectionOrder.contains('mostPlayed')) ...[
               const SizedBox(height: 14),
               const Text(
@@ -8489,6 +8745,13 @@ class _MusicScreenState extends State<MusicScreen>
           navItem('Artists', Icons.person_outline, _MusicSection.artists),
           navItem('Playlists', Icons.queue_music, _MusicSection.playlists),
           navItem('Favorites', Icons.favorite_outline, _MusicSection.favorites),
+          if (MavaeAccess.available)
+            ListTile(
+              key: const ValueKey('music-ask-mavae'),
+              leading: const MavaeMark(size: 24),
+              title: compactRail ? null : const Text('Ask Mavae'),
+              onTap: () => unawaited(MavaeAccess.show()),
+            ),
           const Spacer(),
           ListTile(
             leading: const Icon(Icons.people_alt_outlined),
@@ -8589,6 +8852,12 @@ class _MusicScreenState extends State<MusicScreen>
               color: repeatMode == _RepeatMode.off ? null : _MusicPaint.accent,
             ),
           ),
+          if (MavaeAccess.available)
+            IconButton(
+              tooltip: 'Ask Mavae',
+              onPressed: () => unawaited(MavaeAccess.show()),
+              icon: const MavaeMark(size: 24),
+            ),
           const Spacer(),
           IconButton(
             onPressed: () => unawaited(_playPreviousTrackInQueue()),
@@ -9084,6 +9353,13 @@ class _MusicScreenState extends State<MusicScreen>
           ),
           title: const Text('navidrome'),
           actions: [
+            if (MavaeAccess.available)
+              IconButton(
+                key: const ValueKey('music-ask-mavae-mobile'),
+                tooltip: 'Ask Mavae',
+                onPressed: () => unawaited(MavaeAccess.show()),
+                icon: const MavaeMark(size: 26),
+              ),
             const WatchPartyIconButton(),
             IconButton(
               tooltip: 'Sleep timer',

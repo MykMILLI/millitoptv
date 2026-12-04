@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -12,6 +12,14 @@ class PipPlaybackSession {
   final bool seekable;
   final Future<void> Function()? onClose;
 
+  /// Rebuilds the full player screen around [player] when PiP is expanded,
+  /// so the viewer returns to the same screen instead of a generic one.
+  final Widget Function()? restore;
+
+  /// True when [restore] opens its own stream (live TV): the PiP player is
+  /// closed first instead of being handed over.
+  final bool restoreReopens;
+
   const PipPlaybackSession({
     required this.player,
     required this.video,
@@ -19,6 +27,8 @@ class PipPlaybackSession {
     this.subtitle,
     required this.seekable,
     this.onClose,
+    this.restore,
+    this.restoreReopens = false,
   });
 }
 
@@ -63,6 +73,17 @@ class PipPlaybackController extends ChangeNotifier {
     if (!_expanding) {
       return;
     }
+    _expanding = false;
+    notifyListeners();
+  }
+
+  /// Hands the running player back to a full player screen without disposing
+  /// it; the mini player disappears.
+  void release(PipPlaybackSession session) {
+    if (!identical(_session, session)) {
+      return;
+    }
+    _session = null;
     _expanding = false;
     notifyListeners();
   }

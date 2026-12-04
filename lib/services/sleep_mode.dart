@@ -8,9 +8,16 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 import 'device_connection.dart';
 import 'music_mini_player.dart';
+import 'pip_playback.dart';
 import 'playlist_playback.dart';
 import 'podcast_playback.dart';
 import 'viewing_sessions.dart';
+
+/// Windows desktop runs the keep-awake guard and can power the displays off.
+/// Other platforms stop playback, release the wake lock and dim to a black
+/// screen so the device's own screen timeout turns the display off.
+bool get _windowsDesktop =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
 
 class SleepMode extends ChangeNotifier {
   static final instance = SleepMode();
@@ -217,7 +224,9 @@ class SleepMode extends ChangeNotifier {
     if (minutes < 1 || minutes > 720) {
       throw ArgumentError('Choose 1 to 720 minutes.');
     }
-    await _keepAwake();
+    if (prepareOverride != null || _windowsDesktop) {
+      await _keepAwake();
+    }
     _generation++;
     deadline = _now().add(Duration(minutes: minutes));
     darkScreenModeAvailable = false;
@@ -316,6 +325,19 @@ class SleepMode extends ChangeNotifier {
       }
       // Let browser/gallery window restoration finish before requesting darkness.
       await Future<void>.delayed(const Duration(seconds: 2));
+      if (displayOverride == null && !_windowsDesktop) {
+        // No app-level display-off here: go black and let the device's
+        // screen timeout switch the display off (the wake lock is released).
+        darkScreenModeAvailable = true;
+        darkScreenModeEnabled = true;
+        lastTimerAction = closeFailure == null
+            ? 'Screen dimmed'
+            : 'Screen dimmed + close partial';
+        message = closeFailure == null
+            ? 'Viewing finished. Playback stopped and the screen went dark; it turns off on your device\'s normal screen timeout. Sleep Sounds was left running.'
+            : 'Viewing timer ended and the screen went dark, but some playback did not close. Close the media and try again.';
+        return;
+      }
       try {
         await (displayOverride?.call() ?? _run('DisplaysOff'));
       } catch (error) {
@@ -397,6 +419,13 @@ class SleepMode extends ChangeNotifier {
     }
     try {
       await PodcastPlayback.instance.stop().timeout(const Duration(seconds: 2));
+    } catch (error) {
+      failure ??= error;
+    }
+    try {
+      await PipPlaybackController.instance.close().timeout(
+        const Duration(seconds: 8),
+      );
     } catch (error) {
       failure ??= error;
     }

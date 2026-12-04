@@ -12,6 +12,8 @@ import '../../services/household_billing.dart';
 import '../../services/billing_models.dart';
 import '../../services/music_search.dart';
 import '../../services/music_service.dart';
+import '../../services/mavae_music_curator.dart';
+import '../../profiles/household_store.dart';
 import '../../services/live_tv_playlist.dart';
 import '../../services/live_tv_source.dart';
 import '../../services/adult_content.dart';
@@ -33,6 +35,18 @@ typedef MusicConfigLoader = Future<MusicServerConfig?> Function(int profileId);
 typedef LiveTvSourcesLoader =
     Future<List<LiveTvSource>> Function(int profileId);
 typedef LiveTvPlaylistLoader = Future<LiveTvPlaylist> Function(LiveTvSource);
+/// Makes a playlist for a listener from their own Navidrome history.
+typedef PlaylistCurator =
+    Future<CuratedPlaylist> Function(
+      int profileId,
+      String requestText, {
+      String? listenerName,
+    });
+
+/// The household's profiles (id and name), to curate "for Rachel".
+typedef HouseholdProfilesLoader =
+    Future<List<({int id, String name})>> Function();
+
 typedef SportsLookupSender =
     Future<Map<String, dynamic>> Function(Map<String, dynamic> payload);
 
@@ -76,7 +90,11 @@ class MavaeAgentService implements AiService {
     HouseholdInviter? householdInviter,
     MavaeLessonsClient? lessons,
     bool Function()? homeHubEnabled,
+    PlaylistCurator? playlistCurator,
+    HouseholdProfilesLoader? householdProfiles,
   }) : _planSend = planSend,
+       _playlistCurator = playlistCurator ?? _defaultCurator,
+       _householdProfiles = householdProfiles ?? _defaultHouseholdProfiles,
        _homeHubEnabled = homeHubEnabled ?? (() => DeviceConnection.instance.homeHubEnabled),
        // Lessons come from the dashboard; tests that fake the planner opt in.
        _lessons = lessons ?? (planSend == null ? DeviceMavaeLessonsClient() : null),
@@ -124,6 +142,8 @@ class MavaeAgentService implements AiService {
   final HouseholdInviter _householdInviter;
   final MavaeLessonsClient? _lessons;
   final bool Function() _homeHubEnabled;
+  final PlaylistCurator _playlistCurator;
+  final HouseholdProfilesLoader _householdProfiles;
   String _lessonBlock = '';
   bool _redoing = false;
 
@@ -565,6 +585,9 @@ class MavaeAgentService implements AiService {
     if (resume != null) {
       return resume;
     }
+    if (!aboutDrive && MavaeMusicCurator.isCurationRequest(lowered)) {
+      return _curatePlaylist(userText);
+    }
     final mood = await _moodReply(lowered);
     if (mood != null) {
       return mood;
@@ -734,6 +757,87 @@ class MavaeAgentService implements AiService {
   }
 
   /// Global search: live channels whose name matches [query].
+  static Future<CuratedPlaylist> _defaultCurator(
+    int profileId,
+    String requestText, {
+    String? listenerName,
+  }) => MavaeCuratorRunner().curate(
+    profileId,
+    requestText: requestText,
+    listenerName: listenerName,
+  );
+
+  static Future<List<({int id, String name})>>
+  _defaultHouseholdProfiles() async {
+    final store = HouseholdStore.instance;
+    await store.initialize();
+    return [for (final p in await store.profiles()) (id: p.id, name: p.name)];
+  }
+
+  /// Mavae the music curator (thirty years of making mixes): a playlist
+  /// from the listener's own Navidrome history, saved to their account.
+  /// "...for Rachel" curates from Rachel's history when her profile is on
+  /// this device.
+  Future<AiReply> _curatePlaylist(String userText) async {
+    var target = profileId;
+    String? listener;
+    final named = RegExp(r'\bfor\s+([a-z][a-z\-]+)', caseSensitive: false)
+        .allMatches(userText)
+        .map((m) => m.group(1)!.toLowerCase())
+        .toSet();
+    named.removeAll(const {
+      'me', 'us', 'my', 'the', 'a', 'an', 'our', 'tonight', 'today', //
+      'work', 'focus', 'sleep', 'dinner',
+    });
+    if (named.isNotEmpty) {
+      try {
+        for (final profile in await _householdProfiles()) {
+          final first = profile.name.trim().split(RegExp(r'\s+')).first;
+          if (named.contains(first.toLowerCase()) && profile.id != profileId) {
+            target = profile.id;
+            listener = first;
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+    try {
+      final made = await _playlistCurator(
+        target,
+        userText,
+        listenerName: listener,
+      );
+      final whose = listener == null ? 'your' : "$listener's";
+      return AiReply(
+        text:
+            'Here\'s "${made.title}", curated from $whose listening history. '
+            '${made.blurb} It\'s saved in $whose Navidrome playlists as '
+            '"${made.name}".',
+        media: [
+          AiMediaMatch(
+            sourceId: 'mavae-curator:$target',
+            sourceName: mavaeCuratedPrefix,
+            mediaId: made.id,
+            title: made.name,
+            mediaType: 'music-playlist',
+            cachedAt: made.createdAtUtc,
+            overview: made.blurb,
+            genres: {
+              for (final t in made.tracks.take(40))
+                if ((t.genre ?? '').trim().isNotEmpty) t.genre!.trim(),
+            }.take(4).toList(),
+          ),
+        ],
+      );
+    } catch (error) {
+      return AiReply(
+        text:
+            'I couldn\'t put that playlist together just now: '
+            '${error.toString().replaceFirst('Bad state: ', '')}',
+      );
+    }
+  }
+
   Future<AiReply> searchChannels(String query) => _channels(query);
 
   /// "Right now: Chopped (until 3:00 PM), then Beat Bobby Flay." for a

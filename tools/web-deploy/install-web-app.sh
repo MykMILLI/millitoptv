@@ -79,7 +79,8 @@ ok "backup: $BACKUP"
 
 rollback(){
   echo "Rolling back..." >&2
-  rm -rf server/account-web
+  rm -rf server/account-web server/watch-party-web
+  rm -f server/watch-party-*.mjs server/watch-party-schema.sql web/WatchPartyPanel.jsx
   rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx web/PlaybackDiagnosticsPanel.jsx server/playback-diagnostics-routes.mjs server/hub-mavae-routes.mjs server/hub-mavae-routes.test.mjs server/mavae-voice.mjs server/mavae-voice.test.mjs server/mavae-persona.mjs server/mavae-lessons.mjs server/mavae-lessons.test.mjs web/MavaeLessonsPanel.jsx server/home-assistant.mjs server/home-assistant.test.mjs server/ears.mjs server/ears.test.mjs server/mavae-journal.mjs server/mavae-journal.test.mjs web/MavaeJournalPanel.jsx server/mavae-search.mjs server/mavae-search.test.mjs server/mavae-drive.mjs server/mavae-drive.test.mjs server/hub-mavae-drive.test.mjs server/mavae-drive-schema.sql server/verify-mavae-drive-schema.mjs
   tar xzf "$BACKUP" -C "$DASH"
   "${COMPOSE[@]}" build "$SERVICE" >/dev/null 2>&1 && "${COMPOSE[@]}" up -d "$SERVICE" >/dev/null 2>&1 \
@@ -118,6 +119,17 @@ for db in "${DB_CANDIDATES[@]}"; do
           warn "Mavae Drive link table could not be created. Run server/mavae-drive-schema.sql as the database owner. Linking Drive stays off until then."
         fi
       fi
+      # Watch party tables (additive, safe to re-run). Without them the watch party
+      # API answers "migration pending"; the rest of the dashboard is unaffected.
+      if [[ -f server/watch-party-schema.sql ]]; then
+        if { [[ -n "$owner" && "$owner" != "$user" ]] && echo "SET ROLE \"$owner\";"; cat server/watch-party-schema.sql; } \
+          | docker exec -i -u postgres "$db" psql -q -U "$user" -d "$DB_NAME" -v ON_ERROR_STOP=1 >/dev/null 2>/tmp/mtv-watch-party-psql.err; then
+          ok "watch party tables ready in $db"
+        else
+          cat /tmp/mtv-watch-party-psql.err >&2
+          warn "Watch party tables could not be created. Run server/watch-party-schema.sql as the database owner."
+        fi
+      fi
       SCHEMA_OK=1
     else
       cat /tmp/mtv-account-psql.err >&2
@@ -140,6 +152,12 @@ for i in $(seq 1 30); do
 done
 docker exec "$NEW" node -e "fetch('http://127.0.0.1:3000/app/').then(r=>{console.log('/app/ status',r.status);process.exit(r.ok?0:1)})" || { rollback; die "/app/ not served"; }
 docker exec "$NEW" node -e "fetch('http://127.0.0.1:3000/join/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" || { rollback; die "/join/ not served"; }
+docker exec "$NEW" node -e "fetch('http://127.0.0.1:3000/watch').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" || { rollback; die "/watch not served"; }
+if docker exec "$NEW" node -e "fetch('http://127.0.0.1:3000/api/watch/lookup/ABCDEFGH').then(r=>process.exit(r.status===503?1:0)).catch(()=>process.exit(1))"; then
+  ok "watch party API ready at $PUBLIC/watch"
+else
+  warn "watch party API reports 'migration pending': run server/watch-party-schema.sql as the database owner."
+fi
 ok "web app live at $PUBLIC/app/ ; invite page at $PUBLIC/join"
 
 # What people actually get goes through Cloudflare: make sure it is this build.

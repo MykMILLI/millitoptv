@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show TextInput;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:package_info_plus/package_info_plus.dart';
@@ -117,6 +118,8 @@ class _SignInViewState extends State<SignInView> {
       _password.text,
       householdId: householdId,
     );
+    // The credentials worked: let the password manager offer to save them.
+    TextInput.finishAutofillContext();
     if (choices != null && choices.isNotEmpty) {
       setState(() {
         _households = choices;
@@ -163,6 +166,9 @@ class _SignInViewState extends State<SignInView> {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: compact ? 520 : 600),
           child: FocusTraversalGroup(
+            // One autofill form so password managers (browsers, Android
+            // autofill) recognise the email and password as a pair.
+            child: AutofillGroup(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -337,6 +343,7 @@ class _SignInViewState extends State<SignInView> {
                   ),
                 ],
               ],
+            ),
             ),
           ),
         ),

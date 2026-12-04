@@ -311,6 +311,55 @@ void main() {
     expect(uri.queryParameters['api_key'], 'tok');
   });
 
+  test('subtitles cover files beside the video and tracks inside it', () {
+    final subtitles = _api(_FakeJellyfin()).subtitlesFromPlaybackInfo('m1', {
+      'MediaSources': [
+        {
+          'Id': 'src1',
+          'MediaStreams': [
+            {'Type': 'Video', 'Index': 0},
+            {
+              'Type': 'Subtitle',
+              'Index': 2,
+              'Codec': 'subrip',
+              'Language': 'eng',
+              'DisplayTitle': 'English - SUBRIP - External',
+              'IsExternal': true,
+              'IsTextSubtitleStream': true,
+            },
+            {
+              'Type': 'Subtitle',
+              'Index': 3,
+              'Codec': 'ass',
+              'Language': 'spa',
+              'IsExternal': false,
+              'IsTextSubtitleStream': true,
+            },
+            {
+              'Type': 'Subtitle',
+              'Index': 4,
+              'Codec': 'PGSSUB',
+              'IsExternal': false,
+              'IsTextSubtitleStream': false,
+            },
+          ],
+        },
+      ],
+    });
+    expect(subtitles, hasLength(2));
+    final external = subtitles.first;
+    expect(external.isExternal, isTrue);
+    expect(external.title, 'English - SUBRIP - External');
+    expect(
+      Uri.parse(external.url).path,
+      '/Videos/m1/src1/Subtitles/2/Stream.srt',
+    );
+    expect(Uri.parse(external.vttUrl).path, endsWith('/Stream.vtt'));
+    expect(Uri.parse(external.vttUrl).queryParameters['ApiKey'], 'tok');
+    expect(subtitles.last.isExternal, isFalse);
+    expect(Uri.parse(subtitles.last.url).path, endsWith('/3/Stream.ass'));
+  });
+
   test('playback reporter sends start, throttled progress, stop', () async {
     final server = _FakeJellyfin();
     final reporter = JellyfinPlaybackReporter(

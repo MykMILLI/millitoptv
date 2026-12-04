@@ -23,6 +23,9 @@ import '../../screens/playlists_screen.dart';
 import '../../screens/podcasts_screen.dart';
 import '../../screens/youtube_screen.dart';
 import 'mavae_manual.dart';
+import 'mavae_access.dart';
+import '../../services/mavae_music_curator.dart';
+import '../../widgets/mavae_mark.dart';
 import '../../widgets/home_hub_button.dart';
 import '../../services/device_connection.dart';
 
@@ -44,6 +47,12 @@ class _MavaeHostState extends State<MavaeHost> {
     profileId: widget.profileId.toString(),
   );
   bool _open = false;
+
+  @override
+  void initState() {
+    super.initState();
+    MavaeAccess.register(_show);
+  }
 
   Future<void> _show() async {
     if (_open) return;
@@ -160,6 +169,11 @@ class _MavaeHostState extends State<MavaeHost> {
       );
       return;
     }
+    if (selected.mediaType == 'music-playlist') {
+      final owner = int.tryParse(selected.sourceId.split(':').last);
+      await _openCuratedPlaylist(selected.mediaId, owner ?? widget.profileId);
+      return;
+    }
     if (selected.mediaType == 'music' || selected.mediaType == 'channel') {
       MusicTrack? initialTrack;
       if (selected.mediaType == 'music') {
@@ -221,6 +235,28 @@ class _MavaeHostState extends State<MavaeHost> {
     );
   }
 
+  /// Plays a playlist Mavae curated, in Music. [owner] is the profile it was
+  /// made for (another family member when asked "for Rachel").
+  Future<void> _openCuratedPlaylist(String id, int owner) async {
+    var tracks = (await MavaeCuratedStore.instance.byId(owner, id))?.tracks;
+    if (tracks == null || tracks.isEmpty) {
+      for (final list in await MusicService().playlists(owner)) {
+        if (list.id == id) tracks = list.tracks;
+      }
+    }
+    if (!mounted) return;
+    final found = tracks != null && tracks.isNotEmpty;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => MusicScreen(
+          profileId: widget.profileId,
+          initialQueue: found ? tracks : null,
+          initialSection: found ? null : 'playlists',
+        ),
+      ),
+    );
+  }
+
   /// Opens a screen named in Mavae's manual (see [MavaeScreens]).
   Future<void> _openScreen(String screen) async {
     if (screen == MavaeScreens.homeHub || screen.startsWith('${MavaeScreens.homeHub}:')) {
@@ -263,6 +299,7 @@ class _MavaeHostState extends State<MavaeHost> {
 
   @override
   void dispose() {
+    MavaeAccess.unregister(_show);
     _controller.dispose();
     super.dispose();
   }
@@ -299,7 +336,7 @@ class _MavaeHostState extends State<MavaeHost> {
                 iconSize: 28,
                 padding: const EdgeInsets.all(16),
                 onPressed: _show,
-                icon: const Icon(Icons.auto_awesome),
+                icon: const MavaeMark(size: 28),
               ),
             ),
           ),
