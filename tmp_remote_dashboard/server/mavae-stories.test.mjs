@@ -60,6 +60,16 @@ test('a written part becomes voiced segments plus a running summary', async () =
   assert.match(model.calls[0].prompt, /part 1 of 2/);
 });
 
+test('*actions* in a character\'s line are narrated, not spoken in their voice', () => {
+  const cast = castVoices([{ name: 'Finn', voice_type: 'boy' }]);
+  const segments = parseSegments('[Finn] *snorts loudly, then sneezes* Oh! Hello there. **yawns**\n[Narrator] The *stars* shone.', cast);
+  assert.deepEqual(segments.map(s => [s.speaker, s.text]), [
+    ['Narrator', 'Finn snorts loudly, then sneezes.'],
+    ['Finn', 'Oh! Hello there.'],
+    ['Narrator', 'Finn yawns. The stars shone.']
+  ]);
+});
+
 test('reading a book aloud gives quoted speech to whoever the text says spoke', () => {
   const { segments, cast } = bookSegments('Fox looked up. \u201cIs it morning?\u201d asked Fox.\n\n"Not yet," said Mother Hen. Owl said, "Go back to sleep."\n\n"Fine," Fox said.');
   assert.deepEqual(segments.map(s => s.speaker), ['Narrator', 'Fox', 'Narrator', 'Mother Hen', 'Narrator', 'Owl', 'Fox', 'Narrator']);

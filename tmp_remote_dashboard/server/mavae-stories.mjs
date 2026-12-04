@@ -114,7 +114,7 @@ export async function writePart(model, bible, index, { summarySoFar = '', previo
     `Write part ${index + 1} of ${total}: ${bible.beats[index]}\n` +
     `About ${WORDS_PER_PART} words.${index === total - 1 ? ' This is the last part: bring the story to a warm, complete ending.' : ' End at a natural pause, not the end of the story.'}\n` +
     `Format: every line starts with a speaker tag. Narration: "[Narrator] ...". Spoken lines: "[Name] ..." using only these names: ${names.join(', ') || 'none'}. ` +
-    `Put only the words a character says aloud after their tag (no "she said"; that goes in narration).\n` +
+    `Put only the words a character says aloud after their tag (no "she said", no *actions* or stage directions; those go in narration).\n` +
     `Finish with one line "SUMMARY: ..." that sums up everything that has happened so far in two sentences.`,
     { words: WORDS_PER_PART + 120, temperature: 0.85 });
   const summaryAt = text.search(SUMMARY_LINE);
@@ -158,11 +158,19 @@ export function parseSegments(text, cast = []) {
       speaker = /^narrat/i.test(named) || !known ? 'Narrator' : known.name;
       words = tagged[2];
     }
-    words = words.replace(/^["\u201c]|["\u201d]$/g, '').trim();
-    if (!words) continue;
-    const last = raw[raw.length - 1];
-    if (last && last.speaker === speaker) last.text += ' ' + words;
-    else raw.push({ speaker, text: words });
+    const add = (who, said) => {
+      said = said.replace(/[*_]{1,3}/g, '').replace(/^["\u201c]|["\u201d]$/g, '').trim();
+      if (!said) return;
+      const last = raw[raw.length - 1];
+      if (last && last.speaker === who) last.text += ' ' + said;
+      else raw.push({ speaker: who, text: said });
+    };
+    // "*snorts loudly*" in a character's line is an action: the narrator says it.
+    for (const [i, piece] of words.split(/\*{1,2}([^*]+)\*{1,2}/).entries()) {
+      if (i % 2 === 0) add(speaker, piece);
+      else if (speaker === 'Narrator') add('Narrator', piece);
+      else add('Narrator', `${speaker} ${piece.trim().replace(/[^.!?\u2026]$/, '$&.')}`);
+    }
   }
   const segments = [];
   for (const piece of raw) {
