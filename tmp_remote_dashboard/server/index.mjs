@@ -1,3 +1,6 @@
+import { registerMavaeStudyRoutes } from './mavae-study-routes.mjs';
+import { PgStudyStore, StudyService } from './mavae-study.mjs';
+import { createStudyModel } from './mavae-study-model.mjs';
 import { registerWatchPartyRoutes } from './watch-party-routes.mjs';
 import {registerProfileSyncRoutes} from './profile-sync-routes.mjs';
 import {TmdbDiscovery,registerTmdbDiscoveryRoutes} from './tmdb-discovery.mjs';
@@ -107,6 +110,8 @@ app.use('/api/device/household/profiles', express.json({ limit: '64mb' }));
 app.use('/api/device/telemetry', express.json({ limit: '1mb' }));
 // Voice profiles carry a few short recordings.
 app.use('/api/hub/ears/enroll', express.json({ limit: '6mb' }));
+// Mavae's study and story requests carry pasted text and whole assignments.
+app.use(['/api/hub/mavae/study', '/api/device/mavae/study', '/api/drive/mavae/study'], express.json({ limit: '8mb' }));
 // Long messages to Mavae (up to 12,000 characters plus the conversation).
 app.use(['/api/hub/mavae', '/api/device/ai'], express.json({ limit: '256kb' }));
 app.use(express.json({ limit: '32kb' }));
@@ -394,6 +399,12 @@ registerEarsRoutes(app, {
   householdProblem: query => mavaeLessonStore.householdProblem(query)
 });
 registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey });
+// Mavae the teacher and storyteller (Home Hub, TV app and Drive's Study section).
+registerMavaeStudyRoutes(app, {
+  pool, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey,
+  householdFor: query => mavaeLessonStore.householdFor(query),
+  study: new StudyService({ store: new PgStudyStore(pool), model: createStudyModel() })
+});
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
 const mavaeJournal = registerMavaeJournalRoutes(app, {
   pool, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey,

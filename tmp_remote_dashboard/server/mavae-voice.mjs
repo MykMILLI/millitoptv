@@ -73,11 +73,36 @@ export class MavaeVoice {
     }
   }
 
-  async synthesize(rawText, { mood } = {}) {
+  /** The voices the voice server has (cached for ten minutes). */
+  async voices() {
+    if (this.voiceList && this.now() - this.voiceList.at < CLIP_TTL_MS) return this.voiceList.names;
+    try {
+      const r = await this.fetch(`${this.baseUrl}/v1/audio/voices`, { signal: AbortSignal.timeout(4000) });
+      const body = r.ok ? await r.json() : null;
+      const raw = Array.isArray(body?.voices) ? body.voices : Array.isArray(body) ? body : [];
+      const names = new Set(raw.map(v => (typeof v === 'string' ? v : v?.id ?? v?.name)).filter(v => typeof v === 'string'));
+      this.voiceList = { at: this.now(), names };
+      return names;
+    } catch {
+      return new Set();
+    }
+  }
+
+  /** A character's voice for a story, if the voice server has it; otherwise hers. */
+  async pick(requested, fallback) {
+    const name = String(requested ?? '').trim();
+    if (!/^[a-z]{2}_[a-z]{2,20}$/.test(name)) return fallback;
+    const known = await this.voices();
+    return !known.size || known.has(name) ? name : fallback;
+  }
+
+  async synthesize(rawText, { mood, voice: requested } = {}) {
     const text = speechText(rawText);
     if (!text) return null;
     this.prune();
-    const { voice, pace } = moodVoice(mood, this.voice);
+    const moodChoice = moodVoice(mood, this.voice);
+    const pace = moodChoice.pace;
+    const voice = requested ? await this.pick(requested, moodChoice.voice) : moodChoice.voice;
     const speed = Math.min(1.3, Math.max(0.7, Math.round(this.speed * pace * 100) / 100));
     const sha = createHash('sha256').update(`${voice}|${speed}|${text}`).digest('hex');
     const cached = this.byText.get(sha);
@@ -146,7 +171,10 @@ export function registerMavaeVoiceRoutes(app, { pool, limiter, bridgeKey, voice 
 
   async function make(req, res) {
     try {
-      return await voice.synthesize(req.body?.text, { mood: typeof req.body?.mood === 'string' ? req.body.mood : undefined });
+      return await voice.synthesize(req.body?.text, {
+        mood: typeof req.body?.mood === 'string' ? req.body.mood : undefined,
+        voice: typeof req.body?.voice === 'string' ? req.body.voice : undefined
+      });
     } catch (error) {
       log.warn?.(`Mavae voice unavailable: ${error?.message ?? error}`);
       res.status(503).json({ error: 'Mavae’s voice is resting right now.', fallback: 'device' });

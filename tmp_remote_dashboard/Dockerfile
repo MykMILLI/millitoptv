@@ -20,6 +20,7 @@ RUN node --check server/stream-proxy.mjs && node --test server/stream-proxy.test
 RUN node --check server/ai-routes.mjs && node --check server/ai-provider.mjs && node --check server/ai-planner.mjs && node --test server/ai-routes.test.mjs && node --test server/ai-planner.test.mjs && node --test server/ai-registration.test.mjs
 RUN node --check server/account-routes.mjs && node --check server/account-mailer.mjs && node --check server/account-web/join.js && node --test server/account-routes.test.mjs && node --check server/hub-mavae-routes.mjs && node --test server/hub-mavae-routes.test.mjs && node --check server/mavae-voice.mjs && node --check server/mavae-persona.mjs && node --test server/mavae-voice.test.mjs && node --check server/mavae-lessons.mjs && node --test server/mavae-lessons.test.mjs && node --check server/home-assistant.mjs && node --test server/home-assistant.test.mjs && node --check server/ears.mjs && node --test server/ears.test.mjs && node --check server/mavae-journal.mjs && node --test server/mavae-journal.test.mjs
 RUN node --check server/watch-party-routes.mjs && node --check server/watch-party-relay.mjs && node --check server/watch-party-web/watch.js && node --test server/watch-party-routes.test.mjs
+RUN node --check server/mavae-study.mjs && node --check server/mavae-study-routes.mjs && node --check server/verify-mavae-study-schema.mjs && node --test server/mavae-books.test.mjs server/mavae-stories.test.mjs server/mavae-teacher.test.mjs server/mavae-study.test.mjs
 RUN npm prune --omit=dev
 
 FROM node:24-bookworm-slim

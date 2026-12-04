@@ -74,13 +74,14 @@ if [[ -f .env ]] && ! grep -E '^ALLOWED_ORIGINS=' .env | grep -q "$PUBLIC"; then
 fi
 
 BACKUP="$DASH/../millitop-dashboard-backup-web-$(date +%Y%m%d-%H%M%S).tgz"
-tar czf "$BACKUP" server web Dockerfile $( [[ -d web-app ]] && echo web-app )
+tar czf "$BACKUP" server web Dockerfile package.json $( [[ -f package-lock.json ]] && echo package-lock.json ) $( [[ -d web-app ]] && echo web-app )
 ok "backup: $BACKUP"
 
 rollback(){
   echo "Rolling back..." >&2
   rm -rf server/account-web server/watch-party-web
   rm -f server/watch-party-*.mjs server/watch-party-schema.sql web/WatchPartyPanel.jsx
+  rm -f server/mavae-study*.mjs server/mavae-study-schema.sql server/verify-mavae-study-schema.mjs server/mavae-books*.mjs server/mavae-stories*.mjs server/mavae-teacher*.mjs
   rm -f server/account-routes.mjs server/account-mailer.mjs server/account-routes.test.mjs server/account-schema.sql web/HouseholdLoginsPanel.jsx web/PlaybackDiagnosticsPanel.jsx server/playback-diagnostics-routes.mjs server/hub-mavae-routes.mjs server/hub-mavae-routes.test.mjs server/mavae-voice.mjs server/mavae-voice.test.mjs server/mavae-persona.mjs server/mavae-lessons.mjs server/mavae-lessons.test.mjs web/MavaeLessonsPanel.jsx server/home-assistant.mjs server/home-assistant.test.mjs server/ears.mjs server/ears.test.mjs server/mavae-journal.mjs server/mavae-journal.test.mjs web/MavaeJournalPanel.jsx server/mavae-search.mjs server/mavae-search.test.mjs server/mavae-drive.mjs server/mavae-drive.test.mjs server/hub-mavae-drive.test.mjs server/mavae-drive-schema.sql server/verify-mavae-drive-schema.mjs
   tar xzf "$BACKUP" -C "$DASH"
   "${COMPOSE[@]}" build "$SERVICE" >/dev/null 2>&1 && "${COMPOSE[@]}" up -d "$SERVICE" >/dev/null 2>&1 \
@@ -90,6 +91,16 @@ rollback(){
 cp -r "$STAGE/added/." .
 cp -r "$STAGE/managed/." .
 [[ -d "$STAGE/optional" ]] && cp -r "$STAGE/optional/." .
+# Mavae reads PDF books with pdfjs-dist. The server keeps its own package.json,
+# so the package is added there (pinned), the same way watch parties added nodemailer.
+if ! grep -q '"pdfjs-dist"' package.json; then
+  if docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_update_notifier=false -v "$DASH:/app" -w /app node:24-bookworm-slim \
+      npm install --save-exact --no-audit --no-fund pdfjs-dist@6.5.438 >/tmp/mtv-pdfjs.log 2>&1; then
+    ok "pdfjs-dist added (PDF books)"
+  else
+    cat /tmp/mtv-pdfjs.log >&2; rollback; die "could not add pdfjs-dist"
+  fi
+fi
 rm -rf web-app && mkdir web-app && cp -r "$STAGE/web-app/." web-app/
 ok "files installed"
 
@@ -128,6 +139,16 @@ for db in "${DB_CANDIDATES[@]}"; do
         else
           cat /tmp/mtv-watch-party-psql.err >&2
           warn "Watch party tables could not be created. Run server/watch-party-schema.sql as the database owner."
+        fi
+      fi
+      # Mavae's classes, books and stories (additive, safe to re-run).
+      if [[ -f server/mavae-study-schema.sql ]]; then
+        if { [[ -n "$owner" && "$owner" != "$user" ]] && echo "SET ROLE \"$owner\";"; cat server/mavae-study-schema.sql; } \
+          | docker exec -i -u postgres "$db" psql -q -U "$user" -d "$DB_NAME" -v ON_ERROR_STOP=1 >/dev/null 2>/tmp/mtv-study-psql.err; then
+          ok "Mavae study tables ready in $db"
+        else
+          cat /tmp/mtv-study-psql.err >&2
+          warn "Mavae study tables could not be created. Run server/mavae-study-schema.sql as the database owner."
         fi
       fi
       SCHEMA_OK=1

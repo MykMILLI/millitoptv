@@ -98,3 +98,17 @@ test('mood changes how Mavae says it (pace, and an optional voice per mood)', as
   await v.synthesize('Yay, you did it!', { mood: 'calm' }); // cached
   assert.deepEqual(bodies.map(b => b.speed), [1.08, 0.95]);
 });
+
+test('story characters can speak in their own voice, if the voice server has it', async () => {
+  const { MavaeVoice } = await import('./mavae-voice.mjs');
+  const bodies = [];
+  const v = new MavaeVoice({ baseUrl: 'http://tts', fetchImpl: async (url, init) => {
+    if (String(url).endsWith('/v1/audio/voices')) return Response.json({ voices: ['af_heart', 'am_puck', 'bf_emma'] });
+    bodies.push(JSON.parse(init.body));
+    return new Response(Buffer.alloc(5000));
+  } });
+  await v.synthesize('Hello, moon!', { voice: 'am_puck' });
+  await v.synthesize('Hello, moon!', { voice: 'zz_unknown' });
+  await v.synthesize('Hello, moon!', { voice: 'af_heart; rm -rf' });
+  assert.deepEqual(bodies.map(b => b.voice), ['am_puck', 'af_heart']);
+});

@@ -1,0 +1,681 @@
+// Mavae's study service: courses, lessons, quizzes, assignments, grades,
+// report cards and stories, for one household member at a time.
+//
+//   const study = new StudyService({ store: new PgStudyStore(pool), model: createStudyModel() });
+//   await study.run(who, 'course.create', { subject: 'Fractions', level: '3rd grade' });
+//
+// who = { householdId, email, name, kind } where kind is 'child', 'adult' or
+// 'admin' (from Home Hub; TV profiles and Drive users count as adults).
+// Home Hub, the TV app and Drive's Study section all call run() through
+// mavae-study-routes.mjs.
+import { randomUUID } from 'node:crypto';
+import { excerpt, ingestBook, passages } from './mavae-books.mjs';
+import {
+  answerStoryQuestion, bookSegments, partsFor, planStory, segmentsText, writePart
+} from './mavae-stories.mjs';
+import {
+  gradeQuiz, gradeSubmission, makeAssignment, makeQuiz, nextPace, planCourse, reportCard, syllabusText,
+  teachLesson, tutor, updateMastery
+} from './mavae-teacher.mjs';
+
+export class StudyError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+const BOOK_PASSAGE_WORDS = 380;
+const text = (value, max, label, { optional = false } = {}) => {
+  const v = typeof value === 'string' ? value.trim() : '';
+  if (!v && !optional) throw new StudyError(400, `${label} is needed.`);
+  return v.slice(0, max);
+};
+const isId = value => typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value);
+const id = (value, label) => { if (!isId(value)) throw new StudyError(400, `${label} is not valid.`); return value.toLowerCase(); };
+const lower = email => String(email ?? '').trim().toLowerCase();
+
+// ===================================================================== stores
+/** In-memory store with the same methods as PgStudyStore (tests, and a fallback). */
+export class MemoryStudyStore {
+  constructor() {
+    this.materials = new Map(); this.courses = new Map(); this.lessons = new Map(); this.enrolments = [];
+    this.progress = new Map(); this.quizzes = new Map(); this.attempts = []; this.assignments = new Map();
+    this.submissions = new Map(); this.mastery = new Map(); this.cards = []; this.stories = new Map();
+    this.parts = new Map(); this.positions = new Map();
+  }
+  async ready() { return true; }
+  async addMaterial(m) { this.materials.set(m.id, { ...m, created_at: new Date() }); }
+  async getMaterial(householdId, materialId) { const m = this.materials.get(materialId); return m?.household_id === householdId ? m : null; }
+  async listMaterials(householdId) { return [...this.materials.values()].filter(m => m.household_id === householdId).map(({ chapters, ...m }) => ({ ...m, chapter_count: chapters.length })); }
+  async addCourse(course, lessons) { this.courses.set(course.id, { ...course, created_at: new Date(), updated_at: new Date() }); for (const l of lessons) this.lessons.set(l.id, { ...l, content: null }); }
+  async getCourse(householdId, courseId) {
+    const c = this.courses.get(courseId);
+    if (!c || c.household_id !== householdId) return null;
+    return { ...c, lessons: [...this.lessons.values()].filter(l => l.course_id === courseId).sort((a, b) => a.position - b.position),
+      students: this.enrolments.filter(e => e.course_id === courseId) };
+  }
+  async listCourses(householdId) {
+    return [...this.courses.values()].filter(c => c.household_id === householdId)
+      .map(c => ({ ...c, students: this.enrolments.filter(e => e.course_id === c.id) }));
+  }
+  async enrol(courseId, email, name) { if (!this.enrolments.some(e => e.course_id === courseId && e.student_email === email)) this.enrolments.push({ course_id: courseId, student_email: email, student_name: name }); }
+  async setLessonContent(lessonId, content) { this.lessons.get(lessonId).content = content; }
+  async getProgress(lessonId, email) { return this.progress.get(`${lessonId}|${email}`) ?? null; }
+  async setProgress(lessonId, email, p) { this.progress.set(`${lessonId}|${email}`, { lesson_id: lessonId, student_email: email, ...p }); }
+  async listProgress(courseId, email) { const ids = new Set([...this.lessons.values()].filter(l => l.course_id === courseId).map(l => l.id)); return [...this.progress.values()].filter(p => ids.has(p.lesson_id) && p.student_email === email); }
+  async addQuiz(q) { this.quizzes.set(q.id, { ...q, created_at: new Date() }); }
+  async getQuiz(quizId) { return this.quizzes.get(quizId) ?? null; }
+  async listQuizzes(courseId) { return [...this.quizzes.values()].filter(q => q.course_id === courseId); }
+  async addAttempt(a) { this.attempts.push({ ...a, created_at: new Date() }); }
+  async listAttempts(courseId, email) {
+    return this.attempts.filter(a => this.quizzes.get(a.quiz_id)?.course_id === courseId && (!email || a.student_email === email))
+      .map(a => ({ ...a, title: this.quizzes.get(a.quiz_id).title, kind: this.quizzes.get(a.quiz_id).kind }));
+  }
+  async addAssignment(a) { this.assignments.set(a.id, { ...a, created_at: new Date() }); }
+  async getAssignment(assignmentId) { return this.assignments.get(assignmentId) ?? null; }
+  async listAssignments(courseId) { return [...this.assignments.values()].filter(a => a.course_id === courseId); }
+  async addSubmission(s) { this.submissions.set(s.id, { ...s, submitted_at: new Date() }); }
+  async returnSubmission(submissionId, score, feedback) { Object.assign(this.submissions.get(submissionId), { status: 'returned', score, feedback, returned_at: new Date() }); }
+  async listSubmissions(courseId, email) { const ids = new Set([...this.assignments.values()].filter(a => a.course_id === courseId).map(a => a.id)); return [...this.submissions.values()].filter(s => ids.has(s.assignment_id) && (!email || s.student_email === email)); }
+  async getMastery(courseId, email) { return [...this.mastery.values()].filter(m => m.course_id === courseId && m.student_email === email); }
+  async setMastery(courseId, email, objective, score) { const k = `${courseId}|${email}|${objective}`; const old = this.mastery.get(k); this.mastery.set(k, { course_id: courseId, student_email: email, objective, score, evidence: (old?.evidence ?? 0) + 1 }); }
+  async addReportCard(card) { this.cards.push({ ...card, created_at: new Date() }); }
+  async listReportCards(courseId, email) { return this.cards.filter(c => c.course_id === courseId && (!email || c.student_email === email)); }
+  async addStory(s) { this.stories.set(s.id, { ...s, created_at: new Date() }); }
+  async getStory(householdId, storyId) { const s = this.stories.get(storyId); return s?.household_id === householdId ? s : null; }
+  async updateStoryBible(storyId, bible) { this.stories.get(storyId).bible = bible; }
+  async listStories(householdId) { return [...this.stories.values()].filter(s => s.household_id === householdId).sort((a, b) => b.created_at - a.created_at); }
+  async getPart(storyId, position) { return this.parts.get(`${storyId}|${position}`) ?? null; }
+  async addPart(storyId, position, segments, summary) { const k = `${storyId}|${position}`; if (!this.parts.has(k)) this.parts.set(k, { story_id: storyId, position, segments, summary }); return this.parts.get(k); }
+  async listParts(storyId) { return [...this.parts.values()].filter(p => p.story_id === storyId).sort((a, b) => a.position - b.position); }
+  async setPosition(householdId, email, storyId, part) { this.positions.set(`${householdId}|${email}|${storyId}`, part); }
+  async getPosition(householdId, email, storyId) { return this.positions.get(`${householdId}|${email}|${storyId}`) ?? 0; }
+}
+
+const MISSING = new Set(['42P01', '3F000']);
+
+/** Postgres store (tables in mavae-study-schema.sql). */
+export class PgStudyStore {
+  constructor(pool) { this.pool = pool; this.isReady = false; }
+  async q(sql, params = []) { return (await this.pool.query(sql, params)).rows; }
+  async ready() {
+    if (this.isReady) return true;
+    try {
+      const r = await this.q("SELECT to_regclass('millitop_tv.study_schema') AS s, to_regclass('millitop_tv.mavae_reading_positions') AS p");
+      this.isReady = Boolean(r[0]?.s && r[0]?.p);
+    } catch { this.isReady = false; }
+    return this.isReady;
+  }
+  async addMaterial(m) {
+    await this.q(`INSERT INTO millitop_tv.study_materials (id, household_id, owner_email, title, author, kind, audience, chapters, chars)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`, [m.id, m.household_id, m.owner_email, m.title, m.author, m.kind, m.audience, JSON.stringify(m.chapters), m.chars]);
+  }
+  async getMaterial(householdId, materialId) { return (await this.q('SELECT * FROM millitop_tv.study_materials WHERE id=$1 AND household_id=$2', [materialId, householdId]))[0] ?? null; }
+  async listMaterials(householdId) {
+    return this.q(`SELECT id, owner_email, title, author, kind, audience, chars, jsonb_array_length(chapters) AS chapter_count, created_at
+      FROM millitop_tv.study_materials WHERE household_id=$1 ORDER BY created_at DESC LIMIT 200`, [householdId]);
+  }
+  async addCourse(course, lessons) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`INSERT INTO millitop_tv.study_courses (id, household_id, owner_email, title, subject, level, description, syllabus, material_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`, [course.id, course.household_id, course.owner_email, course.title, course.subject, course.level, course.description, JSON.stringify(course.syllabus), course.material_id]);
+      for (const l of lessons) {
+        await client.query(`INSERT INTO millitop_tv.study_lessons (id, course_id, position, unit, title, objectives, chapter)
+          VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`, [l.id, l.course_id, l.position, l.unit, l.title, JSON.stringify(l.objectives), l.chapter]);
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw error;
+    } finally { client.release(); }
+  }
+  async getCourse(householdId, courseId) {
+    const course = (await this.q('SELECT * FROM millitop_tv.study_courses WHERE id=$1 AND household_id=$2', [courseId, householdId]))[0];
+    if (!course) return null;
+    course.lessons = await this.q('SELECT * FROM millitop_tv.study_lessons WHERE course_id=$1 ORDER BY position', [courseId]);
+    course.students = await this.q('SELECT * FROM millitop_tv.study_enrolments WHERE course_id=$1 ORDER BY enrolled_at', [courseId]);
+    return course;
+  }
+  async listCourses(householdId) {
+    return this.q(`SELECT c.id, c.owner_email, c.title, c.subject, c.level, c.description, c.status, c.created_at, c.updated_at, c.material_id,
+      COALESCE((SELECT jsonb_agg(jsonb_build_object('student_email', e.student_email, 'student_name', e.student_name)) FROM millitop_tv.study_enrolments e WHERE e.course_id=c.id), '[]'::jsonb) AS students
+      FROM millitop_tv.study_courses c WHERE c.household_id=$1 AND c.status='active' ORDER BY c.updated_at DESC LIMIT 200`, [householdId]);
+  }
+  async enrol(courseId, email, name) {
+    await this.q(`INSERT INTO millitop_tv.study_enrolments (course_id, student_email, student_name) VALUES ($1,$2,$3)
+      ON CONFLICT (course_id, student_email) DO UPDATE SET student_name=EXCLUDED.student_name`, [courseId, email, name ?? '']);
+  }
+  async setLessonContent(lessonId, content) {
+    await this.q('UPDATE millitop_tv.study_lessons SET content=$2::jsonb WHERE id=$1', [lessonId, JSON.stringify(content)]);
+    await this.q('UPDATE millitop_tv.study_courses SET updated_at=now() WHERE id=(SELECT course_id FROM millitop_tv.study_lessons WHERE id=$1)', [lessonId]);
+  }
+  async getProgress(lessonId, email) { return (await this.q('SELECT * FROM millitop_tv.study_lesson_progress WHERE lesson_id=$1 AND student_email=$2', [lessonId, email]))[0] ?? null; }
+  async setProgress(lessonId, email, p) {
+    await this.q(`INSERT INTO millitop_tv.study_lesson_progress (lesson_id, student_email, status, pace, questions) VALUES ($1,$2,$3,$4,$5)
+      ON CONFLICT (lesson_id, student_email) DO UPDATE SET status=EXCLUDED.status, pace=EXCLUDED.pace, questions=EXCLUDED.questions, updated_at=now()`,
+      [lessonId, email, p.status, p.pace, p.questions ?? 0]);
+  }
+  async listProgress(courseId, email) {
+    return this.q(`SELECT p.* FROM millitop_tv.study_lesson_progress p JOIN millitop_tv.study_lessons l ON l.id=p.lesson_id
+      WHERE l.course_id=$1 AND p.student_email=$2`, [courseId, email]);
+  }
+  async addQuiz(q) {
+    await this.q(`INSERT INTO millitop_tv.study_quizzes (id, course_id, lesson_id, kind, title, questions) VALUES ($1,$2,$3,$4,$5,$6::jsonb)`,
+      [q.id, q.course_id, q.lesson_id, q.kind, q.title, JSON.stringify(q.questions)]);
+  }
+  async getQuiz(quizId) { return (await this.q('SELECT * FROM millitop_tv.study_quizzes WHERE id=$1', [quizId]))[0] ?? null; }
+  async listQuizzes(courseId) { return this.q('SELECT id, course_id, lesson_id, kind, title, jsonb_array_length(questions) AS question_count, created_at FROM millitop_tv.study_quizzes WHERE course_id=$1 ORDER BY created_at', [courseId]); }
+  async addAttempt(a) {
+    await this.q(`INSERT INTO millitop_tv.study_attempts (id, quiz_id, student_email, answers, score, feedback) VALUES ($1,$2,$3,$4::jsonb,$5,$6::jsonb)`,
+      [a.id, a.quiz_id, a.student_email, JSON.stringify(a.answers), a.score, JSON.stringify(a.feedback)]);
+  }
+  async listAttempts(courseId, email) {
+    return this.q(`SELECT a.id, a.quiz_id, a.student_email, a.score, a.created_at, q.title, q.kind FROM millitop_tv.study_attempts a
+      JOIN millitop_tv.study_quizzes q ON q.id=a.quiz_id WHERE q.course_id=$1 AND ($2::text IS NULL OR a.student_email=$2) ORDER BY a.created_at`, [courseId, email ?? null]);
+  }
+  async addAssignment(a) {
+    await this.q(`INSERT INTO millitop_tv.study_assignments (id, course_id, lesson_id, title, instructions, rubric, points, due_at) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8)`,
+      [a.id, a.course_id, a.lesson_id, a.title, a.instructions, JSON.stringify(a.rubric), a.points, a.due_at]);
+  }
+  async getAssignment(assignmentId) { return (await this.q('SELECT * FROM millitop_tv.study_assignments WHERE id=$1', [assignmentId]))[0] ?? null; }
+  async listAssignments(courseId) { return this.q('SELECT * FROM millitop_tv.study_assignments WHERE course_id=$1 ORDER BY created_at', [courseId]); }
+  async addSubmission(s) {
+    await this.q(`INSERT INTO millitop_tv.study_submissions (id, assignment_id, student_email, body, file_name) VALUES ($1,$2,$3,$4,$5)`,
+      [s.id, s.assignment_id, s.student_email, s.body, s.file_name]);
+  }
+  async returnSubmission(submissionId, score, feedback) {
+    await this.q(`UPDATE millitop_tv.study_submissions SET status='returned', score=$2, feedback=$3::jsonb, returned_at=now() WHERE id=$1`, [submissionId, score, JSON.stringify(feedback)]);
+  }
+  async listSubmissions(courseId, email) {
+    return this.q(`SELECT s.* FROM millitop_tv.study_submissions s JOIN millitop_tv.study_assignments a ON a.id=s.assignment_id
+      WHERE a.course_id=$1 AND ($2::text IS NULL OR s.student_email=$2) ORDER BY s.submitted_at`, [courseId, email ?? null]);
+  }
+  async getMastery(courseId, email) { return this.q('SELECT * FROM millitop_tv.study_mastery WHERE course_id=$1 AND student_email=$2', [courseId, email]); }
+  async setMastery(courseId, email, objective, score) {
+    await this.q(`INSERT INTO millitop_tv.study_mastery (course_id, student_email, objective, score, evidence) VALUES ($1,$2,$3,$4,1)
+      ON CONFLICT (course_id, student_email, objective) DO UPDATE SET score=EXCLUDED.score, evidence=millitop_tv.study_mastery.evidence+1, updated_at=now()`,
+      [courseId, email, objective, score]);
+  }
+  async addReportCard(card) {
+    await this.q('INSERT INTO millitop_tv.study_report_cards (id, course_id, student_email, body) VALUES ($1,$2,$3,$4::jsonb)', [card.id, card.course_id, card.student_email, JSON.stringify(card.body)]);
+  }
+  async listReportCards(courseId, email) {
+    return this.q('SELECT * FROM millitop_tv.study_report_cards WHERE course_id=$1 AND ($2::text IS NULL OR student_email=$2) ORDER BY created_at DESC', [courseId, email ?? null]);
+  }
+  async addStory(s) {
+    await this.q(`INSERT INTO millitop_tv.mavae_stories (id, household_id, owner_email, title, kind, prompt, audience, minutes, bible, material_id, parts_total)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11)`,
+      [s.id, s.household_id, s.owner_email, s.title, s.kind, s.prompt, s.audience, s.minutes, JSON.stringify(s.bible), s.material_id, s.parts_total]);
+  }
+  async getStory(householdId, storyId) { return (await this.q('SELECT * FROM millitop_tv.mavae_stories WHERE id=$1 AND household_id=$2', [storyId, householdId]))[0] ?? null; }
+  async updateStoryBible(storyId, bible) { await this.q('UPDATE millitop_tv.mavae_stories SET bible=$2::jsonb WHERE id=$1', [storyId, JSON.stringify(bible)]); }
+  async listStories(householdId) {
+    return this.q(`SELECT id, owner_email, title, kind, audience, minutes, parts_total, created_at, bible->>'note' AS note
+      FROM millitop_tv.mavae_stories WHERE household_id=$1 ORDER BY created_at DESC LIMIT 200`, [householdId]);
+  }
+  async getPart(storyId, position) { return (await this.q('SELECT * FROM millitop_tv.mavae_story_parts WHERE story_id=$1 AND position=$2', [storyId, position]))[0] ?? null; }
+  async addPart(storyId, position, segments, summary) {
+    await this.q(`INSERT INTO millitop_tv.mavae_story_parts (story_id, position, segments, summary) VALUES ($1,$2,$3::jsonb,$4)
+      ON CONFLICT (story_id, position) DO NOTHING`, [storyId, position, JSON.stringify(segments), summary ?? '']);
+    return this.getPart(storyId, position);
+  }
+  async listParts(storyId) { return this.q('SELECT * FROM millitop_tv.mavae_story_parts WHERE story_id=$1 ORDER BY position', [storyId]); }
+  async setPosition(householdId, email, storyId, part) {
+    await this.q(`INSERT INTO millitop_tv.mavae_reading_positions (household_id, email, story_id, part) VALUES ($1,$2,$3,$4)
+      ON CONFLICT (household_id, email, story_id) DO UPDATE SET part=EXCLUDED.part, updated_at=now()`, [householdId, email, storyId, part]);
+  }
+  async getPosition(householdId, email, storyId) {
+    return (await this.q('SELECT part FROM millitop_tv.mavae_reading_positions WHERE household_id=$1 AND email=$2 AND story_id=$3', [householdId, email, storyId]))[0]?.part ?? 0;
+  }
+}
+
+// ==================================================================== service
+export class StudyService {
+  constructor({ store, model, log = console }) {
+    this.store = store; this.model = model; this.log = log;
+    this.making = new Map();
+  }
+
+  /** Runs one action for one person. Returns plain JSON. */
+  async run(who, action, args = {}) {
+    if (!who?.householdId) throw new StudyError(403, 'I couldn\'t tell which household you belong to.');
+    if (!/^[^\s@]{1,160}@[^\s@]{1,160}$/.test(lower(who.email))) throw new StudyError(403, 'I need to know who is studying.');
+    if (!(await this.store.ready())) throw new StudyError(503, 'Study isn\'t set up on the server yet (database tables missing). Run the web deploy again.');
+    const person = { householdId: who.householdId, email: lower(who.email), name: String(who.name ?? '').trim().slice(0, 120) || lower(who.email).split('@')[0], kind: ['child', 'admin'].includes(who.kind) ? who.kind : 'adult' };
+    const handler = ACTIONS[action];
+    if (!handler) throw new StudyError(400, 'Unknown study action.');
+    return handler.call(this, person, args && typeof args === 'object' ? args : {});
+  }
+
+  /** Adds an uploaded EPUB/PDF/text file to the household's library. */
+  async addBook(who, { name, bytes, audience }) {
+    if (!(await this.store.ready())) throw new StudyError(503, 'Study isn\'t set up on the server yet (database tables missing).');
+    const book = await ingestBook({ name, bytes });
+    const material = {
+      id: randomUUID(), household_id: who.householdId, owner_email: lower(who.email),
+      title: book.title, author: book.author, kind: book.kind, audience: audience === 'kids' || who.kind === 'child' ? 'kids' : 'all',
+      chapters: book.chapters, chars: book.chars
+    };
+    await this.store.addMaterial(material);
+    return { material: { id: material.id, title: material.title, author: material.author, kind: material.kind, audience: material.audience,
+      chapter_count: book.chapters.length, chapters: book.chapters.map(c => c.title) } };
+  }
+
+  // ------------------------------------------------------------- helpers
+  async course(who, courseId) {
+    const course = await this.store.getCourse(who.householdId, id(courseId, 'Course'));
+    if (!course) throw new StudyError(404, 'I couldn\'t find that course.');
+    const enrolled = course.students.some(s => s.student_email === who.email);
+    if (who.kind === 'child' && course.owner_email !== who.email && !enrolled) throw new StudyError(403, 'That course belongs to someone else.');
+    return { course, enrolled, teacherView: who.kind !== 'child' };
+  }
+
+  /** Whose work to look at: yourself, or (grown-ups) a student in the course. */
+  studentFor(who, course, email) {
+    const wanted = lower(email);
+    if (!wanted || wanted === who.email) return { email: who.email, name: who.name };
+    if (who.kind === 'child') throw new StudyError(403, 'You can only see your own work.');
+    const student = course.students.find(s => s.student_email === wanted);
+    if (!student) throw new StudyError(404, 'That student isn\'t in this course.');
+    return { email: student.student_email, name: student.student_name || student.student_email };
+  }
+
+  async lessonIn(who, lessonId) {
+    const lid = id(lessonId, 'Lesson');
+    const courses = await this.store.listCourses(who.householdId);
+    for (const c of courses) {
+      const { course } = await this.course(who, c.id).catch(() => ({}));
+      const lesson = course?.lessons.find(l => l.id === lid);
+      if (lesson) return { course, lesson };
+    }
+    throw new StudyError(404, 'I couldn\'t find that lesson.');
+  }
+
+  async courseExcerpt(course, chapter, max = 12000) {
+    if (!course.material_id || chapter === null || chapter === undefined) return '';
+    const material = await this.store.getMaterial(course.household_id, course.material_id);
+    return material ? excerpt(material.chapters, chapter, max) : '';
+  }
+
+  /** Makes a part of a story once, even if two requests ask at the same time. */
+  async ensurePart(who, story, position) {
+    const existing = await this.store.getPart(story.id, position);
+    if (existing) return existing;
+    const key = `${story.id}|${position}`;
+    if (!this.making.has(key)) {
+      const job = this.makePart(who, story, position).finally(() => this.making.delete(key));
+      this.making.set(key, job);
+    }
+    return this.making.get(key);
+  }
+
+  async makePart(who, story, position) {
+    if (story.kind === 'book') {
+      const material = await this.store.getMaterial(story.household_id, story.material_id);
+      if (!material) throw new StudyError(404, 'That book is no longer in the library.');
+      const index = story.bible.passages?.[position];
+      if (!index) throw new StudyError(404, 'That is the end of the book.');
+      const passage = passages(material.chapters[index[0]].text, BOOK_PASSAGE_WORDS)[index[1]] ?? '';
+      const lead = index[1] === 0 ? `${material.chapters[index[0]].title}.\n\n` : '';
+      const { segments, cast } = bookSegments(lead + passage, story.bible.cast ?? []);
+      if (cast.length !== (story.bible.cast ?? []).length) {
+        story.bible = { ...story.bible, cast };
+        await this.store.updateStoryBible(story.id, story.bible);
+      }
+      return this.store.addPart(story.id, position, segments, '');
+    }
+    const previous = position > 0 ? await this.ensurePart(who, story, position - 1) : null;
+    const prevText = previous ? segmentsText(previous.segments) : '';
+    const made = await writePart(this.model, story.bible, position, {
+      summarySoFar: previous?.summary ?? '', previousEnding: prevText.slice(-300)
+    });
+    return this.store.addPart(story.id, position, made.segments, made.summary);
+  }
+
+  /** Writes the next part in the background so "keep going" is instant. */
+  prefetch(who, story, position) {
+    if (position >= story.parts_total) return;
+    this.ensurePart(who, story, position).catch(error => this.log.warn?.(`Story part prefetch failed: ${error?.message ?? error}`));
+  }
+
+  storyDto(story) {
+    return { id: story.id, title: story.title, kind: story.kind, audience: story.audience, minutes: story.minutes,
+      parts_total: story.parts_total, note: story.bible?.note || null, cast: (story.bible?.cast ?? []).map(c => ({ name: c.name, voice: c.voice })) };
+  }
+
+  async storyOf(who, storyId) {
+    const story = await this.store.getStory(who.householdId, id(storyId, 'Story'));
+    if (!story) throw new StudyError(404, 'I couldn\'t find that story.');
+    if (who.kind === 'child' && story.audience !== 'kids' && story.owner_email !== who.email) throw new StudyError(403, 'That story isn\'t one for kids.');
+    return story;
+  }
+}
+
+const quizForStudent = quiz => ({
+  id: quiz.id, title: quiz.title, kind: quiz.kind, lesson_id: quiz.lesson_id,
+  questions: quiz.questions.map(({ id: qid, type, prompt, choices }) => ({ id: qid, type, prompt, choices }))
+});
+
+// ==================================================================== actions
+const ACTIONS = {
+  /** Everything this person can open: courses, books and stories. */
+  async library(who) {
+    const [courses, materials, stories] = await Promise.all([
+      this.store.listCourses(who.householdId), this.store.listMaterials(who.householdId), this.store.listStories(who.householdId)
+    ]);
+    const mine = c => c.owner_email === who.email || (c.students ?? []).some(s => s.student_email === who.email);
+    return {
+      courses: courses.filter(c => who.kind !== 'child' || mine(c)).map(c => ({ ...c, mine: mine(c) })),
+      books: materials.filter(m => who.kind !== 'child' || m.audience === 'kids' || m.owner_email === who.email),
+      stories: stories.filter(s => who.kind !== 'child' || s.audience === 'kids' || s.owner_email === who.email)
+    };
+  },
+
+  /** Pasted text becomes a book in the library. */
+  async 'book.add_text'(who, args) {
+    return this.addBook(who, { name: `${text(args.title, 200, 'A title')}.txt`, bytes: Buffer.from(text(args.text, 2_000_000, 'The text')), audience: args.audience });
+  },
+
+  async 'course.create'(who, args) {
+    const subject = text(args.subject, 600, 'A subject', { optional: Boolean(args.materialId) });
+    let material = null;
+    if (args.materialId) {
+      material = await this.store.getMaterial(who.householdId, id(args.materialId, 'Book'));
+      if (!material) throw new StudyError(404, 'I couldn\'t find that book.');
+    }
+    const weeks = Math.min(20, Math.max(1, Math.round(Number(args.weeks) || 6)));
+    const plan = await planCourse(this.model, {
+      subject: subject || material.title, level: text(args.level, 80, 'Level', { optional: true }) || (who.kind === 'child' ? 'elementary' : 'adult learner'),
+      goals: text(args.goals, 3000, 'Goals', { optional: true }), weeks, lessonsPerWeek: Math.min(5, Math.max(1, Number(args.lessonsPerWeek) || 2)),
+      material
+    });
+    const courseId = randomUUID();
+    const lessons = plan.units.flatMap(u => u.lessons.map(l => ({ id: randomUUID(), course_id: courseId, position: l.position, unit: u.title, title: l.title, objectives: l.objectives, chapter: l.chapter })));
+    const course = {
+      id: courseId, household_id: who.householdId, owner_email: who.email, title: plan.title, subject: subject || material.title, level: plan.level,
+      description: plan.description, syllabus: { goals: plan.goals, weeks: plan.weeks, grading: plan.grading, units: plan.units.map(u => u.title) },
+      material_id: material?.id ?? null
+    };
+    await this.store.addCourse(course, lessons);
+    // Who is taking it: named students (grown-ups choosing), otherwise the person asking.
+    const students = Array.isArray(args.students) && who.kind !== 'child' && args.students.length
+      ? args.students.filter(s => s && typeof s.email === 'string').slice(0, 30)
+      : [{ email: who.email, name: who.name }];
+    for (const s of students) await this.store.enrol(courseId, lower(s.email), String(s.name ?? '').slice(0, 120));
+    return ACTIONS['course.get'].call(this, who, { courseId });
+  },
+
+  async 'course.get'(who, args) {
+    const { course, teacherView } = await this.course(who, args.courseId);
+    const [assignments, quizzes, progress] = await Promise.all([
+      this.store.listAssignments(course.id), this.store.listQuizzes(course.id), this.store.listProgress(course.id, who.email)
+    ]);
+    const status = new Map(progress.map(p => [p.lesson_id, p]));
+    const plan = { title: course.title, level: course.level, weeks: course.syllabus?.weeks, description: course.description, goals: course.syllabus?.goals ?? [],
+      grading: course.syllabus?.grading ?? [], units: [] };
+    for (const l of course.lessons) {
+      let unit = plan.units.find(u => u.title === l.unit);
+      if (!unit) plan.units.push(unit = { title: l.unit, lessons: [] });
+      unit.lessons.push({ position: l.position, title: l.title, objectives: l.objectives });
+    }
+    return {
+      course: { id: course.id, title: course.title, subject: course.subject, level: course.level, description: course.description, owner_email: course.owner_email,
+        material_id: course.material_id, syllabus: course.syllabus, students: teacherView ? course.students : course.students.filter(s => s.student_email === who.email) },
+      syllabus_text: syllabusText(plan, { studentNames: course.students.map(s => s.student_name || s.student_email) }),
+      lessons: course.lessons.map(l => ({ id: l.id, position: l.position, unit: l.unit, title: l.title, objectives: l.objectives, chapter: l.chapter,
+        status: status.get(l.id)?.status ?? 'not started', pace: status.get(l.id)?.pace ?? 'steady' })),
+      assignments: assignments.map(a => ({ id: a.id, title: a.title, instructions: a.instructions, rubric: a.rubric, points: a.points, due_at: a.due_at, lesson_id: a.lesson_id })),
+      quizzes: quizzes.map(q => ({ id: q.id, title: q.title, kind: q.kind, lesson_id: q.lesson_id }))
+    };
+  },
+
+  async 'course.enrol'(who, args) {
+    if (who.kind === 'child') throw new StudyError(403, 'Ask a grown-up to add students.');
+    const { course } = await this.course(who, args.courseId);
+    const email = lower(args.email);
+    if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new StudyError(400, 'That email doesn\'t look right.');
+    await this.store.enrol(course.id, email, String(args.name ?? '').slice(0, 120));
+    return { enrolled: true };
+  },
+
+  /** Teaches a lesson at this student's current pace (written once per pace, then reused). */
+  async 'lesson.start'(who, args) {
+    const { course, lesson } = await this.lessonIn(who, args.lessonId);
+    const progress = await this.store.getProgress(lesson.id, who.email);
+    const pace = ['gentle', 'steady', 'stretch'].includes(args.pace) ? args.pace : progress?.pace ?? 'steady';
+    const saved = lesson.content ?? {};
+    let content = saved[pace];
+    if (!content) {
+      const mastery = await this.store.getMastery(course.id, who.email);
+      const weakSpots = mastery.filter(m => m.score < 0.6 && lesson.objectives.includes(m.objective)).map(m => m.objective);
+      content = await teachLesson(this.model, { course, lesson, pace, student: who.name, weakSpots,
+        excerpt: await this.courseExcerpt(course, lesson.chapter) });
+      await this.store.setLessonContent(lesson.id, { ...saved, [pace]: content });
+    }
+    if (!progress) await this.store.setProgress(lesson.id, who.email, { status: 'started', pace, questions: 0 });
+    return { course: { id: course.id, title: course.title, level: course.level },
+      lesson: { id: lesson.id, position: lesson.position, title: lesson.title, objectives: lesson.objectives },
+      pace, content: { ...content, check: content.check.map(({ id: qid, type, prompt, choices }) => ({ id: qid, type, prompt, choices })) } };
+  },
+
+  async 'lesson.ask'(who, args) {
+    const { course, lesson } = await this.lessonIn(who, args.lessonId);
+    const progress = await this.store.getProgress(lesson.id, who.email);
+    const pace = progress?.pace ?? 'steady';
+    const answer = await tutor(this.model, { course, lesson, content: lesson.content?.[pace] ?? null, question: text(args.question, 4000, 'A question'),
+      history: Array.isArray(args.history) ? args.history.filter(m => m && typeof m.text === 'string') : [], pace, student: who.name,
+      excerpt: await this.courseExcerpt(course, lesson.chapter, 6000) });
+    await this.store.setProgress(lesson.id, who.email, { status: progress?.status ?? 'started', pace, questions: (progress?.questions ?? 0) + 1 });
+    return { answer };
+  },
+
+  /** The end-of-lesson check: marks it, updates mastery and decides whether to move on or re-teach. */
+  async 'lesson.check'(who, args) {
+    const { course, lesson } = await this.lessonIn(who, args.lessonId);
+    const progress = await this.store.getProgress(lesson.id, who.email);
+    const pace = progress?.pace ?? 'steady';
+    const content = lesson.content?.[pace];
+    if (!content) throw new StudyError(409, 'Start the lesson first.');
+    const graded = await gradeQuiz(this.model, { course, questions: content.check, answers: args.answers });
+    const quizId = randomUUID();
+    await this.store.addQuiz({ id: quizId, course_id: course.id, lesson_id: lesson.id, kind: 'check', title: `Check: ${lesson.title}`.slice(0, 200), questions: content.check });
+    await this.store.addAttempt({ id: randomUUID(), quiz_id: quizId, student_email: who.email, answers: args.answers ?? {}, score: graded.score, feedback: graded.results });
+    const mastery = await applyMastery.call(this, course.id, who.email, graded.results);
+    const lessonScores = lesson.objectives.map(o => mastery.get(o));
+    const next = nextPace(lessonScores);
+    const status = next === 'gentle' ? 'reteach' : 'done';
+    await this.store.setProgress(lesson.id, who.email, { status, pace: next, questions: progress?.questions ?? 0 });
+    const following = course.lessons.find(l => l.position === lesson.position + 1);
+    return {
+      score: graded.score, results: graded.results.map(r => ({ ...r, answer: content.check.find(q => q.id === r.id)?.answer })),
+      status, pace: next,
+      next: status === 'reteach'
+        ? { action: 'lesson.start', lessonId: lesson.id, say: 'Let\'s go over this one again a different way.' }
+        : following ? { action: 'lesson.start', lessonId: following.id, say: `Great work! Next up: ${following.title}.` } : { say: 'That was the last lesson. Ready for the final test?' }
+    };
+  },
+
+  async 'quiz.create'(who, args) {
+    if (who.kind === 'child' && args.kind === 'test') throw new StudyError(403, 'Ask a grown-up to set a test.');
+    const { course } = await this.course(who, args.courseId);
+    const wanted = Array.isArray(args.lessonIds) ? new Set(args.lessonIds) : null;
+    const lessons = course.lessons.filter(l => !wanted || wanted.has(l.id));
+    if (!lessons.length) throw new StudyError(400, 'Pick at least one lesson.');
+    const kind = args.kind === 'test' ? 'test' : 'quiz';
+    const quiz = await makeQuiz(this.model, { course, lessons, kind, count: Number(args.count) || (kind === 'test' ? 15 : 8),
+      excerpt: await this.courseExcerpt(course, lessons[0].chapter, 8000) });
+    const row = { id: randomUUID(), course_id: course.id, lesson_id: lessons.length === 1 ? lessons[0].id : null, kind, title: quiz.title, questions: quiz.questions };
+    await this.store.addQuiz(row);
+    return { quiz: quizForStudent(row) };
+  },
+
+  async 'quiz.get'(who, args) {
+    const quiz = await this.store.getQuiz(id(args.quizId, 'Quiz'));
+    if (!quiz) throw new StudyError(404, 'I couldn\'t find that quiz.');
+    await this.course(who, quiz.course_id);
+    return { quiz: quizForStudent(quiz) };
+  },
+
+  async 'quiz.submit'(who, args) {
+    const quiz = await this.store.getQuiz(id(args.quizId, 'Quiz'));
+    if (!quiz) throw new StudyError(404, 'I couldn\'t find that quiz.');
+    const { course } = await this.course(who, quiz.course_id);
+    const graded = await gradeQuiz(this.model, { course, questions: quiz.questions, answers: args.answers });
+    await this.store.addAttempt({ id: randomUUID(), quiz_id: quiz.id, student_email: who.email, answers: args.answers ?? {}, score: graded.score, feedback: graded.results });
+    await applyMastery.call(this, course.id, who.email, graded.results);
+    return { score: graded.score, results: graded.results.map(r => ({ ...r, answer: quiz.questions.find(q => q.id === r.id)?.answer })) };
+  },
+
+  async 'assignment.create'(who, args) {
+    if (who.kind === 'child') throw new StudyError(403, 'Assignments are set by a grown-up (or by Mavae in a lesson).');
+    const { course } = await this.course(who, args.courseId);
+    const wanted = Array.isArray(args.lessonIds) ? new Set(args.lessonIds) : null;
+    const lessons = course.lessons.filter(l => !wanted || wanted.has(l.id)).slice(0, 6);
+    const made = await makeAssignment(this.model, { course, lessons, request: text(args.request, 1000, 'Request', { optional: true }) });
+    const dueAt = args.dueAt && !Number.isNaN(Date.parse(args.dueAt)) ? new Date(args.dueAt).toISOString() : null;
+    const row = { id: randomUUID(), course_id: course.id, lesson_id: lessons.length === 1 ? lessons[0].id : null, ...made, due_at: dueAt };
+    await this.store.addAssignment(row);
+    return { assignment: row };
+  },
+
+  /** Hand in work: she grades it straight away and hands it back for review. */
+  async 'assignment.submit'(who, args) {
+    const assignment = await this.store.getAssignment(id(args.assignmentId, 'Assignment'));
+    if (!assignment) throw new StudyError(404, 'I couldn\'t find that assignment.');
+    const { course } = await this.course(who, assignment.course_id);
+    const body = text(args.body, 200000, 'Your work');
+    const submissionId = randomUUID();
+    await this.store.addSubmission({ id: submissionId, assignment_id: assignment.id, student_email: who.email, body, file_name: text(args.fileName, 300, 'File', { optional: true }) || null });
+    const graded = await gradeSubmission(this.model, { course, assignment, body, student: who.name });
+    await this.store.returnSubmission(submissionId, graded.score, graded);
+    return { submission: { id: submissionId, status: 'returned', score: graded.score, max: graded.max, feedback: graded } };
+  },
+
+  async grades(who, args) {
+    const { course } = await this.course(who, args.courseId);
+    const student = this.studentFor(who, course, args.email);
+    const [attempts, submissions, mastery, cards] = await Promise.all([
+      this.store.listAttempts(course.id, student.email), this.store.listSubmissions(course.id, student.email),
+      this.store.getMastery(course.id, student.email), this.store.listReportCards(course.id, student.email)
+    ]);
+    return { student, attempts: attempts.map(({ answers, ...a }) => a), submissions, mastery, report_cards: cards };
+  },
+
+  async 'report.card'(who, args) {
+    const { course } = await this.course(who, args.courseId);
+    const student = this.studentFor(who, course, args.email);
+    const [attempts, submissions, mastery, progress] = await Promise.all([
+      this.store.listAttempts(course.id, student.email), this.store.listSubmissions(course.id, student.email),
+      this.store.getMastery(course.id, student.email), this.store.listProgress(course.id, student.email)
+    ]);
+    const body = await reportCard(this.model, {
+      course, student: student.name, lessons: course.lessons, lessonsDone: progress.filter(p => p.status === 'done').length,
+      attempts: attempts.filter(a => a.kind !== 'check'), mastery,
+      submissions: submissions.map(s => ({ status: s.status, score: s.score, max: s.feedback?.max ?? 100 }))
+    });
+    const card = { id: randomUUID(), course_id: course.id, student_email: student.email, body };
+    await this.store.addReportCard(card);
+    return { report_card: { id: card.id, ...body } };
+  },
+
+  // -------------------------------------------------------------- stories
+  /** "Tell me a story about..." (or a classic by name), a few minutes to an hour. */
+  async 'story.start'(who, args) {
+    const prompt = text(args.prompt, 4000, 'What the story should be about');
+    const minutes = Math.min(60, Math.max(1, Math.round(Number(args.minutes) || 10)));
+    const audience = who.kind === 'child' ? 'kids' : args.audience === 'adults' ? 'adults' : 'kids';
+    const bible = await planStory(this.model, { prompt, minutes, audience, listener: text(args.listener, 80, 'Listener', { optional: true }) || null });
+    const story = {
+      id: randomUUID(), household_id: who.householdId, owner_email: who.email, title: bible.title, kind: bible.kind,
+      prompt, audience, minutes, bible, material_id: null, parts_total: bible.beats.length
+    };
+    await this.store.addStory(story);
+    return ACTIONS['story.next'].call(this, who, { storyId: story.id, part: 0 }, story);
+  },
+
+  /** Reads a book from the library aloud, chapter by chapter. */
+  async 'book.read'(who, args) {
+    const material = await this.store.getMaterial(who.householdId, id(args.bookId, 'Book'));
+    if (!material) throw new StudyError(404, 'I couldn\'t find that book.');
+    if (who.kind === 'child' && material.audience !== 'kids' && material.owner_email !== who.email) throw new StudyError(403, 'That book isn\'t one for kids.');
+    const stories = await this.store.listStories(who.householdId);
+    const existing = stories.find(s => s.kind === 'book' && s.title === material.title && s.owner_email === who.email);
+    let story = existing ? await this.store.getStory(who.householdId, existing.id) : null;
+    if (!story || story.material_id !== material.id) {
+      const index = [];
+      material.chapters.forEach((chapter, c) => passages(chapter.text, BOOK_PASSAGE_WORDS).forEach((_, p) => index.push([c, p])));
+      const words = material.chapters.reduce((n, c) => n + c.text.split(/\s+/).length, 0);
+      story = {
+        id: randomUUID(), household_id: who.householdId, owner_email: who.email, title: material.title.slice(0, 200), kind: 'book',
+        prompt: '', audience: material.audience === 'kids' ? 'kids' : 'adults', minutes: Math.min(90, Math.max(1, Math.round(words / 150))),
+        bible: { cast: [], passages: index.slice(0, 400), author: material.author }, material_id: material.id, parts_total: Math.min(400, Math.max(1, index.length))
+      };
+      await this.store.addStory(story);
+    }
+    let part = Number.isInteger(args.part) ? args.part : await this.store.getPosition(who.householdId, who.email, story.id);
+    if (Number.isInteger(args.chapter)) {
+      const at = story.bible.passages.findIndex(([c]) => c === args.chapter);
+      if (at >= 0) part = at;
+    }
+    return ACTIONS['story.next'].call(this, who, { storyId: story.id, part }, story);
+  },
+
+  /** The next part (or a given part) of a story; remembers where they are. */
+  async 'story.next'(who, args, known = null) {
+    const story = known ?? await this.storyOf(who, args.storyId);
+    let part = Number.isInteger(args.part) ? args.part : (await this.store.getPosition(who.householdId, who.email, story.id)) + 1;
+    if (part >= story.parts_total) {
+      return { story: this.storyDto(story), done: true, say: story.kind === 'book' ? 'That\'s the end of the book.' : 'The end.' };
+    }
+    part = Math.max(0, part);
+    const made = await this.ensurePart(who, story, part);
+    await this.store.setPosition(who.householdId, who.email, story.id, part);
+    this.prefetch(who, story, part + 1);
+    return { story: this.storyDto(story), part: { position: part, segments: made.segments }, has_more: part + 1 < story.parts_total };
+  },
+
+  /** A question in the middle of a story; the place is kept. */
+  async 'story.ask'(who, args) {
+    const story = await this.storyOf(who, args.storyId);
+    const upTo = await this.store.getPosition(who.householdId, who.email, story.id);
+    const parts = (await this.store.listParts(story.id)).filter(p => p.position <= upTo);
+    const answer = await answerStoryQuestion(this.model, {
+      bible: { title: story.title, audience: story.audience }, toldSoFar: parts.map(p => segmentsText(p.segments)).join('\n'),
+      question: text(args.question, 1000, 'A question'), listener: who.name
+    });
+    return { answer, story: this.storyDto(story), position: upTo };
+  },
+
+  /** A whole story as saved, for replaying or re-reading. */
+  async 'story.get'(who, args) {
+    const story = await this.storyOf(who, args.storyId);
+    const parts = await this.store.listParts(story.id);
+    return { story: this.storyDto(story), parts: parts.map(p => ({ position: p.position, segments: p.segments })),
+      position: await this.store.getPosition(who.householdId, who.email, story.id) };
+  },
+
+  async 'story.list'(who) {
+    const stories = await this.store.listStories(who.householdId);
+    return { stories: stories.filter(s => who.kind !== 'child' || s.audience === 'kids' || s.owner_email === who.email) };
+  }
+};
+
+async function applyMastery(courseId, email, results) {
+  const current = new Map((await this.store.getMastery(courseId, email)).map(m => [m.objective, m.score]));
+  const byObjective = new Map();
+  for (const r of results) {
+    const list = byObjective.get(r.objective) ?? [];
+    list.push(r.credit);
+    byObjective.set(r.objective, list);
+  }
+  for (const [objective, credits] of byObjective) {
+    let score = current.get(objective);
+    for (const c of credits) score = updateMastery(score, c);
+    current.set(objective, score);
+    await this.store.setMastery(courseId, email, objective.slice(0, 300), score);
+  }
+  return current;
+}
+
+export const STUDY_ACTIONS = Object.keys(ACTIONS);
+export { partsFor };
