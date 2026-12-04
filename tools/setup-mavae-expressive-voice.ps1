@@ -100,7 +100,7 @@ $ErrorActionPreference = 'Continue'
 if ($LASTEXITCODE -ne 0) { Write-Output 'Installing the requirements failed.'; exit 4 }
 & $venv -m pip install -q --no-deps 'chatterbox-tts @ https://github.com/resemble-ai/chatterbox/archive/ab55923c27757c90cfcc407baa57dc25a7d25217.zip' 2>&1 | Select-Object -Last 5
 if ($LASTEXITCODE -ne 0) { Write-Output 'Installing Chatterbox failed.'; exit 4 }
-& $venv -m pytest -q "$r\app\test_voice_core.py" -p no:cacheprovider 2>&1 | Select-Object -Last 1
+Push-Location "$r\app"; & $venv -m pytest -q test_voice_core.py -p no:cacheprovider --rootdir . 2>&1 | Select-Object -Last 1; Pop-Location
 & $venv -c "import torch; print('CUDA:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')"
 $ErrorActionPreference = 'Stop'
 

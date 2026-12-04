@@ -8,7 +8,9 @@ pacing (lower = slower, more deliberate, which also balances high emotion),
 `temperature` is variety from take to take."""
 from __future__ import annotations
 
+import io
 import re
+import wave
 from dataclasses import dataclass
 
 
@@ -42,6 +44,36 @@ MOODS: dict[str, Delivery] = {
     'teaching': Delivery(0.50, 0.45, 0.75, 340, 160),
 }
 DEFAULT_MOOD = 'warm'
+
+# The emotion bank: each voice is recorded once in each of these feelings by the
+# emotional (standard) model; the fast (Turbo) model then imitates the recording
+# that matches a line's mood, so it carries both the voice and the feeling.
+FAMILY_OF = {
+    'warm': 'warm', 'curious': 'warm', 'serious': 'warm', 'teaching': 'warm',
+    'gentle': 'gentle', 'calm': 'gentle', 'sleepy': 'gentle',
+    'excited': 'excited', 'angry': 'excited',
+    'playful': 'playful', 'happy': 'playful', 'proud': 'playful',
+    'sad': 'sad', 'sympathetic': 'sad',
+    'suspense': 'suspense', 'scared': 'suspense',
+}
+FAMILY_SCRIPTS = {
+    'warm': ("Come closer, and I'll tell you a story. Once upon a time, in a cozy little house at the edge of the woods, "
+             "there lived someone very curious. Do you know what they wanted most of all?", 'warm'),
+    'gentle': ("Shh, it's time to rest now. The stars are glowing softly, the wind is whispering goodnight, "
+               "and everyone is snuggled up, warm and safe. Close your eyes, little one.", 'sleepy'),
+    'excited': ("Oh wow, look at that! It's the biggest, brightest rainbow I have ever seen! "
+                "Quick, come and see, before it disappears!", 'excited'),
+    'playful': ("Guess what? The silly little puppy chased its own tail round and round and round, "
+                "until it tumbled right into a great big pile of leaves! Can you believe it?", 'playful'),
+    'sad': ("Oh, I'm so sorry. The little bird looked everywhere for its friend, but the nest was empty, "
+            "and the evening felt very quiet, and very lonely.", 'sad'),
+    'suspense': ("Wait. Did you hear that? Something was moving behind the old wooden door. "
+                 "Slowly, very slowly, it began to creak open.", 'suspense'),
+}
+
+
+def family_for(mood: str | None) -> str:
+    return FAMILY_OF.get(str(mood or '').strip().lower(), 'warm')
 
 _MAX_PHRASE = 160
 _SENTENCE = re.compile(r'[^.!?\u2026]+(?:[.!?\u2026]+["\'\u201d\u2019)\]]*|$)')
@@ -122,3 +154,23 @@ def voice_id(name: str | None) -> str | None:
     """Reference voices are files named like Kokoro voices (af_heart.wav)."""
     value = str(name or '').strip()
     return value if re.fullmatch(r'[a-z]{2}_[a-z]{2,20}', value) else None
+
+
+def clean_wav(data: bytes) -> tuple[bytes, float]:
+    """A WAV with a true length, and its seconds. Streamed WAVs (like Kokoro's) carry a
+    placeholder size in the header, so the audio is everything after the 'data' chunk header."""
+    with wave.open(io.BytesIO(data)) as w:
+        channels, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+    at = data.find(b'data')
+    if at < 0 or not rate:
+        raise ValueError('no data chunk')
+    block = channels * width
+    pcm = data[at + 8:]
+    pcm = pcm[:len(pcm) - len(pcm) % block]
+    out = io.BytesIO()
+    with wave.open(out, 'wb') as w:
+        w.setnchannels(channels)
+        w.setsampwidth(width)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return out.getvalue(), len(pcm) / float(block * rate)
