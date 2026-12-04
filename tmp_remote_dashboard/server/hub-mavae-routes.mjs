@@ -58,7 +58,26 @@ export const HUB_PAGES = [
     help: 'Cameras shows the home cameras (for the people who have access).' },
   { id: 'settings', name: 'Settings', path: '/settings', keywords: ['settings', 'admin', 'members', 'invite', 'family members', 'email settings'],
     help: 'Settings is for admins: family members, invites, email and Home Hub options.' },
+  { id: 'stories', name: "Kids' corner", path: '/mavae/stories', keywords: ['kids corner', "kids' corner", 'stories', 'story time', 'bedtime story', 'read a story', 'lessons', 'classes', 'study'],
+    help: "The Kids' corner is where I tell stories, read books aloud with a voice for each character, and teach classes with lessons and quizzes." },
 ];
+
+const STORY_CUE = /\b(?:tell|make up|telling)\b(?:\s+\w+){0,3}\s+(?:a |another |some )?(?:bedtime |short |long )?(?:story|stories|fairy tale)\b|\bread(?:ing)?\b(?:\s+\w+){0,3}\s+(?:a |another |some )(?:bedtime )?(?:story|stories|book)\b|\bstory ?time\b/i;
+const LEARN_CUE = /\b(teach (me|us|him|her|them)|tutor (me|us|him|her|them)|help (me|us|him|her|them) (learn|study)|i want to learn|make (me |us )?(a |an )?(quiz|test|class|course|syllabus|lesson plan)|plan (a |an )?(class|course|lesson|syllabus))\b/i;
+
+/** "Tell me a story" / "teach me fractions": open the Kids' corner, where stories and classes run. */
+export function studyIntent(message) {
+  const text = String(message ?? '');
+  if (STORY_CUE.test(text)) {
+    return { text: "I'd love to! I'm opening the Kids' corner: tell me what the story should be about and how long, or pick one we've already started.",
+      actions: [{ label: "Open Kids' corner", url: '/mavae/stories', open: true }], intent: 'story' };
+  }
+  if (LEARN_CUE.test(text)) {
+    return { text: "Let's learn together! I'm opening Learn in the Kids' corner: tell me the subject and level and I'll plan the class, or add a book to build it around.",
+      actions: [{ label: 'Open Learn', url: '/mavae/stories/learn', open: true }], intent: 'learn' };
+  }
+  return null;
+}
 
 // MILLITOP TV, reached from Home Hub through /go/millitop (signs you in).
 const TV = { name: 'MILLITOP TV', path: '/go/millitop' };
@@ -366,6 +385,11 @@ export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey
         log.warn?.(`Hub Mavae could not start the Drive link: ${error?.message ?? error}`);
         return res.json({ text: "I couldn't start linking your Drive just now. Please try again in a moment.", actions: [] });
       }
+    }
+    const studying = studyIntent(message);
+    if (studying) {
+      const { intent, ...reply } = studying;
+      return res.json(reply);
     }
     const direct = hubMavaeAnswer(message);
     // Answer directly when it's clearly about one page; otherwise ask the model.

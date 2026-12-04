@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { homeContext, hubMavaeAnswer, parseModelAnswer, readBridgeKey, registerHubMavaeRoutes, systemPrompt } from './hub-mavae-routes.mjs';
+import { homeContext, hubMavaeAnswer, parseModelAnswer, readBridgeKey, registerHubMavaeRoutes, studyIntent, systemPrompt } from './hub-mavae-routes.mjs';
 
 test('open requests navigate', () => {
   assert.equal(hubMavaeAnswer('open the calendar').actions[0].url, '/calendar');
@@ -145,4 +145,16 @@ test('a reply can carry its mood before or after ACTION / PAGE lines', () => {
   assert.equal(parseModelAnswer('Sure.\nACTION: {"tool":"memo.add","text":"x","who":""}\nMOOD: calm').intent.tool, 'memo.add');
   assert.equal(parseModelAnswer('Hi there.\nMOOD: furious').mood, undefined);
   assert.equal(parseModelAnswer('Hi there.\nMOOD: furious').text, 'Hi there.');
+});
+
+test('asking for a story or a lesson opens the Kids\' corner, other chat does not', () => {
+  for (const said of ['Tell me a bedtime story', 'Can you tell Avery a story about dragons?', 'read us a book', 'story time!']) {
+    assert.deepEqual(studyIntent(said)?.actions, [{ label: "Open Kids' corner", url: '/mavae/stories', open: true }], said);
+  }
+  for (const said of ['Teach me fractions', 'make a quiz on the solar system', 'help him study for his spelling test']) {
+    assert.equal(studyIntent(said)?.actions[0].url, '/mavae/stories/learn', said);
+  }
+  for (const said of ['tell me about the book club meeting', 'add milk to the shopping list', 'what is the weather', 'read my messages']) {
+    assert.equal(studyIntent(said), null, said);
+  }
 });
