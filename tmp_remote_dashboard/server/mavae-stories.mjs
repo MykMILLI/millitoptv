@@ -13,6 +13,10 @@ export const WORDS_PER_MINUTE = 150;
 export const WORDS_PER_PART = 550;
 export const MAX_MINUTES = 60;
 export const NARRATOR_VOICE = 'af_heart';
+// How a line should sound (the expressive voice knows these; see mavae-voice-expressive/voice_core.py).
+export const LINE_MOODS = ['warm', 'gentle', 'calm', 'sleepy', 'excited', 'playful', 'happy', 'curious', 'sad', 'sympathetic',
+  'scared', 'suspense', 'angry', 'proud', 'serious', 'teaching'];
+const DEFAULT_LINE_MOOD = 'warm';
 
 // Kokoro voices, grouped so a character gets a fitting one. The narrator's
 // voice is never given to a character.
@@ -113,8 +117,11 @@ export async function writePart(model, bible, index, { summarySoFar = '', previo
     (previousEnding ? `The last part ended: "${previousEnding}"\n` : '') +
     `Write part ${index + 1} of ${total}: ${bible.beats[index]}\n` +
     `About ${WORDS_PER_PART} words.${index === total - 1 ? ' This is the last part: bring the story to a warm, complete ending.' : ' End at a natural pause, not the end of the story.'}\n` +
-    `Format: every line starts with a speaker tag. Narration: "[Narrator] ...". Spoken lines: "[Name] ..." using only these names: ${names.join(', ') || 'none'}. ` +
+    `Format: every line starts with a speaker tag and how that line should sound, like "[Narrator|warm] ..." or "[Name|excited] ...". ` +
+    `Speakers: Narrator, or only these names: ${names.join(', ') || 'none'}. Feelings: ${LINE_MOODS.join(', ')}. ` +
+    `Pick the feeling that fits each line (a quiet moment is gentle, a surprise excited, a scary bit suspense) and change it as the story moves.\n` +
     `Put only the words a character says aloud after their tag (no "she said", no *actions* or stage directions; those go in narration).\n` +
+    `Write for the ear, the way a great storyteller reads aloud: mix short and long sentences, use commas and "..." where she should pause or slow down, and make dialogue sound spoken.\n` +
     `Finish with one line "SUMMARY: ..." that sums up everything that has happened so far in two sentences.`,
     { words: WORDS_PER_PART + 120, temperature: 0.85 });
   const summaryAt = text.search(SUMMARY_LINE);
@@ -141,41 +148,43 @@ export function speakable(text, max = 420) {
   return out.filter(Boolean);
 }
 
-/** "[Narrator] ..." / "[Fox] ..." lines -> segments with voices. */
+/** "[Narrator|warm] ..." / "[Fox|excited] ..." lines -> segments with voices and feelings. */
 export function parseSegments(text, cast = []) {
   const voices = new Map(cast.map(c => [c.name.toLowerCase(), c]));
   const raw = [];
   for (const line of String(text).split('\n')) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    const tagged = /^\[([^\]]{1,60})\]\s*:?\s*(.*)$/.exec(trimmed);
+    const tagged = /^\[([^\]|]{1,60})(?:\|\s*([A-Za-z]{2,20})\s*)?\]\s*:?\s*(.*)$/.exec(trimmed);
     let speaker = 'Narrator';
     let words = trimmed;
+    let mood = DEFAULT_LINE_MOOD;
     if (tagged) {
       const named = tagged[1].trim();
       const known = voices.get(named.toLowerCase()) ??
         [...voices.values()].find(c => c.name.toLowerCase().split(/\s+/)[0] === named.toLowerCase().split(/\s+/)[0]);
       speaker = /^narrat/i.test(named) || !known ? 'Narrator' : known.name;
-      words = tagged[2];
+      mood = LINE_MOODS.includes(tagged[2]?.toLowerCase()) ? tagged[2].toLowerCase() : DEFAULT_LINE_MOOD;
+      words = tagged[3];
     }
-    const add = (who, said) => {
+    const add = (who, said, feeling) => {
       said = said.replace(/[*_]{1,3}/g, '').replace(/^["\u201c]|["\u201d]$/g, '').trim();
       if (!said) return;
       const last = raw[raw.length - 1];
-      if (last && last.speaker === who) last.text += ' ' + said;
-      else raw.push({ speaker: who, text: said });
+      if (last && last.speaker === who && last.mood === feeling) last.text += ' ' + said;
+      else raw.push({ speaker: who, text: said, mood: feeling });
     };
     // "*snorts loudly*" in a character's line is an action: the narrator says it.
     for (const [i, piece] of words.split(/\*{1,2}([^*]+)\*{1,2}/).entries()) {
-      if (i % 2 === 0) add(speaker, piece);
-      else if (speaker === 'Narrator') add('Narrator', piece);
-      else add('Narrator', `${speaker} ${piece.trim().replace(/[^.!?\u2026]$/, '$&.')}`);
+      if (i % 2 === 0) add(speaker, piece, mood);
+      else if (speaker === 'Narrator') add('Narrator', piece, mood);
+      else add('Narrator', `${speaker} ${piece.trim().replace(/[^.!?\u2026]$/, '$&.')}`, mood);
     }
   }
   const segments = [];
   for (const piece of raw) {
     const voice = piece.speaker === 'Narrator' ? NARRATOR_VOICE : voices.get(piece.speaker.toLowerCase())?.voice ?? NARRATOR_VOICE;
-    for (const chunk of speakable(piece.text)) segments.push({ speaker: piece.speaker, voice, text: chunk });
+    for (const chunk of speakable(piece.text)) segments.push({ speaker: piece.speaker, voice, mood: piece.mood, text: chunk });
   }
   return segments;
 }
@@ -204,11 +213,11 @@ export function bookSegments(passage, cast = []) {
     return person;
   };
   const segments = [];
-  const push = (speaker, voice, text) => {
+  const push = (speaker, voice, text, mood = DEFAULT_LINE_MOOD) => {
     for (const chunk of speakable(text)) {
       const last = segments[segments.length - 1];
-      if (last && last.speaker === speaker && (last.text + ' ' + chunk).length <= 420) last.text += ' ' + chunk;
-      else segments.push({ speaker, voice, text: chunk });
+      if (last && last.speaker === speaker && last.mood === mood && (last.text + ' ' + chunk).length <= 420) last.text += ' ' + chunk;
+      else segments.push({ speaker, voice, mood, text: chunk });
     }
   };
   for (const paragraph of String(passage).split(/\n\s*\n/).map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean)) {
@@ -222,13 +231,25 @@ export function bookSegments(passage, cast = []) {
       const name = tailMatch?.[1] ?? tailMatch?.[2] ?? before.exec(lead)?.[1] ?? null;
       if (lead.trim()) push('Narrator', NARRATOR_VOICE, lead.trim());
       const person = name && !/^(he|she|they|i|we|it)$/i.test(name) ? voiceFor(name.replace(/^the\s+/i, '')) : null;
-      push(person ? person.name : 'Narrator', person ? person.voice : NARRATOR_VOICE, match[2].trim());
+      push(person ? person.name : 'Narrator', person ? person.voice : NARRATOR_VOICE, match[2].trim(),
+        spokenMood(match[2], tailMatch?.[0] ?? before.exec(lead)?.[0] ?? ''));
       at = match.index + match[0].length;
     }
     const rest = paragraph.slice(at).trim();
     if (rest) push('Narrator', NARRATOR_VOICE, rest);
   }
   return { segments, cast: people };
+}
+
+/** How a quoted line in a book should sound, from how the book says it was said. */
+export function spokenMood(words, tag = '') {
+  if (/\b(whispered|murmured)\b/i.test(tag)) return 'gentle';
+  if (/\b(shouted|yelled|cried|exclaimed)\b/i.test(tag)) return 'excited';
+  if (/\b(laughed|sang)\b/i.test(tag)) return 'playful';
+  const end = String(words).trim().replace(/["\u201d\u2019')\]]+$/, '');
+  if (end.endsWith('!')) return 'excited';
+  if (end.endsWith('?')) return 'curious';
+  return DEFAULT_LINE_MOOD;
 }
 
 /** Answers a question asked in the middle of a story, without moving on. */

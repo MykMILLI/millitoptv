@@ -11,11 +11,15 @@
 //   GET  /api/mavae/voice/:id.mp3   the clip (10 minutes, then gone)
 //   GET  /api/device/mavae/voice    device credential  -> {available, voice}
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 export const DEFAULT_VOICE = 'af_heart';
+// Moods the expressive voice (mavae-voice-expressive/voice_core.py) knows; stories tag every line with one.
+export const STORY_MOODS = ['warm', 'gentle', 'calm', 'sleepy', 'excited', 'playful', 'happy', 'curious', 'sad', 'sympathetic',
+  'scared', 'suspense', 'angry', 'proud', 'serious', 'teaching'];
 // How each mood changes her delivery. Kokoro has no emotion control, so mood sets the pace;
 // a voice (or blend, e.g. "af_heart+af_bella") per mood can be set with MAVAE_TTS_VOICE_<MOOD>.
-// An expressive engine can replace Kokoro later without changing callers.
+// Real emotion comes from the expressive voice on the AI server when it is set up.
 export const MOOD_PACE = { excited: 1.08, playful: 1.05, warm: 1.0, serious: 0.97, calm: 0.95, gentle: 0.93, sympathetic: 0.92 };
 export function moodVoice(mood, base, env = process.env) {
   const m = String(mood ?? '').toLowerCase();
@@ -37,6 +41,14 @@ export function speechText(raw) {
     .slice(0, MAX_TEXT);
 }
 
+/** Where the expressive voice is (AI server, set up by tools/setup-mavae-expressive-voice.ps1), if anywhere. */
+export function readExpressive({ env = process.env, read = readFileSync } = {}) {
+  const fromFile = name => { try { return read(`/run/secrets/${name}`, 'utf8').trim(); } catch { return ''; } };
+  const url = (env.MAVAE_EXPRESSIVE_TTS_URL?.trim() || fromFile('mavae_expressive_voice_url')).replace(/\/+$/, '');
+  const key = env.MAVAE_EXPRESSIVE_TTS_KEY?.trim() || fromFile('mavae_expressive_voice_key');
+  return /^https?:\/\/[^\s]+$/.test(url) && key ? { url, key } : null;
+}
+
 export class MavaeVoice {
   constructor({
     baseUrl = process.env.MAVAE_TTS_URL || 'http://mavae-voice:8880',
@@ -44,14 +56,25 @@ export class MavaeVoice {
     speed = Number(process.env.MAVAE_TTS_SPEED || 1.0),
     fetchImpl = fetch,
     now = () => Date.now(),
+    expressive = readExpressive,
+    log = console,
   } = {}) {
     this.baseUrl = String(baseUrl).replace(/\/+$/, '');
     this.voice = voice;
     this.speed = Number.isFinite(speed) && speed >= 0.7 && speed <= 1.3 ? speed : 1.0;
     this.fetch = fetchImpl;
     this.now = now;
+    this.expressiveConfig = expressive;
+    this.log = log;
     this.byText = new Map(); // sha -> {id, audio, at}
     this.byId = new Map(); // id -> entry
+  }
+
+  expressive() {
+    if (!this.expressiveCache || this.now() - this.expressiveCache.at > 60000) {
+      this.expressiveCache = { at: this.now(), value: this.expressiveConfig?.() ?? null };
+    }
+    return this.expressiveCache.value;
   }
 
   prune() {
@@ -96,10 +119,38 @@ export class MavaeVoice {
     return !known.size || known.has(name) ? name : fallback;
   }
 
-  async synthesize(rawText, { mood, voice: requested } = {}) {
+  async synthesize(rawText, { mood, voice: requested, expressive = false } = {}) {
     const text = speechText(rawText);
     if (!text) return null;
     this.prune();
+    const feeling = STORY_MOODS.includes(String(mood ?? '').toLowerCase()) ? String(mood).toLowerCase() : null;
+    const remote = expressive ? this.expressive() : null;
+    if (remote) {
+      // Her voice is cloned from the Kokoro voice she uses everywhere else, so she still sounds like Mavae.
+      const name = /^[a-z]{2}_[a-z]{2,20}$/.test(String(requested ?? '')) ? requested : /^[a-z]{2}_[a-z]{2,20}$/.test(this.voice) ? this.voice : DEFAULT_VOICE;
+      const sha = createHash('sha256').update(`expressive|${name}|${feeling ?? 'warm'}|${text}`).digest('hex');
+      const cached = this.byText.get(sha);
+      if (cached) {
+        cached.at = this.now();
+        return cached;
+      }
+      try {
+        const response = await this.fetch(`${remote.url}/v1/audio/speech`, {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(120000),
+          headers: { 'Content-Type': 'application/json', 'x-voice-key': remote.key },
+          body: JSON.stringify({ input: text, voice: name, mood: feeling ?? 'warm', response_format: 'mp3' }),
+        });
+        if (!response.ok) throw new Error(`Expressive voice answered ${response.status}`);
+        const audio = Buffer.from(await response.arrayBuffer());
+        if (!audio.length || audio.length > 8 * 1024 * 1024) throw new Error('Expressive clip was empty or too large');
+        return this.remember(sha, audio);
+      } catch (error) {
+        // Her everyday voice is still hers: fall back to it rather than go quiet.
+        this.log.warn?.(`Mavae's expressive voice unavailable, using her usual voice: ${error?.message ?? error}`);
+      }
+    }
     const moodChoice = moodVoice(mood, this.voice);
     const pace = moodChoice.pace;
     const voice = requested ? await this.pick(requested, moodChoice.voice) : moodChoice.voice;
@@ -120,6 +171,10 @@ export class MavaeVoice {
     if (!response.ok) throw new Error(`Voice server answered ${response.status}`);
     const audio = Buffer.from(await response.arrayBuffer());
     if (!audio.length || audio.length > 8 * 1024 * 1024) throw new Error('Voice clip was empty or too large');
+    return this.remember(sha, audio);
+  }
+
+  remember(sha, audio) {
     const entry = { id: randomBytes(18).toString('base64url'), audio, at: this.now() };
     this.byText.set(sha, entry);
     this.byId.set(entry.id, entry);
@@ -173,7 +228,9 @@ export function registerMavaeVoiceRoutes(app, { pool, limiter, bridgeKey, voice 
     try {
       return await voice.synthesize(req.body?.text, {
         mood: typeof req.body?.mood === 'string' ? req.body.mood : undefined,
-        voice: typeof req.body?.voice === 'string' ? req.body.voice : undefined
+        voice: typeof req.body?.voice === 'string' ? req.body.voice : undefined,
+        // Stories and lessons ask for her expressive voice; chat replies stay quick.
+        expressive: req.body?.style === 'story'
       });
     } catch (error) {
       log.warn?.(`Mavae voice unavailable: ${error?.message ?? error}`);

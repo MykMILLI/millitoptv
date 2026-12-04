@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { MavaeVoice, registerMavaeVoiceRoutes, speechText } from './mavae-voice.mjs';
+import { MavaeVoice, readExpressive, registerMavaeVoiceRoutes, speechText } from './mavae-voice.mjs';
 
 test('speech text drops emoji, markdown and links', () => {
   assert.equal(speechText('Yay! ⭐ **Avery** got a star 🎉 https://x.y/z'), 'Yay! Avery got a star the link');
@@ -111,4 +111,30 @@ test('story characters can speak in their own voice, if the voice server has it'
   await v.synthesize('Hello, moon!', { voice: 'zz_unknown' });
   await v.synthesize('Hello, moon!', { voice: 'af_heart; rm -rf' });
   assert.deepEqual(bodies.map(b => b.voice), ['am_puck', 'af_heart']);
+});
+
+test('story lines use her expressive voice with the line\'s mood; chat stays on her usual voice', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => { calls.push({ url, headers: init.headers, body: JSON.parse(init.body) }); return new Response(Buffer.alloc(3000)); };
+  const v = new MavaeVoice({ baseUrl: 'http://tts', voice: 'af_heart', fetchImpl, expressive: () => ({ url: 'http://gpu:8795', key: 'k' }) });
+  await v.synthesize('"Did you see that?" he gasped!', { mood: 'excited', voice: 'am_puck', expressive: true });
+  assert.equal(calls[0].url, 'http://gpu:8795/v1/audio/speech');
+  assert.equal(calls[0].headers['x-voice-key'], 'k');
+  assert.deepEqual(calls[0].body, { input: '"Did you see that?" he gasped!', voice: 'am_puck', mood: 'excited', response_format: 'mp3' });
+  await v.synthesize('Once upon a time.', { mood: 'nonsense', expressive: true });
+  assert.equal(calls[1].body.voice, 'af_heart');
+  assert.equal(calls[1].body.mood, 'warm');
+  await v.synthesize('Sure, added milk.', {});
+  assert.equal(calls[2].url, 'http://tts/v1/audio/speech');
+});
+
+test('if the expressive voice is down she still reads in her usual voice, never another', async () => {
+  const urls = [];
+  const fetchImpl = async url => { urls.push(url); if (url.startsWith('http://gpu')) throw new Error('down'); return new Response(Buffer.alloc(3000)); };
+  const v = new MavaeVoice({ baseUrl: 'http://tts', fetchImpl, expressive: () => ({ url: 'http://gpu:8795', key: 'k' }), log: {} });
+  const clip = await v.synthesize('The end.', { mood: 'gentle', expressive: true });
+  assert.ok(clip.audio.length);
+  assert.deepEqual(urls, ['http://gpu:8795/v1/audio/speech', 'http://tts/v1/audio/speech']);
+  assert.equal(readExpressive({ env: { MAVAE_EXPRESSIVE_TTS_URL: 'http://gpu:8795/', MAVAE_EXPRESSIVE_TTS_KEY: 'k' } }).url, 'http://gpu:8795');
+  assert.equal(readExpressive({ env: {}, read: () => { throw new Error('none'); } }), null);
 });

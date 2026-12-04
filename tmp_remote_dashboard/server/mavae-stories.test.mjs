@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scriptedModel } from './mavae-study-model.mjs';
 import {
-  NARRATOR_VOICE, answerStoryQuestion, bookSegments, castVoices, parseSegments, partsFor, planStory, speakable, writePart
+  NARRATOR_VOICE, answerStoryQuestion, bookSegments, castVoices, parseSegments, partsFor, planStory, speakable, spokenMood, writePart
 } from './mavae-stories.mjs';
 
 test('story length decides how many parts she writes (a few minutes to about an hour)', () => {
@@ -50,9 +50,11 @@ test('a modern copyrighted book becomes an original story in its spirit', async 
 test('a written part becomes voiced segments plus a running summary', async () => {
   const cast = castVoices([{ name: 'Pip', voice_type: 'girl' }]);
   const bible = { title: 'T', setting: 's', audience: 'kids', cast, beats: ['a', 'b'] };
-  const model = scriptedModel(['[Narrator] The night was soft.\n[Pip] "Hello, moon!"\n[Pip] It glows.\n[Stranger] Who goes there?\nSUMMARY: Pip greets the moon.']);
+  const model = scriptedModel(['[Narrator|gentle] The night was soft.\n[Pip|excited] "Hello, moon!"\n[Pip|excited] It glows.\n[Stranger] Who goes there?\nSUMMARY: Pip greets the moon.']);
   const part = await writePart(model, bible, 0);
   assert.deepEqual(part.segments.map(s => s.speaker), ['Narrator', 'Pip', 'Narrator']);
+  assert.deepEqual(part.segments.map(s => s.mood), ['gentle', 'excited', 'warm']);
+  assert.match(model.calls[0].prompt, /\[Name\|excited\]/);
   assert.equal(part.segments[1].text, 'Hello, moon! It glows.');
   assert.equal(part.segments[1].voice, cast[0].voice);
   assert.equal(part.segments[0].voice, NARRATOR_VOICE);
@@ -92,4 +94,13 @@ test('a question mid-story is answered from what was told, without moving on', a
   assert.match(model.calls[0].prompt, /Pip found a lantern\./);
   assert.match(model.calls[0].prompt, /without spoiling/);
   assert.deepEqual(parseSegments('', []), []);
+});
+
+test('a book\'s own words decide how a line is said', () => {
+  assert.equal(spokenMood('Come here, little one', 'whispered Mother'), 'gentle');
+  assert.equal(spokenMood('Run!'), 'excited');
+  assert.equal(spokenMood('Where are you going?\u201d'), 'curious');
+  assert.equal(spokenMood('It is time for bed.'), 'warm');
+  const { segments } = bookSegments('"Wake up!" shouted Peter. The sun was up.');
+  assert.deepEqual(segments.map(s => [s.speaker, s.mood]), [['Peter', 'excited'], ['Narrator', 'warm']]);
 });
