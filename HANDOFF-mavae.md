@@ -325,8 +325,8 @@ Navidrome history). Release process: `.\ship.cmd` (see `tools/README-release.md`
   `MavaeStoryPlayerScreen` (text + voices, pause/ask/continue).
 
 ### 8.4 Checklist (tick as you go; newest status at the bottom)
-- [ ] P0a Movies & Series: "Play from" chips under the Play button (TV app)
-- [ ] P0b Bigger chat + raised caps: Hub panel, Mavae app, `mavae.py`, `hub-mavae-routes.mjs`, TV app, `ai-routes.mjs`
+- [x] P0a Movies & Series: "Play from" chips under the Play button (TV app)
+- [x] P0b Bigger chat + raised caps: Hub panel, Mavae app, `mavae.py`, `hub-mavae-routes.mjs`, TV app, `ai-routes.mjs`
 - [ ] P1a `mavae-study-schema.sql` + verify script + deploy wiring
 - [ ] P1b `mavae-books.mjs` (EPUB + PDF ingest) + tests
 - [ ] P1c `mavae-stories.mjs` (bible, parts, voices, replay, read-a-book) + tests
@@ -344,3 +344,7 @@ Navidrome history). Release process: `.\ship.cmd` (see `tools/README-release.md`
 
 Status log:
 - Dec 4: plan written (this section). Starting P0a.
+- Dec 4: P0a+P0b done. MILLITOP `594c1b6` (TV app + dashboard: 12,000 chars/message, 40,000/conversation, 256 KB body limit on `/api/hub/mavae` and `/api/device/ai`, `contextWindow()` in `ai-provider.mjs` picks 16k context for long chats). Home Hub `21ec9ff` pushed to both branches (textarea, Bigger chat button, caps 12,000/4,000, `tests/test_mavae_long_messages.py`).
+  - **Hub NOT deployed yet:** `deploy-225.ps1` ships the working tree, and the Hub clone has someone else's uncommitted work (login lands on `/mavae`, house-bridge errors, mavae_app changes). 3 tests in `tests/test_mavae_home_actions.py` already fail with that work (agenda/meeting to-dos), not caused by this task. Ask the owner whether that work is ready before deploying the Hub.
+  - MILLITOP dashboard part goes live with the next web deploy (P1f). TV app part ships with the next paired release (P4b).
+  - Gotcha: piping non-ASCII text from PowerShell into `python -` turns it into '?'. Use the edit tool or a script file for anything with ·, …, emoji.
