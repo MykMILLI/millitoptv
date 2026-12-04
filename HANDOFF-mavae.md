@@ -328,9 +328,9 @@ Navidrome history). Release process: `.\ship.cmd` (see `tools/README-release.md`
 - [x] P0a Movies & Series: "Play from" chips under the Play button (TV app)
 - [x] P0b Bigger chat + raised caps: Hub panel, Mavae app, `mavae.py`, `hub-mavae-routes.mjs`, TV app, `ai-routes.mjs`
 - [ ] P1a `mavae-study-schema.sql` + verify script + deploy wiring
-- [ ] P1b `mavae-books.mjs` (EPUB + PDF ingest) + tests
-- [ ] P1c `mavae-stories.mjs` (bible, parts, voices, replay, read-a-book) + tests
-- [ ] P1d `mavae-teacher.mjs` (course, lessons, quizzes, tutoring, grading, mastery, report cards) + tests
+- [x] P1b `mavae-books.mjs` (EPUB + PDF ingest) + tests
+- [x] P1c `mavae-stories.mjs` (bible, parts, voices, replay, read-a-book) + tests
+- [x] P1d `mavae-teacher.mjs` (course, lessons, quizzes, tutoring, grading, mastery, report cards) + tests
 - [ ] P1e `mavae-study-routes.mjs` (device, hub, drive, uploads) + tests; voice per character in `mavae-voice.mjs`; persona paragraph
 - [ ] P1f Deploy dashboard (web deploy) and apply schema
 - [ ] P2a Home Hub study proxy routes + tests
@@ -348,3 +348,4 @@ Status log:
   - **Hub NOT deployed yet:** `deploy-225.ps1` ships the working tree, and the Hub clone has someone else's uncommitted work (login lands on `/mavae`, house-bridge errors, mavae_app changes). 3 tests in `tests/test_mavae_home_actions.py` already fail with that work (agenda/meeting to-dos), not caused by this task. Ask the owner whether that work is ready before deploying the Hub.
   - MILLITOP dashboard part goes live with the next web deploy (P1f). TV app part ships with the next paired release (P4b).
   - Gotcha: piping non-ASCII text from PowerShell into `python -` turns it into '?'. Use the edit tool or a script file for anything with ·, …, emoji.
+- Dec 4: P1a schema written (`mavae-study-schema.sql` + verify script; not applied yet, goes with P1f). P1b `mavae-books.mjs` (pdfjs-dist 6.5.438 added to package.json; the host keeps its own package.json, so install-web-app.sh must `npm install` it like the watch-party installer did nodemailer). P1c `mavae-stories.mjs`, P1d `mavae-teacher.mjs`, shared `mavae-study-model.mjs` (Ollama JSON with schema check + retry; `scriptedModel` for tests). All unit-tested. Next: P1e service + routes.
