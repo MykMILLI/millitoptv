@@ -293,3 +293,37 @@ export async function askPerplexitySports(query, {
   const summary = String(parsed?.summary ?? normalized.answer).trim().slice(0, 4000);
   return {summary, events, sources: normalized.sources};
 }
+
+/**
+ * Keeps Mavae's model loaded on the AI server: checks every few minutes and loads it (with the
+ * shared context size) if Ollama restarted or something unloaded it, so nobody waits ~10 s.
+ */
+export function keepModelWarm({
+  baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
+  model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b',
+  fetchImpl = fetch,
+  everyMs = 4 * 60 * 1000,
+  log = console,
+} = {}) {
+  if (!baseUrl) return null;
+  const base = new URL(baseUrl);
+  const check = async () => {
+    try {
+      const ps = await (await fetchImpl(new URL('/api/ps', base).href, { signal: AbortSignal.timeout(5000) })).json();
+      if ((ps?.models ?? []).some(m => m?.name === model || m?.model === model)) return 'warm';
+      await fetchImpl(new URL('/api/generate', base).href, {
+        method: 'POST', signal: AbortSignal.timeout(120000), headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, prompt: '', keep_alive: KEEP_ALIVE, options: { num_ctx: NUM_CTX } }),
+      });
+      log.info?.(`Mavae's model loaded on the AI server (${model}, ${NUM_CTX} context).`);
+      return 'loaded';
+    } catch (error) {
+      log.warn?.(`Could not check Mavae's model: ${error?.message ?? error}`);
+      return 'error';
+    }
+  };
+  check();
+  const timer = setInterval(check, everyMs);
+  timer.unref?.();
+  return { check, stop: () => clearInterval(timer) };
+}

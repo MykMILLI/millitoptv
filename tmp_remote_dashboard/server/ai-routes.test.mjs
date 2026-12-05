@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { registerAiRoutes, validateMessages } from './ai-routes.mjs';
-import { askPerplexity, normalizeReply } from './ai-provider.mjs';
+import { askPerplexity, keepModelWarm, NUM_CTX, normalizeReply } from './ai-provider.mjs';
 
 const token = `mtv_${'a'.repeat(43)}`;
 const body = { messages: [{ role: 'user', text: 'Find nature documentaries' }] };
@@ -401,4 +401,22 @@ test('TV Drive route is off when Drive is not set up', async () => {
     const r = await fetch(`http://127.0.0.1:${server.address().port}/api/device/mavae/drive`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer mtv_' + 'a'.repeat(43) }, body: JSON.stringify({ profileId: 1, tool: 'drive.play', arguments: {} }) });
     assert.equal(r.status, 503);
   } finally { server.close(); }
+});
+
+test('Mavae\'s model is loaded once with the shared context size and left loaded', async () => {
+  const calls = [];
+  let loaded = false;
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
+    if (String(url).endsWith('/api/ps')) return Response.json({ models: loaded ? [{ name: 'qwen3:8b' }] : [] });
+    loaded = true;
+    return Response.json({ done: true });
+  };
+  const warm = keepModelWarm({ baseUrl: 'http://ai.local:11434', model: 'qwen3:8b', fetchImpl, everyMs: 1e9, log: {} });
+  warm.stop();
+  assert.equal(await warm.check(), 'loaded');
+  assert.equal(await warm.check(), 'warm');
+  const load = calls.find(c => c.url.endsWith('/api/generate'));
+  assert.equal(load.body.keep_alive, -1);
+  assert.equal(load.body.options.num_ctx, NUM_CTX);
 });

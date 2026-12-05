@@ -23,6 +23,7 @@ import { registerAccountRoutes, serviceRoleKey } from './account-routes.mjs';
 import { registerPlaybackDiagnosticsRoutes } from './playback-diagnostics-routes.mjs';
 import { readBridgeKey, registerHubMavaeRoutes, sameKey as mavaeSameKey } from './hub-mavae-routes.mjs';
 import { MavaeVoice, registerMavaeVoiceRoutes } from './mavae-voice.mjs';
+import { keepModelWarm } from './ai-provider.mjs';
 import { DriveClient, DriveLinkStore, DrivePairings, DriveSealer, createDriveTools } from './mavae-drive.mjs';
 import { LessonNotifier, LessonStore, registerMavaeLessonRoutes } from './mavae-lessons.mjs';
 import { registerHomeAssistantRoutes } from './home-assistant.mjs';
@@ -592,6 +593,7 @@ app.use((error, req, res, next) => {
   }
 });
 
+if (process.env.MILLITOP_AI_ENABLED === 'true') keepModelWarm();
 const server = app.listen(3000, '0.0.0.0', () => {
   console.log('Millitop TV Dashboard listening on port 3000.');
 });
