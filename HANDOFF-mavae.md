@@ -410,11 +410,17 @@ Design (dashboard `tmp_remote_dashboard/server`):
 - S7 tests, deploy dashboard, Drive, Hub (targeted from feaf6f6); TV app changes ship in the next paired release (ask owner).
 
 Checklist:
-- [ ] S1 Ohio standards catalog (core four)
+- [x] S1 Ohio standards catalog (core four)
 - [x] S2 framework + ask
 - [x] S3 scope sizing
 - [x] S4 multi-step generation + background plan queue
 - [x] S5 sources + validation
-- [ ] S6 UIs (Drive, Hub, TV)
-- [ ] S7 tests + deploys
+- [x] S6 UIs (Drive, Hub, TV)
+- [x] S7 tests + deploys (TV part ships with the next paired release)
 - S2-S5 engine committed (NOT deployed - UIs must handle new replies first): server/mavae-curriculum.mjs (frameworkFor/FRAMEWORK_QUESTION, bookSpans/unitsOfSpans/collegeLessons sizing, planFrame A, planUnit B, writeLessonPlan C + normalizePlan, lessonPlanText, frameworkText), server/ohio-standards.mjs (OhioStandards catalog loader reading server/data/ohio-standards/*.json - EMPTY until S1; gradeOf/subjectOf; OHIO_DIPLOMA). StudyService: queueBuild/build/resumeBuilds (background, one at a time), ensurePlan, lessonSources (B1 book span, O1 standards doc, W1..W4 web), research(); actions course.create (may return {ask:'framework', options}), course.get (+build {state, lessons_planned, lessons_written, plans_ready}, lessons[].standards/has_plan), course.rebuild, lesson.plan ({preparing:true, retry_after} until written, then plan + plan_text); lesson.start returns {preparing:true} until the plan exists (Cloudflare cuts browser->Drive requests at 100 s). Stores: addLessons, setLessonPlan, updateSyllabus, listBuilding; setLessonContent now merges. Drive study.go: lesson.plan + course.rebuild actions, saves Lesson plans/NN Title.md (uncommitted in C:\clones\drive). Tests: mavae-curriculum.test.mjs. Next: S1 data (research agent running), S6 UIs (Drive Study.vue, Hub Learn, TV), S7 deploy.
+- Dec 5 (early): Section 10 done and deployed (dashboard, Drive fd85aff+251f16e, Hub 00ec824 + planning-stage commit, targeted with backups /root/homehub-backups/learn-*). Details:
+  - S1 catalog: `tools/build-ohio-standards.py` (needs `pip install openpyxl pdfplumber`; cache .ohio-standards-cache/ is git-excluded) extracts from official DEW files into server/data/ohio-standards/{math,ela,science,social}.json: Math 2017 Excel (387, HS course grid -> courses[]; modeling flag), ELA 2026 Excel (572), Science 2018 PDF (189: K-8 statements + HS course topics), Social Studies K-8 2026 + HS 2018 PDFs (287; no official codes -> SS.<grade>.<n> / SS.<AH|AG|MWH|WG|CWI|EFL>.<n>, documented in the JSON note). Bonus subjects (financial literacy, arts, health, PE, CS, world languages) NOT catalogued yet - lessons say "none catalogued"; financial literacy uses Social Studies EFL for HS.
+  - course.create now returns at once (build.state 'planning'); the background builder runs planSyllabus (A), units (B), plans (C); resumes after restarts (verified live). Clients send args.v=2 to get {ask:'framework'} and {preparing:true}; older TV builds (<=80) get a professional course and blocking waits.
+  - Book sizing: bookSpans(chapters, level, subjectKey) - units follow chapter/part/project/appendix headings, ~2,500 words/lesson for adults (x0.5 for cs/math/science), front/back matter skipped. Python book -> 19 lessons in 10 units; professional contact hours = lessons x 60 min.
+  - Live E2E (Python book, professional): create 139 ms, syllabus ~15 s, 19 lessons ~75 s, each full plan ~45-60 s, all 7 parts, citations [B1] to the book. That course (db662fde-...) was left for the owner; earlier test courses archived (status 'archived').
+  - TV app changes (framework dialog, build progress, Lesson plan screen, waits) are committed but NOT released: they ship with the next paired release (.\ship.cmd).
