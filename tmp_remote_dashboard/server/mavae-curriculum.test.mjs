@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scriptedModel } from './mavae-study-model.mjs';
 import { MemoryStudyStore, StudyService } from './mavae-study.mjs';
-import { bookSpans, collegeLessons, frameworkFor, normalizePlan } from './mavae-curriculum.mjs';
+import { bookSpans, collegeLessons, frameworkFor, normalizePlan, planUnit } from './mavae-curriculum.mjs';
 import { OhioStandards, gradeOf, subjectOf } from './ohio-standards.mjs';
 
 const HOUSE = '11111111-1111-4111-8111-111111111111';
@@ -149,4 +149,10 @@ test('the shipped Ohio catalog has the official codes and wording for each core 
   assert.ok(algebra1.length > 30 && algebra1.every(s => s.courses.includes('Algebra 1')));
   assert.ok(ohio.standardsFor('social', gradeOf('10th grade', 'American History')).every(s => s.code.startsWith('SS.AH.')));
   for (const subject of ['math', 'ela', 'science', 'social']) assert.match(ohio.source(subject).url, /^https:\/\/education\.ohio\.gov\//);
+});
+
+test('the model\'s own lesson numbering is dropped from titles (the course numbers them)', async () => {
+  const m = scriptedModel(() => ({ unit_title: 'Data types', lessons: [{ title: 'Lesson 2.1: Lists and Tuples', objectives: ['Use a list', 'Use a tuple'] }, { title: 'Unit 3 - Lesson 1: Dictionaries', objectives: ['Use a dict', 'Loop over it'] }] }));
+  const unit = await planUnit(m, { course: { title: 'Python', level: 'adult learner', description: '' }, framework: 'professional', unit: { title: 'Unit 4' }, count: 2 });
+  assert.deepEqual(unit.lessons.map(l => l.title), ['Lists and Tuples', 'Dictionaries']);
 });

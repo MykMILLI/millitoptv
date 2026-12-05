@@ -307,7 +307,7 @@ export async function planUnit(model, { course, framework, unit, count, standard
     (previous.length ? `\nLessons before this unit: ${previous.slice(-6).join('; ')}.` : '') +
     (standards.length ? `\nStandards for this unit (cite only these codes):\n${standardsList(standards, 40)}` : '') +
     book +
-    `\nWrite exactly ${count} lessons for this unit, in order. Each lesson: a specific title and 2 to 4 measurable objectives ("Students will be able to..." with an observable verb)` +
+    `\nWrite exactly ${count} lessons for this unit, in order. Each lesson: a specific title (no "Lesson 1:" numbering) and 2 to 4 measurable objectives ("Students will be able to..." with an observable verb)` +
     (standards.length ? ', and the standard code(s) it teaches.' : '.') +
     ` Give the unit a clear title. ${HONESTY}`,
     unitSchema(count, standards),
@@ -315,7 +315,8 @@ export async function planUnit(model, { course, framework, unit, count, standard
   return {
     title: String(made.unit_title || unit.title).trim().slice(0, 200),
     lessons: made.lessons.slice(0, count).map(l => ({
-      title: String(l.title).trim().slice(0, 200),
+      // The course numbers its lessons; the model's own "Lesson 2.1:" prefixes would clash.
+      title: String(l.title).trim().replace(/^(?:(?:lesson|unit|week|day|session)\s*[\divxlc]+(?:\.\d+)*\s*[:.\-\u2013\u2014]\s*)+/i, '').slice(0, 200),
       objectives: (l.objectives ?? []).map(o => String(o).trim().slice(0, 300)).filter(Boolean).slice(0, 5),
       standards: Array.isArray(l.standards) ? l.standards : []
     }))
