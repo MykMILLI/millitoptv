@@ -759,8 +759,11 @@ const clock = (date, tz) => date.toLocaleTimeString('en-US', { hour: 'numeric', 
 
 /** How Mavae opens class: she knows when it was meant to start. */
 export function classGreeting({ who, lesson, slides, schedule, slot, now, resumed, attendance }) {
-  const name = String(who.name || '').split(' ')[0] || 'there';
-  const intro = `Today is lesson ${lesson.position + 1}: ${lesson.title}. We'll take about ${slides.minutes} minutes.`;
+  // Drive sends the email's first part ("mykal.mills"): greet them as "Mykal".
+  const first = String(who.name || '').split(/[\s._@-]+/).find(Boolean) ?? '';
+  const name = first ? first[0].toUpperCase() + first.slice(1) : 'there';
+  const title = String(lesson.title).trim();
+  const intro = `Today is lesson ${lesson.position + 1}: ${title}${/[.?!]$/.test(title) ? '' : '.'} We'll take about ${slides.minutes} minutes.`;
   if (resumed) return `Welcome back, ${name}! Let's pick up right where we left off. ${intro}`;
   if (!slot) return `Hi ${name}, welcome to class! ${intro}`;
   const late = Math.round((now - slot) / 60000);
@@ -992,6 +995,11 @@ const ACTIONS = {
       await this.store.addSession(session);
     }
     if (!(await this.store.getProgress(lesson.id, who.email))) await this.store.setProgress(lesson.id, who.email, { status: 'started', pace: 'steady', questions: 0 });
+    // While this class runs, she gets the next lesson's whiteboard ready so it starts straight away.
+    const following = course.lessons.find(l => l.position === lesson.position + 1);
+    if (following && !following.content?.slides) {
+      inBackground(() => this.ensureSlides(course, following)).catch(error => this.log.warn?.(`Slides failed (${following.id}): ${error?.message ?? error}`));
+    }
     return {
       session: { id: session.id, scheduled_for: session.scheduled_for, late_minutes: session.late_minutes, attendance, resumed, started_at: session.started_at },
       greeting: classGreeting({ who, lesson, slides, schedule, slot: session.scheduled_for ? new Date(session.scheduled_for) : null, now, resumed, attendance }),

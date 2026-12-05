@@ -489,10 +489,11 @@ export async function writeSlides(model, { course, lesson, plan, technical = fal
     (technical
       ? 'Include at least one worked example and at least one hands-on lab. A lab gives clear instructions, "starter" code the student completes (Python 3, standard library only, no input() calls, no files or network), what correct output looks like ("expected"), and 2 or 3 hints from gentle to specific.\n'
       : 'Include at least one worked example and one hands-on practice activity (kind lab: instructions the student answers in writing, expected = what a good answer includes, and hints).\n') +
-    'Add a quick check slide (one question and its answer) after each new idea. End with a summary slide. Then write the exit ticket: 3 to 5 questions on the objectives ' +
+    'Every lab slide MUST have its "lab" object. Add a quick check slide after each new idea: put the question in check.question and its answer in check.answer; ' +
+    'on a check slide the board shows only the question and you only ask it (never write or say the answer: the student answers first). End with a summary slide. Then write the exit ticket: 3 to 5 questions on the objectives ' +
     '(type "choice" with the answer exactly one of the choices, "truefalse", or "short" with a model answer), each tied to one objective. ' + HONESTY,
     slidesSchema(technical), { words: 2600, temperature: 0.4 });
-  const raw = (made.slides ?? []).filter(s => String(s.title ?? '').trim() || String(s.board ?? '').trim()).slice(0, 18);
+  const raw = (made.slides ?? []).filter(s => String(s.title ?? '').trim() || String(s.board ?? '').trim()).slice(0, 18).map(s => repairSlide(s, technical));
   const total = raw.reduce((n, s) => n + Math.max(1, Number(s.minutes) || 1), 0) || 1;
   const slides = raw.map((s, i) => {
     const kind = SLIDE_KINDS.includes(s.kind) ? s.kind : 'teach';
@@ -510,6 +511,24 @@ export async function writeSlides(model, { course, lesson, plan, technical = fal
     return slide;
   });
   return { slides, exit_ticket: normalizeQuestions(made.exit_ticket, lesson.objectives), minutes, technical };
+}
+
+/**
+ * Models sometimes put a quick check's answer on the board ("Q: ... A: ...") and say it aloud, or leave
+ * a lab without its details. Checks become real questions (answer kept back); labs get their details.
+ */
+function repairSlide(s, technical) {
+  if (s.kind === 'check' && !(s.check?.question && s.check?.answer)) {
+    const board = String(s.board ?? '');
+    const m = board.match(/Q[:.)]\s*([\s\S]+?)\s*\n?\s*A[:.)]\s*([\s\S]+)/i);
+    if (!m) return { ...s, kind: 'teach' };
+    const question = m[1].trim();
+    return { ...s, board: `Q: ${question}`, say: `Quick check: ${question} Take a moment, then tell me your answer.`, check: { question, answer: m[2].trim() } };
+  }
+  if (s.kind === 'lab' && !s.lab?.instructions) {
+    return { ...s, lab: { instructions: String(s.board ?? s.say ?? '').trim(), starter: technical ? '# Your code here\n' : '', expected: '', hints: [] } };
+  }
+  return s;
 }
 
 /** A slide as the student sees it before answering (no answers or expected results). */
