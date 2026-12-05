@@ -411,9 +411,10 @@ Design (dashboard `tmp_remote_dashboard/server`):
 
 Checklist:
 - [ ] S1 Ohio standards catalog (core four)
-- [ ] S2 framework + ask
-- [ ] S3 scope sizing
-- [ ] S4 multi-step generation + background plan queue
-- [ ] S5 sources + validation
+- [x] S2 framework + ask
+- [x] S3 scope sizing
+- [x] S4 multi-step generation + background plan queue
+- [x] S5 sources + validation
 - [ ] S6 UIs (Drive, Hub, TV)
 - [ ] S7 tests + deploys
+- S2-S5 engine committed (NOT deployed - UIs must handle new replies first): server/mavae-curriculum.mjs (frameworkFor/FRAMEWORK_QUESTION, bookSpans/unitsOfSpans/collegeLessons sizing, planFrame A, planUnit B, writeLessonPlan C + normalizePlan, lessonPlanText, frameworkText), server/ohio-standards.mjs (OhioStandards catalog loader reading server/data/ohio-standards/*.json - EMPTY until S1; gradeOf/subjectOf; OHIO_DIPLOMA). StudyService: queueBuild/build/resumeBuilds (background, one at a time), ensurePlan, lessonSources (B1 book span, O1 standards doc, W1..W4 web), research(); actions course.create (may return {ask:'framework', options}), course.get (+build {state, lessons_planned, lessons_written, plans_ready}, lessons[].standards/has_plan), course.rebuild, lesson.plan ({preparing:true, retry_after} until written, then plan + plan_text); lesson.start returns {preparing:true} until the plan exists (Cloudflare cuts browser->Drive requests at 100 s). Stores: addLessons, setLessonPlan, updateSyllabus, listBuilding; setLessonContent now merges. Drive study.go: lesson.plan + course.rebuild actions, saves Lesson plans/NN Title.md (uncommitted in C:\clones\drive). Tests: mavae-curriculum.test.mjs. Next: S1 data (research agent running), S6 UIs (Drive Study.vue, Hub Learn, TV), S7 deploy.

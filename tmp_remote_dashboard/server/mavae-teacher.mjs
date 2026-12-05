@@ -109,17 +109,20 @@ export async function planCourse(model, { subject, level, goals = '', weeks = 6,
 }
 
 /** The syllabus as readable text (for the Study page and the Drive copy). */
-export function syllabusText(course, { studentNames = [] } = {}) {
-  const lines = [`# ${course.title}`, '', `Level: ${course.level}. About ${course.weeks} weeks.`, '', course.description, ''];
-  if (course.goals?.length) lines.push('## Course goals', ...course.goals.map(g => `- ${g}`), '');
+export function syllabusText(course, { studentNames = [], frameworkLines = [] } = {}) {
+  const lines = [`# ${course.title}`, '', `Level: ${course.level}. About ${course.weeks} weeks${course.minutes ? `, ${course.minutes}-minute lessons` : ''}.`, '', course.description, ''];
+  lines.push(...frameworkLines);
+  if (course.goals?.length) lines.push(course.framework ? '## Learning outcomes' : '## Course goals', ...course.goals.map(g => `- ${g}`), '');
+  if (course.assessment_plan) lines.push('## Assessment', course.assessment_plan, '');
   lines.push('## Lessons');
   for (const unit of course.units) {
     lines.push('', `### ${unit.title}`);
     for (const lesson of unit.lessons) {
-      lines.push(`${lesson.position + 1}. ${lesson.title}`, ...lesson.objectives.map(o => `   - ${o}`));
+      lines.push(`${lesson.position + 1}. ${lesson.title}${lesson.standards?.length ? ` (${lesson.standards.join(', ')})` : ''}`, ...lesson.objectives.map(o => `   - ${o}`));
     }
   }
   lines.push('', '## Grading', ...course.grading.map(g => `- ${g.part}: ${g.percent}%`));
+  if (course.sources?.length) lines.push('', '## Sources', ...course.sources.map(s => `- [${s.id}] ${s.title}${s.url ? ` <${s.url}>` : ''}`));
   if (studentNames.length) lines.push('', `Students: ${studentNames.join(', ')}`);
   lines.push('', 'Teacher: Mavae');
   return lines.join('\n');
@@ -160,18 +163,26 @@ const PACE = {
 };
 
 /** Writes a lesson for one student, at their pace. */
-export async function teachLesson(model, { course, lesson, excerpt = '', pace = 'steady', student = null, weakSpots = [] }) {
+export async function teachLesson(model, { course, lesson, excerpt = '', pace = 'steady', student = null, weakSpots = [], plan = null }) {
+  const fromPlan = plan
+    ? `Teach from your lesson plan.\n` +
+      (plan.standards?.length ? `Standards: ${plan.standards.map(s => s.code).join(', ')}.\n` : '') +
+      `Teaching notes:\n"""\n${String(plan.teaching_notes).slice(0, 6000)}\n"""\n` +
+      (plan.sources?.length ? `Sources (cite like [B1] where you use them): ${plan.sources.map(s => `[${s.id}] ${s.cite ?? s.title}`).join('; ')}.\n` : '')
+    : '';
   const content = await model.json(TEACHER,
     `Course: "${course.title}" (${course.level}). Lesson ${lesson.position + 1}: "${lesson.title}".\n` +
     `Objectives: ${lesson.objectives.join('; ')}.\n` +
     (student ? `Student: ${student}.\n` : '') +
     `${PACE[pace] ?? PACE.steady}` +
     (weakSpots.length ? ` They have found these hard: ${weakSpots.slice(0, 5).join('; ')}.` : '') + '\n' +
+    fromPlan +
     (excerpt ? `Teach from this part of the course book:\n"""\n${excerpt}\n"""\n` : '') +
     `Write the lesson: a short hook, 2 to 5 sections (heading, body, optional worked example), an optional hands-on activity, a summary, and 3 to 5 check-for-understanding questions ` +
-    `(type "choice" with 3-4 choices and the answer exactly matching one choice, "truefalse" with answer "true" or "false", or "short" with a model answer), each tied to one objective.`,
+    `(type "choice" with 3-4 choices and the answer exactly matching one choice, "truefalse" with answer "true" or "false", or "short" with a model answer), each tied to one objective. ` +
+    `Use only facts you are sure of or that are in the material given; never invent quotations, statistics or sources.`,
     lessonSchema, { words: 1300 });
-  return { ...content, check: normalizeQuestions(content.check, lesson.objectives), pace };
+  return { ...content, check: normalizeQuestions(content.check, lesson.objectives), pace, ...(plan?.sources?.length ? { sources: plan.sources } : {}) };
 }
 
 export function normalizeQuestions(questions, objectives = []) {

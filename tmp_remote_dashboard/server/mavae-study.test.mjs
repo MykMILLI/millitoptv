@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import { scriptedModel } from './mavae-study-model.mjs';
 import { MemoryStudyStore, StudyService } from './mavae-study.mjs';
+import { OhioStandards } from './ohio-standards.mjs';
 import { registerMavaeStudyRoutes } from './mavae-study-routes.mjs';
 
 const HOUSE = '11111111-1111-4111-8111-111111111111';
@@ -13,8 +14,16 @@ const kid = { householdId: HOUSE, email: 'avery@example.com', name: 'Avery', kin
 function fakeModel() {
   return scriptedModel(({ kind, prompt, schema }) => {
     const need = schema?.required ?? [];
-    if (need.includes('units')) return { title: 'Fox Tales', description: 'Reading the fox book.', goals: ['Read'], grading: [{ part: 'Quizzes', percent: 100 }],
-      units: [{ title: 'Unit 1', lessons: [{ title: 'The Den', objectives: ['Describe the den'], chapter: 0 }, { title: 'The River', objectives: ['Retell the crossing'], chapter: 1 }] }] };
+    if (need.includes('assessment_plan')) return { title: 'Fox Tales', description: 'Reading the fox book.', outcomes: ['Retell a story', 'Describe a setting', 'Answer questions about key details'],
+      grading: [{ part: 'Quizzes', percent: 100 }], assessment_plan: 'Checks each lesson, a quiz at the end.', credit: 0, graduation_competency: 'Not applicable (grade 2).', readiness_seals: [] };
+    if (need.includes('unit_title')) {
+      const n = Number(/exactly (\d+) lessons/.exec(prompt)?.[1] ?? 1);
+      return { unit_title: 'Fox at Home', lessons: Array.from({ length: n }, (_, i) => ({ title: i ? `The River ${i}` : 'The Den', objectives: ['Describe the den', 'Retell the crossing'] })) };
+    }
+    if (need.includes('teaching_notes')) return { materials: ['The book'], sequence: [{ phase: 'Opening', minutes: 10, activity: 'Picture walk' }, { phase: 'Read aloud', minutes: 20, activity: 'Read' }, { phase: 'Closure', minutes: 10, activity: 'Share' }],
+      differentiation: { iep: ['Extra time'], ell: ['Picture cards'], extension: ['Write a new ending'] }, formative: [{ check: 'Thumbs up', when: 'After reading' }],
+      summative: { task: 'Draw and label the den', rubric: [{ criterion: 'Detail', exemplary: 'a', proficient: 'b', developing: 'c', beginning: 'd' }, { criterion: 'Labels', exemplary: 'a', proficient: 'b', developing: 'c', beginning: 'd' }] },
+      evidence: [{ objective: 'Describe the den', evidence: 'Labelled drawing' }], teaching_notes: 'Fox lives in a den [B1] and once met a wizard [W9].', sources_used: ['B1'] };
     if (need.includes('hook')) return { hook: 'Imagine a den.', sections: [{ heading: 'Dens', body: 'Foxes live in dens.' }], summary: 'Dens are homes.',
       check: [{ type: 'choice', prompt: 'Where does Fox live?', choices: ['A den', 'A boat'], answer: 'A den', objective: 'Describe the den' },
         { type: 'short', prompt: 'Why a den?', answer: 'To be safe and warm', objective: 'Describe the den' }] };
@@ -38,7 +47,7 @@ function fakeModel() {
 function setup() {
   const store = new MemoryStudyStore();
   const model = fakeModel();
-  const study = new StudyService({ store, model, log: { warn() {} } });
+  const study = new StudyService({ store, model, standards: new OhioStandards([]), log: { warn() {} } });
   return { store, model, study };
 }
 
@@ -50,8 +59,19 @@ test('a course built from a book teaches, checks, adapts, grades and reports', a
   assert.equal(added.material.chapter_count, 2);
   const made = await study.run(mom, 'course.create', { materialId: added.material.id, level: '2nd grade', weeks: 1, students: [{ email: 'avery@example.com', name: 'Avery' }] });
   assert.equal(made.course.level, 'elementary');
-  assert.equal(made.lessons.length, 2);
-  assert.match(made.syllabus_text, /1\. The Den[\s\S]*Students: Avery/);
+  assert.equal(made.course.syllabus.framework.framework, 'k12-ohio', 'a 2nd grade class follows Ohio K-12');
+  assert.equal(made.build.state, 'lessons', 'the syllabus comes back first; lessons are written in the background');
+  await study.building;
+  const built = await study.run(mom, 'course.get', { courseId: made.course.id });
+  assert.equal(built.build.state, 'done');
+  assert.equal(built.lessons.length, 1, 'a two-paragraph book is one lesson, not a fixed count');
+  assert.equal(built.build.plans_ready, 1);
+  assert.match(built.syllabus_text, /Ohio K-12[\s\S]*1\. The Den[\s\S]*Students: Avery/);
+  const planned = await study.run(mom, 'lesson.plan', { lessonId: built.lessons[0].id });
+  assert.deepEqual(planned.plan.sources.map(s => s.id), ['B1'], 'only sources she was given are cited');
+  assert.doesNotMatch(planned.plan.teaching_notes, /W9/);
+  assert.match(planned.plan_text, /## 4\. Differentiation[\s\S]*### English learners[\s\S]*Picture cards/);
+  made.lessons = built.lessons;
 
   const lesson = await study.run(kid, 'lesson.start', { lessonId: made.lessons[0].id });
   assert.equal(lesson.pace, 'steady');

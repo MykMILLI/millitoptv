@@ -1,6 +1,7 @@
 import { registerMavaeStudyRoutes } from './mavae-study-routes.mjs';
 import { PgStudyStore, StudyService } from './mavae-study.mjs';
 import { createStudyModel } from './mavae-study-model.mjs';
+import { searchEnabled as studySearchEnabled, webSearch as studyWebSearch } from './mavae-search.mjs';
 import { registerWatchPartyRoutes } from './watch-party-routes.mjs';
 import {registerProfileSyncRoutes} from './profile-sync-routes.mjs';
 import {TmdbDiscovery,registerTmdbDiscoveryRoutes} from './tmdb-discovery.mjs';
@@ -413,14 +414,19 @@ const mavaeVoice = new MavaeVoice();
 registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey, voice: mavaeVoice });
 // Mavae the teacher and storyteller (Home Hub, TV app and Drive's Study section). Stories are
 // voiced ahead by her expressive voice (mavae-voice-expressive on the AI server) when it is set up.
+// Classes follow Ohio / HLC standards; without a book she researches the web for sources to cite.
+const mavaeStudy = new StudyService({
+  store: new PgStudyStore(pool), model: createStudyModel(),
+  voice: { prepare: segments => mavaeVoice.prepare(segments), ready: segments => mavaeVoice.expressive() ? mavaeVoice.ready(segments) : null },
+  search: studySearchEnabled() ? (query, options) => studyWebSearch(query, options) : null
+});
 registerMavaeStudyRoutes(app, {
   pool, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey,
   householdFor: query => mavaeLessonStore.householdFor(query),
-  study: new StudyService({
-    store: new PgStudyStore(pool), model: createStudyModel(),
-    voice: { prepare: segments => mavaeVoice.prepare(segments), ready: segments => mavaeVoice.expressive() ? mavaeVoice.ready(segments) : null }
-  })
+  study: mavaeStudy
 });
+// Courses whose lessons or lesson plans were still being written carry on after a restart.
+setTimeout(() => mavaeStudy.resumeBuilds().catch(error => console.warn(`Course builds not resumed: ${error?.message ?? error}`)), 15000).unref?.();
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
 const mavaeJournal = registerMavaeJournalRoutes(app, {
   pool, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey,
