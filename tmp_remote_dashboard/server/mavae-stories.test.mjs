@@ -70,6 +70,9 @@ test('*actions* in a character\'s line are narrated, not spoken in their voice',
     ['Finn', 'Oh! Hello there.'],
     ['Narrator', 'Finn yawns. The stars shone.']
   ]);
+  // Whispered or emphasised words in asterisks are still the character speaking.
+  const counting = parseSegments('[Finn|sleepy] *Hmm... one... two... three...*', cast);
+  assert.deepEqual(counting.map(s => [s.speaker, s.text]), [['Finn', 'Hmm... one... two... three...']]);
 });
 
 test('reading a book aloud gives quoted speech to whoever the text says spoke', () => {

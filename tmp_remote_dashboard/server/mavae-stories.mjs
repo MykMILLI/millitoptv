@@ -174,11 +174,12 @@ export function parseSegments(text, cast = []) {
       if (last && last.speaker === who && last.mood === feeling) last.text += ' ' + said;
       else raw.push({ speaker: who, text: said, mood: feeling });
     };
-    // "*snorts loudly*" in a character's line is an action: the narrator says it.
+    // "*snorts loudly*" in a character's line is an action: the narrator says it. A span that
+    // reads like speech ("*Hmm... one... two...*", emphasis or a whisper) stays theirs.
     for (const [i, piece] of words.split(/\*{1,2}([^*]+)\*{1,2}/).entries()) {
-      if (i % 2 === 0) add(speaker, piece, mood);
-      else if (speaker === 'Narrator') add('Narrator', piece, mood);
-      else add('Narrator', `${speaker} ${piece.trim().replace(/[^.!?\u2026]$/, '$&.')}`, mood);
+      const action = i % 2 === 1 && speaker !== 'Narrator' && /^\s*[a-z]/.test(piece);
+      if (action) add('Narrator', `${speaker} ${piece.trim().replace(/[^.!?\u2026]$/, '$&.')}`, mood);
+      else add(speaker, piece, mood);
     }
   }
   const segments = [];

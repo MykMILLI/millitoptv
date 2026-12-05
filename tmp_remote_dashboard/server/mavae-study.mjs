@@ -233,7 +233,8 @@ export class PgStudyStore {
 // Her storytelling voice makes speech a little slower than real time (MAVAE_VOICE_RATE, audio
 // seconds per second of work), so stories are voiced ahead in the background and only start
 // playing once enough is ready to carry on to the end without stopping.
-const VOICE_RATE = Math.min(4, Math.max(0.2, Number(process.env.MAVAE_VOICE_RATE) || 0.75));
+// Measured Dec 4 on the A2000 while the model writes the next parts at the same time: ~0.55x.
+const VOICE_RATE = Math.min(4, Math.max(0.2, Number(process.env.MAVAE_VOICE_RATE) || 0.55));
 const PART_SECONDS = 220;
 
 export class StudyService {

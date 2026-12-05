@@ -41,8 +41,13 @@ Invoke-Step 'build' 'flutter build web --release --base-href /app/ --no-web-reso
 
 $js = Join-Path $root 'build\web\main.dart.js'
 if (-not (Test-Path $js)) { Write-Host 'FAILED: build\web\main.dart.js was not produced.' -ForegroundColor Red; exit 1 }
-$age = (Get-Date) - (Get-Item $js).LastWriteTime
-if ($age.TotalMinutes -gt 30) { Write-Host "FAILED: build\web is $([int]$age.TotalMinutes) minutes old; the build did not refresh it." -ForegroundColor Red; exit 1 }
+# Flutter leaves identical output untouched, so compare with the newest app source instead of the clock.
+$newestSource = Get-ChildItem (Join-Path $root 'lib'), (Join-Path $root 'web') -Recurse -File -ErrorAction SilentlyContinue |
+  Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$built = (Get-Item $js).LastWriteTime
+if ($newestSource -and $built -lt $newestSource.LastWriteTime) {
+  Write-Host "FAILED: build\web is older than $($newestSource.Name); the build did not refresh it." -ForegroundColor Red; exit 1
+}
 
 Write-Host '==> copy build\web -> tmp_remote_dashboard\web-app' -ForegroundColor Cyan
 $dest = Join-Path $root 'tmp_remote_dashboard\web-app'
