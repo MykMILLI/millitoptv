@@ -60,7 +60,7 @@ $added = @(
   'server/mavae-teacher.mjs', 'server/mavae-teacher.test.mjs', 'server/mavae-study-schema.sql', 'server/verify-mavae-study-schema.mjs',
   # Standards-aligned classes (Ohio K-12 / HLC college / professional) and the verified Ohio standards catalog.
   'server/mavae-curriculum.mjs', 'server/mavae-curriculum.test.mjs', 'server/ohio-standards.mjs',
-  'server/model-priority.mjs', 'server/model-priority.test.mjs', 'server/app-access.mjs', 'server/app-access.test.mjs', 'web/AppAccessPanel.jsx',
+  'server/model-priority.mjs', 'server/model-priority.test.mjs', 'server/app-access.mjs', 'server/app-access.test.mjs', 'server/drive-calendar-routes.mjs', 'server/drive-calendar-routes.test.mjs', 'web/AppAccessPanel.jsx',
   'server/data/ohio-standards/math.json', 'server/data/ohio-standards/ela.json', 'server/data/ohio-standards/science.json', 'server/data/ohio-standards/social.json'
 )
 

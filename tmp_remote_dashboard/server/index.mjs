@@ -23,6 +23,7 @@ import { ProxySessionSigner, registerStreamProxyRoutes } from './stream-proxy.mj
 import { registerTelemetryRoutes } from './telemetry-routes.mjs';
 import { registerAccountRoutes, serviceRoleKey } from './account-routes.mjs';
 import { AppAccess, registerAppAccessRoutes } from './app-access.mjs';
+import { registerDriveCalendarRoutes } from './drive-calendar-routes.mjs';
 import { registerPlaybackDiagnosticsRoutes } from './playback-diagnostics-routes.mjs';
 import { readBridgeKey, registerHubMavaeRoutes, sameKey as mavaeSameKey } from './hub-mavae-routes.mjs';
 import { MavaeVoice, registerMavaeVoiceRoutes } from './mavae-voice.mjs';
@@ -374,6 +375,7 @@ registerAccountRoutes(app, pool, {
 // Who may use Home Hub, MILLITOP TV, Drive and Mavae (tvadmin decides; one sign-in for all of them).
 const appAccess = new AppAccess({ pool, admin: getAccountAdmin });
 registerAppAccessRoutes(app, { access: appAccess, limiter: rateLimit, driveKey: () => readDriveKey(), bridgeKey: readBridgeKey, sameKey: mavaeSameKey });
+registerDriveCalendarRoutes(app, { limiter: rateLimit, driveKey: () => readDriveKey(), bridgeKey: readBridgeKey, sameKey: mavaeSameKey, access: appAccess, hubUrl: process.env.HOMEHUB_PUBLIC_URL ?? 'https://hub.millitop.net' });
 registerPlaybackDiagnosticsRoutes(app, pool);
 // Mavae's lessons: what the family teaches her, per household (both apps).
 const mavaeLessonStore = new LessonStore(pool);
