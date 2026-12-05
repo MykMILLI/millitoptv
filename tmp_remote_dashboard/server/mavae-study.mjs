@@ -584,7 +584,9 @@ const ACTIONS = {
     }
     const levelText = text(args.level, 80, 'Level', { optional: true }) || (who.kind === 'child' ? 'elementary' : 'adult learner');
     const lvl = levelOf(levelText);
-    const framework = frameworkFor({ level: levelText, kind: who.kind, choice: args.framework });
+    let framework = frameworkFor({ level: levelText, kind: who.kind, choice: args.framework });
+    // Apps from before this question (v < 2) can't show it: they get a professional course.
+    if (framework === 'ask' && args.v !== 2) framework = 'professional';
     if (framework === 'ask') return { ...FRAMEWORK_QUESTION };
     const topic = subject || material.title;
     const goals = text(args.goals, 3000, 'Goals', { optional: true });
@@ -707,8 +709,11 @@ const ACTIONS = {
   async 'lesson.plan'(who, args) {
     const { course, lesson } = await this.lessonIn(who, args.lessonId);
     if (!course.syllabus?.framework) throw new StudyError(409, 'This class was planned before lesson plans existed. Plan it again to get full lesson plans.');
-    if (!lesson.content?.plan) return this.preparing(course, lesson);
-    const plan = lesson.content.plan;
+    let plan = lesson.content?.plan;
+    if (!plan) {
+      if (args.v === 2) return this.preparing(course, lesson);
+      plan = await this.ensurePlan(course, lesson); // older apps wait instead of checking back
+    }
     return { lesson: { id: lesson.id, position: lesson.position, title: lesson.title }, course: { id: course.id, title: course.title },
       plan, plan_text: lessonPlanText(course, lesson, plan) };
   },
@@ -728,7 +733,10 @@ const ACTIONS = {
     const pace = ['gentle', 'steady', 'stretch'].includes(args.pace) ? args.pace : progress?.pace ?? 'steady';
     const saved = lesson.content ?? {};
     let content = saved[pace];
-    if (!content && course.syllabus?.framework && !saved.plan) return this.preparing(course, lesson);
+    if (!content && course.syllabus?.framework && !saved.plan) {
+      if (args.v === 2) return this.preparing(course, lesson);
+      saved.plan = await this.ensurePlan(course, lesson); // older apps wait instead of checking back
+    }
     if (!content) {
       const mastery = await this.store.getMastery(course.id, who.email);
       const weakSpots = mastery.filter(m => m.score < 0.6 && lesson.objectives.includes(m.objective)).map(m => m.objective);

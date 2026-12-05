@@ -743,7 +743,7 @@ class _LearnTabState extends State<_LearnTab> {
     }
   }
 
-  Future<void> _create() async {
+  Future<void> _create({String? framework}) async {
     final subject = _subject.text.trim();
     if (subject.isEmpty) {
       setState(() => _status = 'Tell Mavae what you want to learn.');
@@ -758,12 +758,18 @@ class _LearnTabState extends State<_LearnTab> {
       final reply = await widget.api.call('course.create', {
         'subject': subject,
         if (_level.text.trim().isNotEmpty) 'level': _level.text.trim(),
+        'framework': ?framework,
       });
       if (!mounted) return;
       setState(() {
         _busy = false;
         _status = null;
       });
+      if (reply['ask'] == 'framework') {
+        final chosen = await _askFramework(reply);
+        if (chosen != null && mounted) await _create(framework: chosen);
+        return;
+      }
       await _openCourse('${reply['course']?['id']}');
     } catch (error) {
       if (mounted) {
@@ -773,6 +779,28 @@ class _LearnTabState extends State<_LearnTab> {
         });
       }
     }
+  }
+
+  /// Grown-ups choose how the class is set up: college-style or professional.
+  Future<String?> _askFramework(Map<String, dynamic> reply) {
+    final options = _maps(reply['options']);
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(
+          '${reply['question'] ?? 'How should I set up this class?'}',
+        ),
+        children: [
+          for (final (i, o) in options.indexed)
+            ListTile(
+              autofocus: i == 0,
+              onTap: () => Navigator.of(dialogContext).pop('${o['value']}'),
+              title: Text('${o['label']}'),
+              subtitle: Text('${o['detail'] ?? ''}'),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _openCourse(String id) async {
@@ -799,7 +827,7 @@ class _LearnTabState extends State<_LearnTab> {
                 Text('Learn something new', style: theme.textTheme.titleLarge),
                 const SizedBox(height: 4),
                 const Text(
-                  'Mavae plans a class with a syllabus, teaches each lesson at your pace, answers questions and checks what you learned. Your progress and report cards are also in Drive → Study.',
+                  'Mavae plans a class from what you give her (a bigger subject or book means more, longer lessons), teaches each lesson at your pace, answers questions and checks what you learned. School grades follow Ohio\'s Learning Standards; grown-up classes are set up like a college or professional course. Progress and report cards are also in Drive → Study.',
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -822,7 +850,7 @@ class _LearnTabState extends State<_LearnTab> {
                 ),
                 const SizedBox(height: 8),
                 FilledButton.icon(
-                  onPressed: _busy ? null : _create,
+                  onPressed: _busy ? null : () => _create(),
                   icon: const Icon(Icons.school),
                   label: const Text('Plan my class'),
                 ),
@@ -883,6 +911,7 @@ class MavaeCourseScreen extends StatefulWidget {
 class _MavaeCourseScreenState extends State<MavaeCourseScreen> {
   Map<String, dynamic>? _data;
   String? _error;
+  Timer? _refresh;
 
   @override
   void initState() {
@@ -890,22 +919,59 @@ class _MavaeCourseScreenState extends State<MavaeCourseScreen> {
     unawaited(_load());
   }
 
+  @override
+  void dispose() {
+    _refresh?.cancel();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     try {
       final data = await widget.api.call('course.get', {
         'courseId': widget.courseId,
       });
-      if (mounted) setState(() => _data = data);
+      if (!mounted) return;
+      setState(() => _data = data);
+      // While Mavae is still writing the class, look again every 20 seconds.
+      final state = (data['build'] as Map?)?['state'];
+      _refresh?.cancel();
+      if (state == 'lessons' || state == 'plans') {
+        _refresh = Timer(const Duration(seconds: 20), () => unawaited(_load()));
+      }
     } catch (error) {
       if (mounted) setState(() => _error = _problem(error));
     }
   }
+
+  Future<void> _rebuild() async {
+    try {
+      final data = await widget.api.call('course.rebuild', {
+        'courseId': widget.courseId,
+      });
+      if (mounted) setState(() => _data = data);
+      unawaited(_load());
+    } catch (error) {
+      if (mounted) setState(() => _error = _problem(error));
+    }
+  }
+
+  String? _buildText(Map? build) => switch (build?['state']) {
+    'lessons' =>
+      'Mavae is writing the lessons: ${build!['lessons_written']} of ${build['lessons_planned']} so far.',
+    'plans' =>
+      'Mavae is writing lesson plans: ${build!['plans_ready']} of ${build['lessons_written']} ready. Open any lesson and she writes that one next.',
+    'failed' =>
+      'Mavae stopped while writing this class (${build!['error'] ?? 'an error'}).',
+    _ => null,
+  };
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final course = _data?['course'] as Map?;
     final lessons = _maps(_data?['lessons']);
+    final build = _data?['build'] as Map?;
+    final buildText = _buildText(build);
     return Scaffold(
       appBar: AppBar(title: Text('${course?['title'] ?? 'Class'}')),
       body: _data == null
@@ -923,6 +989,24 @@ class _MavaeCourseScreenState extends State<MavaeCourseScreen> {
                     style: theme.textTheme.bodyLarge,
                   ),
                 const SizedBox(height: 8),
+                if (buildText != null)
+                  Card(
+                    child: ListTile(
+                      leading: build?['state'] == 'failed'
+                          ? const Icon(Icons.error_outline)
+                          : const SizedBox.square(
+                              dimension: 24,
+                              child: CircularProgressIndicator(strokeWidth: 3),
+                            ),
+                      title: Text(buildText),
+                      trailing: build?['state'] == 'failed'
+                          ? TextButton(
+                              onPressed: _rebuild,
+                              child: const Text('Try again'),
+                            )
+                          : null,
+                    ),
+                  ),
                 ExpansionTile(
                   title: const Text('Syllabus'),
                   children: [
@@ -956,8 +1040,31 @@ class _MavaeCourseScreenState extends State<MavaeCourseScreen> {
                           'started' => 'Started',
                           _ => 'Not started',
                         },
+                        if ((l['standards'] as List?)?.isNotEmpty ?? false)
+                          (l['standards'] as List).join(', '),
                       ].join(' · '),
                     ),
+                    trailing:
+                        course?['syllabus'] is Map &&
+                            (course!['syllabus'] as Map)['framework'] != null
+                        ? TextButton.icon(
+                            icon: Icon(
+                              l['has_plan'] == true
+                                  ? Icons.assignment
+                                  : Icons.hourglass_empty,
+                            ),
+                            label: const Text('Lesson plan'),
+                            onPressed: () => Navigator.of(context).push<void>(
+                              MaterialPageRoute<void>(
+                                builder: (_) => MavaeLessonPlanScreen(
+                                  api: widget.api,
+                                  lessonId: '${l['id']}',
+                                  title: '${l['title']}',
+                                ),
+                              ),
+                            ),
+                          )
+                        : null,
                     onTap: () async {
                       await Navigator.of(context).push<void>(
                         MaterialPageRoute<void>(
@@ -1004,6 +1111,7 @@ class _MavaeLessonScreenState extends State<MavaeLessonScreen> {
   final List<Map<String, String>> _history = [];
   Map<String, dynamic>? _result;
   bool _busy = false;
+  String? _waiting;
 
   @override
   void initState() {
@@ -1025,11 +1133,16 @@ class _MavaeLessonScreenState extends State<MavaeLessonScreen> {
       _answers.clear();
     });
     try {
-      final data = await widget.api.call('lesson.start', {
-        'lessonId': widget.lessonId,
-        'pace': ?pace,
-      });
-      if (mounted) setState(() => _lesson = data);
+      final data = await mavaeWhenReady(
+        widget.api,
+        'lesson.start',
+        {'lessonId': widget.lessonId, 'pace': ?pace},
+        onWaiting: (message) {
+          if (mounted) setState(() => _waiting = message);
+        },
+        cancelled: () => !mounted,
+      );
+      if (mounted && data != null) setState(() => _lesson = data);
     } catch (error) {
       if (mounted) setState(() => _error = _problem(error));
     }
@@ -1184,18 +1297,34 @@ class _MavaeLessonScreenState extends State<MavaeLessonScreen> {
           ? Center(
               child: _error != null
                   ? Text(_error!)
-                  : const Column(
+                  : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        CircularProgressIndicator(),
-                        SizedBox(height: 12),
-                        Text('Mavae is preparing your lesson…'),
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Text(
+                            _waiting ?? 'Mavae is preparing your lesson…',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
                       ],
                     ),
             )
           : ListView(
               padding: const EdgeInsets.all(24),
               children: [
+                if (((_lesson?['lesson'] as Map?)?['standards'] as List?)
+                        ?.isNotEmpty ??
+                    false)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      'Standards: ${_maps((_lesson!['lesson'] as Map)['standards']).map((s) => s['code']).join(', ')}',
+                      style: theme.textTheme.labelLarge,
+                    ),
+                  ),
                 for (final (i, p) in paragraphs.indexed)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
@@ -1307,6 +1436,184 @@ class _MavaeLessonScreenState extends State<MavaeLessonScreen> {
                       child: const Text('Back to the class'),
                     ),
                 ],
+              ],
+            ),
+    );
+  }
+}
+
+/// A full lesson plan: standards, objectives, materials and timed sequence,
+/// differentiation (IEP/ELL), assessment with its rubric, evidence of mastery,
+/// teaching notes and sources.
+class MavaeLessonPlanScreen extends StatefulWidget {
+  const MavaeLessonPlanScreen({
+    super.key,
+    required this.api,
+    required this.lessonId,
+    required this.title,
+  });
+  final MavaeStudyApi api;
+  final String lessonId;
+  final String title;
+  @override
+  State<MavaeLessonPlanScreen> createState() => _MavaeLessonPlanScreenState();
+}
+
+class _MavaeLessonPlanScreenState extends State<MavaeLessonPlanScreen> {
+  Map<String, dynamic>? _plan;
+  String? _waiting;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final reply = await mavaeWhenReady(
+        widget.api,
+        'lesson.plan',
+        {'lessonId': widget.lessonId},
+        onWaiting: (message) {
+          if (mounted) setState(() => _waiting = message);
+        },
+        cancelled: () => !mounted,
+      );
+      if (mounted && reply != null) {
+        setState(() => _plan = Map<String, dynamic>.from(reply['plan'] as Map));
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = _problem(error));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final p = _plan;
+    Widget heading(String text) => Padding(
+      padding: const EdgeInsets.only(top: 20, bottom: 6),
+      child: Text(text, style: theme.textTheme.titleLarge),
+    );
+    Widget bullets(Iterable<String> items) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final item in items)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text('•  $item', style: theme.textTheme.bodyLarge),
+          ),
+      ],
+    );
+    List<String> strings(Object? raw) =>
+        raw is List ? [for (final x in raw) '$x'] : const [];
+    final diff = p?['differentiation'] as Map? ?? const {};
+    final summative = p?['summative'] as Map? ?? const {};
+    return Scaffold(
+      appBar: AppBar(title: Text('Lesson plan: ${widget.title}')),
+      body: p == null
+          ? Center(
+              child: _error != null
+                  ? Text(_error!)
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Text(
+                            _waiting ?? 'Opening the lesson plan…',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ],
+                    ),
+            )
+          : ListView(
+              padding: const EdgeInsets.all(24),
+              children: [
+                Text(
+                  '${p['minutes']} minutes',
+                  style: theme.textTheme.labelLarge,
+                ),
+                heading('1. Standards addressed'),
+                bullets(
+                  _maps(p['standards']).isEmpty
+                      ? ['None catalogued for this lesson.']
+                      : _maps(
+                          p['standards'],
+                        ).map((s) => '${s['code']}: ${s['text']}'),
+                ),
+                heading('2. Objectives'),
+                bullets(strings(p['objectives'])),
+                heading('3. Materials and instruction sequence'),
+                bullets(strings(p['materials'])),
+                for (final s in _maps(p['sequence']))
+                  ListTile(
+                    leading: Text('${s['minutes']} min'),
+                    title: Text('${s['phase']}'),
+                    subtitle: Text('${s['activity']}'),
+                  ),
+                heading('4. Differentiation and accommodations'),
+                Text('IEP', style: theme.textTheme.titleMedium),
+                bullets(strings(diff['iep'])),
+                Text('English learners', style: theme.textTheme.titleMedium),
+                bullets(strings(diff['ell'])),
+                Text('Extension', style: theme.textTheme.titleMedium),
+                bullets(strings(diff['extension'])),
+                heading('5. Assessment'),
+                Text('Formative', style: theme.textTheme.titleMedium),
+                bullets(
+                  _maps(
+                    p['formative'],
+                  ).map((f) => '${f['check']} (${f['when']})'),
+                ),
+                Text(
+                  'Summative: ${summative['task'] ?? ''}',
+                  style: theme.textTheme.bodyLarge,
+                ),
+                for (final r in _maps(summative['rubric']))
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${r['criterion']}',
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          Text('Exemplary: ${r['exemplary']}'),
+                          Text('Proficient: ${r['proficient']}'),
+                          Text('Developing: ${r['developing']}'),
+                          Text('Beginning: ${r['beginning']}'),
+                        ],
+                      ),
+                    ),
+                  ),
+                heading('6. Evidence of mastery'),
+                bullets(
+                  _maps(
+                    p['evidence'],
+                  ).map((e) => '${e['objective']}: ${e['evidence']}'),
+                ),
+                heading('7. Teaching notes'),
+                SelectableText(
+                  '${p['teaching_notes'] ?? ''}',
+                  style: theme.textTheme.bodyLarge,
+                ),
+                heading('Sources'),
+                bullets(
+                  _maps(p['sources']).isEmpty
+                      ? ['None: general knowledge only. Check before teaching.']
+                      : _maps(p['sources']).map(
+                          (s) =>
+                              '[${s['id']}] ${s['cite'] ?? s['title']}${s['url'] != null ? ' ${s['url']}' : ''}',
+                        ),
+                ),
               ],
             ),
     );

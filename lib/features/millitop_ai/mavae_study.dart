@@ -14,6 +14,31 @@ abstract class MavaeStudyApi {
   ]);
 }
 
+/// Calls [action] until Mavae has written what it needs (a lesson plan is
+/// written first when a lesson is opened before the background reached it).
+/// [onWaiting] gets her message while waiting; [cancelled] stops early (null).
+Future<Map<String, dynamic>?> mavaeWhenReady(
+  MavaeStudyApi api,
+  String action,
+  Map<String, dynamic> args, {
+  void Function(String message)? onWaiting,
+  bool Function()? cancelled,
+  int tries = 40,
+}) async {
+  for (var i = 0; i < tries; i++) {
+    final reply = await api.call(action, args);
+    if (cancelled?.call() ?? false) return null;
+    if (reply['preparing'] != true) return reply;
+    onWaiting?.call('${reply['message'] ?? 'Mavae is getting this ready…'}');
+    final wait = (reply['retry_after'] as num?)?.toInt() ?? 15;
+    await Future<void>.delayed(Duration(seconds: wait < 1 ? 1 : wait));
+    if (cancelled?.call() ?? false) return null;
+  }
+  throw StateError(
+    'Mavae is taking longer than usual. Try again in a few minutes.',
+  );
+}
+
 class DeviceMavaeStudy implements MavaeStudyApi {
   DeviceMavaeStudy({required this.profileId, DeviceConnection? connection})
     : _connection = connection ?? DeviceConnection.instance;
@@ -31,7 +56,7 @@ class DeviceMavaeStudy implements MavaeStudyApi {
       'profileId': profileId,
       'profileName': _name ?? '',
       'action': action,
-      'args': args,
+      'args': {...args, 'v': 2},
     }, expectedConnection: _connection.connectionKey);
   }
 

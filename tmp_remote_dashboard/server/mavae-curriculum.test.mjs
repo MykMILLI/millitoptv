@@ -47,10 +47,12 @@ test('adults choose college or professional; children and graded levels follow O
   assert.equal(frameworkFor({ level: '', kind: 'adult' }), 'ask');
   assert.equal(frameworkFor({ level: '', kind: 'adult', choice: 'professional' }), 'professional');
   const m = model({ units: [] });
-  const asked = await service(m).run(adult, 'course.create', { subject: 'Python' });
+  const asked = await service(m).run(adult, 'course.create', { subject: 'Python', v: 2 });
   assert.equal(asked.ask, 'framework');
   assert.deepEqual(asked.options.map(o => o.value), ['college', 'professional']);
   assert.equal(m.calls.length, 0, 'nothing is planned until they choose');
+  const older = await service(model({ units: [{ title: 'Basics', topics: ['syntax'], lessons: 2 }] })).run(adult, 'course.create', { subject: 'Python' });
+  assert.equal(older.course.syllabus.framework.framework, 'professional', 'apps that cannot ask get a professional course');
 });
 
 test('a book sets the size: longer books make more lessons; long chapters split, short ones share', () => {
@@ -129,7 +131,7 @@ test('a lesson opened before its plan is written says so at once and has its pla
   const listed = await study.run(adult, 'course.get', { courseId: made.course.id });
   const last = listed.lessons.at(-1);
   assert.ok(last && !last.has_plan);
-  const first = await study.run(adult, 'lesson.plan', { lessonId: last.id });
+  const first = await study.run(adult, 'lesson.plan', { lessonId: last.id, v: 2 });
   assert.equal(first.preparing, true);
   release();
   await study.building;
