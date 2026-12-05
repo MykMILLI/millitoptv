@@ -78,6 +78,7 @@ class DeviceConnection {
       '/api/device/mavae/lessons',
       '/api/device/mavae/teach',
       '/api/device/mavae/drive',
+      '/api/device/mavae/study',
       '/api/device/messages',
       '/api/device/support/create',
       '/api/device/support/list',
@@ -109,7 +110,10 @@ class DeviceConnection {
       throw StateError('Device connection is unavailable or changed.');
     }
     final saved = _record!;
-    final requestTimeout = route == '/api/device/ai/chat' || route == '/api/device/mavae/teach' || route == '/api/device/mavae/drive'
+    final requestTimeout = route == '/api/device/mavae/study'
+        // Planning a story or a whole class is a long piece of writing.
+        ? const Duration(seconds: 180)
+        : route == '/api/device/ai/chat' || route == '/api/device/mavae/teach' || route == '/api/device/mavae/drive'
         ? const Duration(seconds: 60)
         : route == '/api/device/media-library/catalog'
         ? const Duration(seconds: 90)
@@ -897,7 +901,8 @@ class DeviceConnection {
   /// Mavae's own voice: the dashboard turns [text] into speech and returns a
   /// short-lived link to the clip (the same voice Home Hub uses). Null when
   /// her voice isn't available, so the app falls back to the device voice.
-  Future<Uri?> mavaeSpeechUrl(String text) async {
+  /// Stories pass `style: 'story'` with the line's character [voice] and [mood].
+  Future<Uri?> mavaeSpeechUrl(String text, {String? style, String? voice, String? mood}) async {
     final saved = _record;
     if (saved == null || _suspended || text.trim().isEmpty) return null;
     try {
@@ -905,9 +910,14 @@ class DeviceConnection {
       final data = await _post(
         server,
         '/api/device/mavae/speech',
-        {'text': text.length > 600 ? text.substring(0, 600) : text},
+        {
+          'text': text.length > 600 ? text.substring(0, 600) : text,
+          if (style != null) 'style': style,
+          if (voice != null) 'voice': voice,
+          if (mood != null) 'mood': mood,
+        },
         token: saved['deviceToken'] as String,
-        requestTimeout: const Duration(seconds: 60),
+        requestTimeout: Duration(seconds: style == 'story' ? 150 : 60),
       );
       final path = '${data['url'] ?? ''}';
       if (!RegExp(r'^/api/mavae/voice/[A-Za-z0-9_-]{24}\.mp3$').hasMatch(path)) {

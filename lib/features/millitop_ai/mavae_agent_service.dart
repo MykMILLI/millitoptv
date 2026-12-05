@@ -198,6 +198,39 @@ class MavaeAgentService implements AiService {
   }
   static final _emailPattern = RegExp(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}');
 
+  // Same cues as the dashboard's studyIntent (hub-mavae-routes.mjs).
+  static final _storyCue = RegExp(
+    r'\b(?:tell|make up|telling)\b(?:\s+\w+){0,3}\s+(?:a |another |some )?(?:bedtime |short |long )?(?:story|stories|fairy tale)\b|\bread(?:ing)?\b(?:\s+\w+){0,3}\s+(?:a |another |some )(?:bedtime )?(?:story|stories|book)\b|\bstory ?time\b',
+    caseSensitive: false,
+  );
+  static final _learnCue = RegExp(
+    r'\b(teach (me|us|him|her|them)|tutor (me|us|him|her|them)|help (me|us|him|her|them) (learn|study)|i want to learn|make (me |us )?(a |an )?(quiz|test|class|course|syllabus|lesson plan)|plan (a |an )?(class|course|lesson|syllabus))\b',
+    caseSensitive: false,
+  );
+
+  /// "Tell me a story about…", "read me a bedtime story", "teach me fractions":
+  /// opens her stories or classes, starting from what was asked.
+  static AiReply? studyReply(String userText) {
+    final story = _storyCue.hasMatch(userText);
+    if (!story && !_learnCue.hasMatch(userText)) return null;
+    return AiReply(
+      text: story
+          ? "I'd love to! Tell me what the story should be about and how long, or pick one we've already started."
+          : "Let's learn together! Tell me the subject and level and I'll plan the class, then teach it at your pace.",
+      media: [
+        AiMediaMatch(
+          sourceId: 'app',
+          sourceName: 'Mavae',
+          mediaId: story ? MavaeScreens.stories : MavaeScreens.learn,
+          title: story ? 'Open stories' : 'Open Learn',
+          mediaType: 'screen',
+          overview: userText.length > 600 ? userText.substring(0, 600) : userText,
+          cachedAt: DateTime.now(),
+        ),
+      ],
+    );
+  }
+
   /// "Invite jane@x.com", "add bob@x.com to my account", "who's on my
   /// account?". How-to questions go to the manual instead.
   Future<AiReply?> _householdReply(String userText, String key) async {
@@ -568,6 +601,10 @@ class MavaeAgentService implements AiService {
         text:
             'Done. I cleared your saved channel preferences for this profile. I will ask again when there are multiple channel matches.',
       );
+    }
+    final study = studyReply(userText);
+    if (study != null) {
+      return study;
     }
     final hub = _homeHubReply(lowered);
     if (hub != null) {

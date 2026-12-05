@@ -20,6 +20,9 @@ abstract final class MavaeScreens {
   static const messages = 'messages';
   static const search = 'search';
 
+  /// Mavae's stories and books read aloud, and her classes (Learn).
+  static const stories = 'stories';
+  static const learn = 'learn';
   /// MILLITOP Home Hub; `homehub:/calendar` opens a Home Hub page.
   static const homeHub = 'homehub';
 }
@@ -154,6 +157,18 @@ const mavaeManual = <MavaeManualTopic>[
         'You can change playback speed, skip back 15 or forward 30 seconds, and download episodes for offline listening.',
     screen: MavaeScreens.podcasts,
     screenLabel: 'Open Podcasts',
+  ),
+  MavaeManualTopic(
+    id: 'stories',
+    title: 'Stories and learning with Mavae',
+    keywords: ['story', 'stories', 'bedtime story', 'read aloud', 'read a book', 'lesson', 'lessons', 'class', 'classes', 'tutor', 'homework', 'report card'],
+    answer:
+        'Press Read a story at the bottom of Home, or just ask me: "tell me a story about…" or "teach me…". '
+        'I make up stories from a few minutes to an hour (each character gets their own voice), read books from the library, '
+        'stop for questions and carry on where we left off. "Get it ready for bedtime" prepares it ahead so it plays straight through. '
+        'In Learn I plan a class, teach each lesson at your pace, answer questions and check what you learned; progress and report cards are also in Drive → Study.',
+    screen: MavaeScreens.stories,
+    screenLabel: 'Open stories',
   ),
   MavaeManualTopic(
     id: 'youtube',

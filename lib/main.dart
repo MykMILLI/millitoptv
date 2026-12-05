@@ -51,6 +51,7 @@ import 'services/shared_family_album_service.dart';
 import 'services/media_catalog_warmup.dart';
 import 'screens/music_screen.dart';
 import 'screens/podcasts_screen.dart';
+import 'screens/mavae_stories_screen.dart';
 import 'services/podcast_playback.dart';
 import 'services/sleep_sounds_controller.dart';
 import 'widgets/podcast_player_bar.dart';
@@ -3489,6 +3490,20 @@ class _LauncherState extends State<Launcher>
                                           : 'Disconnected',
                                     ),
                                   ),
+                            ),
+                            storiesChip: OutlinedButton.icon(
+                              key: const ValueKey('footer-stories'),
+                              onPressed: !canLeave()
+                                  ? null
+                                  : () => Navigator.of(context).push<void>(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => MavaeStoriesScreen(
+                                          profileId: widget.profileId,
+                                        ),
+                                      ),
+                                    ),
+                              icon: const Icon(Icons.auto_stories),
+                              label: const Text('Read a story'),
                             ),
                             sleepChip: ListenableBuilder(
                               listenable: Listenable.merge([

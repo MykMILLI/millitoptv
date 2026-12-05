@@ -4,6 +4,9 @@ import 'app_quit_button.dart';
 class LauncherFooter extends StatelessWidget {
   final Widget connection;
   final Widget? sleepChip;
+
+  /// Mavae's stories, next to bedtime.
+  final Widget? storiesChip;
   final String profileName;
   final VoidCallback? onSwitchProfile;
   final bool blocked;
@@ -13,6 +16,7 @@ class LauncherFooter extends StatelessWidget {
     super.key,
     required this.connection,
     this.sleepChip,
+    this.storiesChip,
     required this.profileName,
     this.onSwitchProfile,
     this.blocked = false,
@@ -29,6 +33,7 @@ class LauncherFooter extends StatelessWidget {
         runSpacing: 8,
         children: [
           connection,
+          if (storiesChip != null) storiesChip!,
           if (sleepChip != null) sleepChip!,
           ConstrainedBox(
             constraints: BoxConstraints(

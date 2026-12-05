@@ -22,6 +22,7 @@ import '../../screens/message_inbox.dart';
 import '../../screens/playlists_screen.dart';
 import '../../screens/podcasts_screen.dart';
 import '../../screens/youtube_screen.dart';
+import '../../screens/mavae_stories_screen.dart';
 import 'mavae_manual.dart';
 import 'mavae_access.dart';
 import '../../services/mavae_music_curator.dart';
@@ -141,7 +142,7 @@ class _MavaeHostState extends State<MavaeHost> {
   Future<void> openMatch(AiMediaMatch selected) async {
     if (!mounted) return;
     if (selected.mediaType == 'screen') {
-      await _openScreen(selected.mediaId);
+      await _openScreen(selected.mediaId, prompt: selected.overview);
       return;
     }
     final connection = DeviceConnection.instance.connectionKey;
@@ -257,8 +258,9 @@ class _MavaeHostState extends State<MavaeHost> {
     );
   }
 
-  /// Opens a screen named in Mavae's manual (see [MavaeScreens]).
-  Future<void> _openScreen(String screen) async {
+  /// Opens a screen named in Mavae's manual (see [MavaeScreens]). [prompt] is
+  /// what was asked for, for screens that start from it (a story, a class).
+  Future<void> _openScreen(String screen, {String? prompt}) async {
     if (screen == MavaeScreens.homeHub || screen.startsWith('${MavaeScreens.homeHub}:')) {
       if (!DeviceConnection.instance.homeHubEnabled) return;
       final page = screen.contains(':') ? screen.substring(screen.indexOf(':') + 1) : null;
@@ -279,6 +281,8 @@ class _MavaeHostState extends State<MavaeHost> {
       MavaeScreens.appStore => AppStoreScreen(profileId: profileId),
       MavaeScreens.settings => AppSettingsScreen(profileId: profileId),
       MavaeScreens.account => CustomerAccountPanel(profileId: profileId),
+      MavaeScreens.stories => MavaeStoriesScreen(profileId: profileId, prompt: prompt),
+      MavaeScreens.learn => MavaeStoriesScreen(profileId: profileId, learn: true, prompt: prompt),
       MavaeScreens.messages => Scaffold(
         appBar: AppBar(title: const Text('Messages')),
         body: MessageInbox(profileId: profileId),
