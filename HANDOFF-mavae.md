@@ -390,3 +390,30 @@ Order (quick, high-impact first; each item committed + logged here):
 - Dec 4 (late): P4a done (90b9eb8). lib/features/millitop_ai/mavae_study.dart (DeviceMavaeStudy -> /api/device/mavae/study, MavaeStoryReader waits on story.audio then plays line-by-line with style:'story' + voice/mood, MavaeReadAloud), lib/screens/mavae_stories_screen.dart (Stories/Learn tabs, story player with pause/ask/keep going, class + lesson screens with read-aloud, ask, check). Opened by Mavae intent (MavaeAgentService.studyReply, same cues as dashboard studyIntent), manual topic 'stories', and a 'Read a story' button beside Sleep on the Home footer. Tests: test/features/millitop_ai/mavae_study_test.dart; full suite 865 pass, analyze clean. Next: P4b paired release.
 - Dec 4 (late): Found master had 5 commits never merged into this branch (Mavae meeting context/skills, Drive error logging, music radio - the app parts were already here). Merged (12f1afd), all 394 dashboard tests pass, dashboard redeployed so those server features are live again. **P4b done: paired release 2.1.0+80** - Android APK + source + Windows installer published, public SHA-256 verified, registered PAUSED (no devices assigned), web app redeployed, Quick downloads verified. Release pipeline fix fc64bf0: journals are read as UTF-8 (notes with an ellipsis/arrow used to stop the run at 'Published metadata differs'). Everything in section 9 is done; remaining is owner testing on devices (music sync, Rachel's Live TV, stories/lessons, expressive chat voice). Note: master is behind feat/mavae-drive; merge the branch to master when the owner is happy.
 - Dec 4 (night): Owner hit 'Mavae couldn't finish that' planning a class from an uploaded EPUB (Python, 59 chapters). Cause: course plan JSON hit Ollama's num_predict (done_reason 'length' at 1256 tokens) because the model wrote a lesson per chapter. Fix (dashboard, deployed): exact lesson count with chapters grouped, budget 300+75/lesson words, and model.json retries a cut-off answer with double room. Verified live: 200 in 37 s, 12 lessons tied to chapters. Note: ModelError (502) responses are not logged by the dashboard; reproduce with curl to http://192.168.1.36:8185/api/drive/mavae/study using the drive_bridge_key secret.
+
+## 10. Dec 4 night request: standards-aligned, authentic classes (plan; tick as done, status at the bottom)
+
+Owner's words: lesson count must come from the context (bigger book/context = more, longer lessons; slower is fine, authentic matters). Plans follow Ohio + U.S. accreditation-style standards.
+- K-12 (Ohio): every lesson aligned to a specific Ohio Learning Standard for the grade/subject, citing the code; course fits the 20-credit diploma (4 ELA, 4 math incl. Algebra 2/equiv, 3 science, 3 social studies, 0.5 health, 0.5 PE, 5 electives; financial literacy + fine arts where relevant); supports graduation competency (ELA/math) and readiness seals.
+- College (HLC/ODHE): title, credit hours, prerequisites, measurable outcomes; fit to program curriculum/gen-ed/assessment; faculty qualifications; specialized accreditor for professional fields.
+- Every lesson: 1 standards, 2 measurable objectives, 3 materials + instruction sequence with times, 4 differentiation/accommodations (IEP/ELL), 5 formative + summative assessment with rubric, 6 evidence of mastery tied to objectives, 7 original content, sources cited, no fabricated facts.
+
+Owner's decisions (ask_user): verified Ohio standards **catalog** (Math, ELA, Science, Social Studies first; then Financial Literacy, Fine Arts, Health, PE, CS, World Languages); adult/self-study classes: **Mavae asks the learner** (college-style HLC vs professional/CEU); lesson plans written **in the background** after the syllabus (progress shown; a lesson opened early is written first); **web research allowed** for sources when no book.
+
+Design (dashboard `tmp_remote_dashboard/server`):
+- S1 `ohio-standards.mjs` + `data/ohio-standards/<subject>.json` ({code, grade, subject, strand, text}, with the official document title/URL/year). Built from official Ohio DEW documents by `tools/build-ohio-standards.mjs` (or hand-checked extraction). The model only picks codes from the list given for the grade/subject; any code not in the catalog is dropped. Subjects without catalog data say "no Ohio standard catalogued" rather than inventing one.
+- S2 Framework: `k12-ohio` (grade K-12), `college` (college/master's, or adult choosing it), `professional` (adult choosing it). course.create with an adult level and no `framework` returns `{ask:'framework', options}`; UIs show the choice.
+- S3 Scope from context: book -> lessons from its size (words per lesson by level; long chapters split, short ones grouped); K-12 -> enough lessons to teach every standard picked for the course; college -> credit hours x 15 weeks contact time; stated duration/goals respected. No fixed 12.
+- S4 Multi-step generation (never one giant JSON): A course frame (framework fields, outcomes, credit/diploma fit, units); B one call per unit -> lessons (title, objectives, standard codes, chapter span); C background queue -> one full lesson plan per lesson (the 7 parts) stored in study_lessons.content.plan; resumes after restarts; course shows plans ready/total. lesson.start teaches from the plan.
+- S5 Sources: book chapters cited by title/chapter; web via mavae-search results given to the model with ids; only provided ids may be cited (others dropped); standards validated against S1.
+- S6 UIs: Drive Study.vue (framework choice, syllabus details, lesson plan sections, progress), Drive copies (`Lesson plans/`), Home Hub Learn page, TV lesson screen shows the plan parts. syllabusText includes the framework details.
+- S7 tests, deploy dashboard, Drive, Hub (targeted from feaf6f6); TV app changes ship in the next paired release (ask owner).
+
+Checklist:
+- [ ] S1 Ohio standards catalog (core four)
+- [ ] S2 framework + ask
+- [ ] S3 scope sizing
+- [ ] S4 multi-step generation + background plan queue
+- [ ] S5 sources + validation
+- [ ] S6 UIs (Drive, Hub, TV)
+- [ ] S7 tests + deploys
