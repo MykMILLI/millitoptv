@@ -31,11 +31,18 @@ function fakePool() {
 function fakeDrive({ approve = true } = {}) {
   const calls = [];
   let challenge = null;
-  const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
+  const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
+  let approvedByDrive = false;
   const fetchImpl = async (url, init = {}) => {
     const u = new URL(url);
     const body = init.body ? JSON.parse(init.body) : null;
-    calls.push({ path: u.pathname + u.search, method: init.method ?? 'GET', auth: init.headers?.Authorization, body, redirect: init.redirect });
+    calls.push({ path: u.pathname + u.search, method: init.method ?? 'GET', auth: init.headers?.Authorization, xauth: init.headers?.['X-Auth'], body, redirect: init.redirect });
+    if (u.pathname === '/api/login') return body?.tokenHash === 'goodhash-goodhash-1234' ? reply(200, 'aaa.bbb.ccc') : reply(403, 'no');
+    if (u.pathname === '/api/sync/pair/approve') {
+      if (init.headers?.['X-Auth'] !== 'aaa.bbb.ccc') return reply(401, 'no');
+      approvedByDrive = true;
+      return reply(200, { approved: true });
+    }
     if (u.pathname === '/api/sync/pair/start') {
       challenge = body.challenge;
       assert.equal(body.kind, 'mavae');
@@ -43,7 +50,7 @@ function fakeDrive({ approve = true } = {}) {
     }
     if (u.pathname === '/api/sync/pair/claim') {
       assert.equal(createHash('sha256').update(body.verifier).digest('base64url'), challenge);
-      return approve ? reply(200, { status: 'approved', token: TOKEN, device: { name: 'Mavae assistant', expiresAt: new Date(Date.now() + 86400000).toISOString() } }) : reply(200, { status: 'pending' });
+      return approve || approvedByDrive ? reply(200, { status: 'approved', token: TOKEN, device: { name: 'Mavae assistant', expiresAt: new Date(Date.now() + 86400000).toISOString() } }) : reply(200, { status: 'pending' });
     }
     if (init.headers?.Authorization !== `Bearer ${TOKEN}`) return reply(401, { error: 'no' });
     if (u.pathname === '/api/mavae/search') {
@@ -62,7 +69,7 @@ function fakeDrive({ approve = true } = {}) {
   return { fetchImpl, calls };
 }
 
-function setup(options) {
+function setup(options, extra = {}) {
   const drive = fakeDrive(options);
   const pool = fakePool();
   const events = [];
@@ -72,6 +79,7 @@ function setup(options) {
     pairings: new DrivePairings(),
     journal: async (house, list) => { events.push(...list); },
     log: { warn() {} },
+    ...extra,
   });
   return { ...drive, pool, tools, events };
 }
@@ -198,4 +206,107 @@ test('play and about can find the file by name, and ask when it is not clear', a
   const about = await t.tools.run(ana, 'drive.about', { query: 'notes' });
   assert.equal(about.file.text, 'hello');
   assert.match((await t.tools.run(ana, 'drive.play', {})).text, /Which file/);
+});
+
+test('signed in with Supabase: Mavae links herself, no approval step', async () => {
+  const t = setup({ approve: false }, { signIn: async email => (email === ana.email ? 'goodhash-goodhash-1234' : null) });
+  const r = await t.tools.run(ana, 'drive.link');
+  assert.equal(r.linked, true);
+  assert.equal(r.actions.length, 0);
+  const approve = t.calls.find(c => c.path === '/api/sync/pair/approve');
+  assert.equal(approve.xauth, 'aaa.bbb.ccc');
+  assert.deepEqual(approve.body, { id: 'a'.repeat(32) });
+  const found = await t.tools.run(ana, 'drive.search', { query: 'up', kind: 'video' });
+  assert.match(found.text, /Up\.mkv/);
+  assert.ok(!JSON.stringify([...t.pool.rows.values()]).includes(TOKEN));
+});
+
+test('the status poll links her automatically, and a search links on first use', async () => {
+  const t = setup({ approve: false }, { signIn: async () => 'goodhash-goodhash-1234' });
+  assert.equal((await t.tools.run(ana, 'drive.status')).linked, true);
+  const u = setup({ approve: false }, { signIn: async () => 'goodhash-goodhash-1234' });
+  assert.match((await u.tools.run(ana, 'drive.search', { query: 'up' })).text, /Up\.mkv/);
+});
+
+test('no Supabase link or Drive refuses: falls back to the manual link, and waits before retrying', async () => {
+  let made = 0;
+  const t = setup({ approve: false }, { signIn: async () => { made++; return 'badhash-badhash-123456'; } });
+  const r = await t.tools.run(ana, 'drive.link');
+  assert.equal(r.linked, false);
+  assert.equal(r.actions[0].type, 'open_link');
+  await t.tools.run(ana, 'drive.status');
+  assert.equal(made, 1);
+  const none = setup({ approve: false }, { signIn: async () => null });
+  assert.equal((await none.tools.run(ana, 'drive.link')).actions[0].type, 'open_link');
+});
+
+import { meetingsDigest, parseBrief } from './mavae-drive.mjs';
+
+const BRIEF = { v: 1, id: 'm-1', title: 'IT priorities', date: 'Thu Dec 3, 2026', status: 'running', updated: 5,
+  points: [{ name: 'Core switches', office: 'Main', priority: 'H', due: 'Dec 20', done: false, roadblock: 'Vendor date', openQuestions: ['Who owns cutover?'] }],
+  decisions: [{ point: 'Wi-Fi', question: 'Which vendor?', answer: 'Ubiquiti' }],
+  followups: [
+    { id: 'f1', text: 'Walk the annex', owner: 'Mykal', due: 'Dec 10', done: false, from: 'Core switches', place: 'Annex, 12 Main St', date: '2026-12-10', time: '09:30', calendar: true },
+    { id: 'f2', text: 'Order cables', owner: '', due: '', done: false, from: 'Core switches' },
+    { id: 'f3', text: 'Old thing', owner: 'Dana', due: '', done: true, from: 'Wi-Fi' },
+  ] };
+
+test('a meeting summary is read, and anything else is ignored', () => {
+  assert.equal(parseBrief('not json'), null);
+  assert.equal(parseBrief(JSON.stringify({ v: 2 })), null);
+  assert.equal(parseBrief(JSON.stringify(BRIEF)).title, 'IT priorities');
+});
+
+test('the digest lists open follow-ups with owner, place and day, and skips done ones', () => {
+  const text = meetingsDigest([BRIEF]);
+  assert.match(text, /MEETING: IT priorities \(Thu Dec 3, 2026\)/);
+  assert.match(text, /Walk the annex \(owner Mykal\) due Dec 10 at Annex, 12 Main St on 2026-12-10 09:30 \[marked for the family calendar\]/);
+  assert.match(text, /Order cables \(no owner yet\)/);
+  assert.ok(!text.includes('Old thing'));
+  assert.match(text, /Wi-Fi: Which vendor\? -> Ubiquiti/);
+});
+
+test('drive.meetings reads the summaries as that person and returns text for her to answer from', async () => {
+  const t = setup({ approve: false }, { signIn: async () => 'goodhash-goodhash-1234' });
+  const original = t.calls;
+  // A drive that has one summary file.
+  const drive = fakeDriveWithBrief();
+  const tools = createDriveTools({
+    links: new DriveLinkStore(fakePool(), new DriveSealer('test-secret-value')),
+    client: new DriveClient({ baseUrl: 'https://files.example.net', fetchImpl: drive.fetchImpl }),
+    pairings: new DrivePairings(), log: { warn() {} }, signIn: async () => 'goodhash-goodhash-1234',
+  });
+  const r = await tools.run(ana, 'drive.meetings', { query: '' });
+  assert.equal(r.file.name, 'your meetings');
+  assert.match(r.file.text, /Walk the annex/);
+  assert.ok(original);
+  const paths = drive.calls.map(c => c.path);
+  assert.ok(paths.some(p => p.startsWith('/api/mavae/search?q=.brief.txt')));
+  assert.ok(paths.some(p => p.startsWith('/api/mavae/file?path=%2FMeetings%2Fm-1.brief.txt')));
+});
+
+function fakeDriveWithBrief() {
+  const calls = [];
+  const reply = (status, body) => ({ ok: status < 400, status, json: async () => body, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
+  const fetchImpl = async (url, init = {}) => {
+    const u = new URL(url);
+    const body = init.body ? JSON.parse(init.body) : null;
+    calls.push({ path: u.pathname + u.search });
+    if (u.pathname === '/api/login') return reply(200, 'aaa.bbb.ccc');
+    if (u.pathname === '/api/sync/pair/start') return reply(200, { requestId: 'a'.repeat(32), verificationPath: 'x' });
+    if (u.pathname === '/api/sync/pair/approve') return reply(200, { approved: true });
+    if (u.pathname === '/api/sync/pair/claim') return reply(200, { status: 'approved', token: TOKEN, device: { name: 'Mavae assistant', expiresAt: new Date(Date.now() + 86400000).toISOString() } });
+    if (u.pathname === '/api/mavae/search') return reply(200, { results: [{ path: '/Meetings/m-1.brief.txt', name: 'm-1.brief.txt', kind: 'text', dir: false }, { path: '/Notes/other.brief.txt', name: 'other.brief.txt', kind: 'text', dir: false }] });
+    if (u.pathname === '/api/mavae/file') return reply(200, { path: '/Meetings/m-1.brief.txt', name: 'm-1.brief.txt', kind: 'text', readable: true, text: JSON.stringify(BRIEF) });
+    return reply(404, { error: body ? 'no' : 'not here' });
+  };
+  return { fetchImpl, calls };
+}
+
+test('the meeting digest names attached files and where they are in Drive', () => {
+  const text = meetingsDigest([{ ...BRIEF, files: [
+    { name: 'Re cutover.msg', kind: 'email', point: 'Core switches', path: '/Meetings/m-1/Re cutover.msg' },
+    { name: 'example.com', kind: 'web' }
+  ] }]);
+  assert.match(text, /Attached: Re cutover\.msg \(email, for Core switches, in Drive at \/Meetings\/m-1\/Re cutover\.msg\); example\.com \(web\)/);
 });

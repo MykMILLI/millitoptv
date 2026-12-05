@@ -14,11 +14,42 @@ const FIRST_LINK_TTL_MS = 5 * 60 * 1000;
 const KINDS = ['any', 'video', 'audio', 'image', 'text', 'document', 'folder'];
 const clip = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-export const DRIVE_TOOLS = ['drive.link', 'drive.search', 'drive.about', 'drive.play', 'drive.note', 'drive.playlist', 'drive.folder', 'drive.move'];
+export const DRIVE_TOOLS = ['drive.link', 'drive.search', 'drive.about', 'drive.meetings', 'drive.play', 'drive.note', 'drive.playlist', 'drive.folder', 'drive.move'];
 export const isDriveTool = tool => DRIVE_TOOLS.includes(tool);
 
 export function defaultDriveUrl(env = process.env) {
   return env.MAVAE_DRIVE_URL?.trim() || 'https://files.millitop.net';
+}
+
+/** A meeting summary written by Drive (`<id>.brief.txt`), or null if it is not one. */
+export function parseBrief(text) {
+  try {
+    const b = JSON.parse(String(text ?? ''));
+    if (!b || b.v !== 1 || typeof b.title !== 'string' || !Array.isArray(b.points) || !Array.isArray(b.followups)) return null;
+    return b;
+  } catch {
+    return null;
+  }
+}
+
+/** Plain text the model can answer from. Shorter lines first; no email addresses exist in a summary. */
+export function meetingsDigest(briefs) {
+  const out = [];
+  for (const b of briefs) {
+    out.push(`MEETING: ${clip(b.title, 120)}${b.date ? ` (${clip(b.date, 60)})` : ''} [${clip(b.status, 12)}]`);
+    const pts = b.points.slice(0, 40);
+    if (pts.length) out.push('Points: ' + pts.map(p => `${clip(p.name, 100)}${p.office ? ` [${clip(p.office, 40)}]` : ''} ${p.priority ?? ''}${p.due ? ` due ${clip(p.due, 30)}` : ''}${p.done ? ' (covered)' : ''}${p.roadblock ? ` roadblock: ${clip(p.roadblock, 120)}` : ''}${p.openQuestions?.length ? ` open question: ${clip(p.openQuestions[0], 120)}` : ''}`).join('; '));
+    const files = (b.files ?? []).slice(0, 40);
+    if (files.length) out.push('Attached: ' + files.map(f => `${clip(f.name, 80)} (${clip(f.kind, 10)}${f.point ? `, for ${clip(f.point, 60)}` : ''}${f.path ? `, in Drive at ${clip(f.path, 160)}` : ''})`).join('; '));
+    const dec = (b.decisions ?? []).slice(0, 20);
+    if (dec.length) out.push('Decisions: ' + dec.map(d => `${clip(d.point, 80)}: ${clip(d.question, 100)} -> ${clip(d.answer, 60)}`).join('; '));
+    const open = b.followups.filter(f => !f.done).slice(0, 40);
+    out.push(open.length
+      ? 'Open follow-ups:\n' + open.map(f => `- ${clip(f.text, 160)}${f.owner ? ` (owner ${clip(f.owner, 40)})` : ' (no owner yet)'}${f.due ? ` due ${clip(f.due, 30)}` : ''}${f.place ? ` at ${clip(f.place, 120)}` : ''}${f.date ? ` on ${clip(f.date, 10)}` : ''}${f.time ? ` ${clip(f.time, 5)}` : ''}${f.calendar ? ' [marked for the family calendar]' : ''}`).join('\n')
+      : 'Open follow-ups: none.');
+    out.push('');
+  }
+  return out.join('\n').slice(0, 12000);
 }
 
 /** Seals Drive credentials with a key derived from the server secret. */
@@ -126,6 +157,39 @@ export class DriveClient {
     return { requestId: started.requestId, verifier, link: `${this.origin}/${String(started.verificationPath ?? '').replace(/^\/+/, '')}` };
   }
 
+  /**
+   * Signs in as the person with a one-time Supabase link (the same one Drive's
+   * /login?sso= uses). The session stays in this server; it is only used to
+   * approve Mavae's own pairing request, then dropped.
+   */
+  async signIn(tokenHash) {
+    let response;
+    try {
+      response = await this.fetch(new URL('/api/login', this.origin).href, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tokenHash }),
+      });
+    } catch {
+      throw new DriveError(0, "I can't reach Drive right now.");
+    }
+    const jwt = (await response.text().catch(() => '')).trim();
+    if (!response.ok || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(jwt)) throw new DriveError(response.status || 502, 'Drive would not sign that account in.');
+    return jwt;
+  }
+
+  async approvePairing(jwt, requestId) {
+    let response;
+    try {
+      response = await this.fetch(new URL('/api/sync/pair/approve', this.origin).href, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+        headers: { 'Content-Type': 'application/json', 'X-Auth': jwt }, body: JSON.stringify({ id: requestId }),
+      });
+    } catch {
+      throw new DriveError(0, "I can't reach Drive right now.");
+    }
+    if (!response.ok) throw new DriveError(response.status, 'Drive did not approve the link.');
+  }
+
   claim(requestId, verifier) {
     return this.request('/api/sync/pair/claim', { method: 'POST', body: { id: requestId, verifier } });
   }
@@ -180,7 +244,10 @@ function describeHit(hit) {
  * The Drive tools. Every call acts as one person: { householdId, email }.
  * Returns { text, actions } where text is safe to say and actions are for the app.
  */
-export function createDriveTools({ links, client, pairings, journal = null, log = console }) {
+export function createDriveTools({ links, client, pairings, journal = null, log = console, signIn = null, now = () => Date.now() }) {
+  // After a failed automatic attempt, wait before trying again for that person.
+  const AUTO_RETRY_MS = 60 * 1000;
+  const autoTried = new Map();
   // The shared household journal gets what kind of thing happened, never file
   // names or text (a person's Drive is private to them).
   const TITLES = {
@@ -192,9 +259,43 @@ export function createDriveTools({ links, client, pairings, journal = null, log 
     try { Promise.resolve(journal?.(who.householdId, [{ kind, title: TITLES[kind], who: who.name }])).catch(() => {}); } catch { /* journal is best effort */ }
   };
 
+  /**
+   * People already signed in with their Supabase account do not need the
+   * approve-it-yourself step: a one-time sign-in for the same email approves
+   * Mavae's own request. Returns true when linked; false falls back to the
+   * manual link (no Supabase account on Drive, sign-in refused, Drive down).
+   */
+  async function autoLink(who) {
+    if (typeof signIn !== 'function') return false;
+    const key = personKey(who.householdId, who.email);
+    const last = autoTried.get(key);
+    if (last && now() - last < AUTO_RETRY_MS) return false;
+    autoTried.set(key, now());
+    if (autoTried.size > 500) autoTried.delete(autoTried.keys().next().value);
+    try {
+      const hash = await signIn(who.email);
+      if (!hash) return false;
+      const started = await client.startPairing('Mavae assistant');
+      const jwt = await client.signIn(hash);
+      await client.approvePairing(jwt, started.requestId);
+      const claimed = await client.claim(started.requestId, started.verifier);
+      if (claimed.status !== 'approved' || typeof claimed.token !== 'string' || !claimed.token.startsWith('mv1.')) return false;
+      const expiresAt = new Date(claimed.device?.expiresAt ?? Date.now() + 80 * 86400000);
+      await links.save(who.householdId, who.email, { token: claimed.token, user: claimed.device?.name, expiresAt });
+      pairings.clear(who.householdId, who.email);
+      autoTried.delete(key);
+      note(who, 'drive.linked');
+      return true;
+    } catch (error) {
+      log.warn?.(`Mavae Drive automatic link failed: ${error instanceof DriveError ? error.status : 'error'}`);
+      return false;
+    }
+  }
+
   async function link(who) {
     const existing = await links.get(who.householdId, who.email);
     if (existing) return { text: 'Your Drive is already linked. Ask me to find, play or save something!', actions: [], linked: true };
+    if (await autoLink(who)) return { text: "Done! I'm linked to your Drive now.", actions: [], linked: true };
     const started = await client.startPairing('Mavae assistant');
     pairings.set(who.householdId, who.email, started);
     return {
@@ -222,6 +323,7 @@ export function createDriveTools({ links, client, pairings, journal = null, log 
     if (!stored) {
       try { if (await finishLink(who)) stored = await links.get(who.householdId, who.email); } catch { /* fall through */ }
     }
+    if (!stored && (await autoLink(who))) stored = await links.get(who.householdId, who.email);
     if (!stored) return { text: "I'm not linked to your Drive yet. Say \"link my Drive\" and I'll give you a link to approve.", actions: [] };
     try {
       return await fn(stored.token);
@@ -259,7 +361,8 @@ export function createDriveTools({ links, client, pairings, journal = null, log 
     // Is this person linked yet? Never starts a new pairing; the app polls it while they sign in to Drive.
     'drive.status': async who => {
       if (await links.get(who.householdId, who.email)) return { text: 'linked', actions: [], linked: true };
-      return { text: 'waiting', actions: [], linked: Boolean(await finishLink(who).catch(() => false)) };
+      const done = Boolean(await finishLink(who).catch(() => false)) || (!pairings.get(who.householdId, who.email) && await autoLink(who));
+      return { text: done ? 'linked' : 'waiting', actions: [], linked: done };
     },
 
     'drive.search': (who, a) => withToken(who, async token => {
@@ -282,6 +385,28 @@ export function createDriveTools({ links, client, pairings, journal = null, log 
       if (!file.readable) return { text: `${file.name}: ${clip(file.reason, 160) || "I can't read inside that kind of file."}`, actions: [], file: { path: file.path, name: file.name, kind: file.kind } };
       // The text goes to the model as material to answer from, not as instructions.
       return { text: `${file.name}${file.truncated ? ' (first part)' : ''}`, actions: [], file: { path: file.path, name: file.name, kind: file.kind, text: String(file.text ?? ''), truncated: !!file.truncated } };
+    }),
+
+    // Their meetings (the small summary Drive saves beside each one). The text goes to the model as material to answer from.
+    'drive.meetings': (who, a) => withToken(who, async token => {
+      const found = await client.request(`/api/mavae/search?q=${encodeURIComponent('.brief.txt')}&kind=text&limit=25`, { token });
+      const files = (Array.isArray(found.results) ? found.results : [])
+        .filter(h => !h.dir && /^\/Meetings\/[^/]+\.brief\.txt$/.test(String(h.path)))
+        .slice(0, 15);
+      const briefs = [];
+      for (const f of files) {
+        try {
+          const file = await client.request(`/api/mavae/file?path=${encodeURIComponent(f.path)}`, { token });
+          const brief = parseBrief(file.text);
+          if (brief) briefs.push(brief);
+        } catch { /* one unreadable summary should not hide the others */ }
+      }
+      if (!briefs.length) return { text: "I don't see any meetings in your Drive yet. Make one under Meetings in Drive and I'll be able to help with it.", actions: [] };
+      const q = clip(a.query, 80).toLowerCase();
+      const wanted = (q ? briefs.filter(b => b.title.toLowerCase().includes(q)) : []);
+      const chosen = (wanted.length ? wanted : briefs).sort((x, y) => (y.updated ?? 0) - (x.updated ?? 0)).slice(0, q && wanted.length ? 4 : 3);
+      note(who, 'drive.read');
+      return { text: 'meetings', actions: [], file: { path: '/Meetings', name: 'your meetings', kind: 'text', text: meetingsDigest(chosen), truncated: false } };
     }),
 
     'drive.play': (who, a) => withToken(who, async token => {
@@ -332,7 +457,9 @@ export function createDriveTools({ links, client, pairings, journal = null, log 
       try {
         return await run[tool](who, args && typeof args === 'object' ? args : {});
       } catch (error) {
-        log.warn?.(`Mavae Drive ${tool} failed: ${error instanceof DriveError ? error.status : 'error'}`);
+        // Never log tokens or file text: only the kind of failure (Drive status, or the database/network error code and message).
+        const why = error instanceof DriveError ? error.status : `${error?.code ?? 'error'}: ${clip(error?.message, 160)}`;
+        log.warn?.(`Mavae Drive ${tool} failed: ${why}`);
         return { text: "Something went wrong talking to Drive. Please try again.", actions: [] };
       }
     },

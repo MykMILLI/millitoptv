@@ -1,4 +1,5 @@
 import { MAVAE_PERSONA } from './mavae-persona.mjs';
+import { skillsFor } from './mavae-expertise.mjs';
 
 // Ollama's context window, in tokens, and how long the model stays loaded. Every call uses the
 // SAME window: Ollama reloads the whole model (~8 s on the AI server) whenever num_ctx changes,
@@ -120,6 +121,16 @@ Explain limitations when relevant, not as a disclaimer on every response.
 Never invent citations or URLs. Never ask for passwords or tokens.
 Answer the user's question directly. Prefer short, useful responses.`;
 
+// The same professional depth she has in Home Hub (lawyer, underwriter, English
+// teacher, executive assistant, business executive), when the question calls for it.
+function withSkills(instructions, messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const last = [...list].reverse().find(m => m?.role === 'user');
+  const history = list.filter(m => m !== last).map(m => ({ text: String(m?.text ?? '') }));
+  const skills = skillsFor(String(last?.text ?? ''), history);
+  return skills ? `${instructions}\n\n${skills}` : instructions;
+}
+
 export async function askOllama(messages, {
   fetchImpl = fetch,
   baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
@@ -142,7 +153,7 @@ export async function askOllama(messages, {
     body: JSON.stringify({
       model,
       messages: [
-        {role: 'system', content: localInstructions},
+        {role: 'system', content: withSkills(localInstructions, messages)},
         ...messages.map(({role, text}) => ({role, content: text}))
       ],
       think: false,
