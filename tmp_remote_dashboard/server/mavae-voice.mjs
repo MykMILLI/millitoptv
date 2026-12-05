@@ -163,7 +163,7 @@ export class MavaeVoice {
     }
   }
 
-  async synthesize(rawText, { mood, voice: requested, expressive = false } = {}) {
+  async synthesize(rawText, { mood, voice: requested, expressive = false, expressiveTimeout = 120000 } = {}) {
     const text = speechText(rawText);
     if (!text) return null;
     this.prune();
@@ -180,7 +180,7 @@ export class MavaeVoice {
         const response = await this.fetch(`${remote.url}/v1/audio/speech`, {
           method: 'POST',
           redirect: 'error',
-          signal: AbortSignal.timeout(120000),
+          signal: AbortSignal.timeout(expressiveTimeout),
           headers: { 'Content-Type': 'application/json', 'x-voice-key': remote.key },
           body: JSON.stringify({ ...line, response_format: 'mp3' }),
         });
@@ -271,8 +271,10 @@ export function registerMavaeVoiceRoutes(app, { pool, limiter, bridgeKey, voice 
       return await voice.synthesize(req.body?.text, {
         mood: typeof req.body?.mood === 'string' ? req.body.mood : undefined,
         voice: typeof req.body?.voice === 'string' ? req.body.voice : undefined,
-        // Stories and lessons ask for her expressive voice; chat replies stay quick.
-        expressive: req.body?.style === 'story'
+        // She always speaks in her expressive voice. A story line may wait for the GPU; a chat
+        // reply falls back to her usual voice rather than keep someone waiting.
+        expressive: true,
+        expressiveTimeout: req.body?.style === 'story' ? 120000 : 20000
       });
     } catch (error) {
       log.warn?.(`Mavae voice unavailable: ${error?.message ?? error}`);

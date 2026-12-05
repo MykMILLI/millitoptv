@@ -113,7 +113,7 @@ test('story characters can speak in their own voice, if the voice server has it'
   assert.deepEqual(bodies.map(b => b.voice), ['am_puck', 'af_heart']);
 });
 
-test('story lines use her expressive voice with the line\'s mood; chat stays on her usual voice', async () => {
+test('story lines use her expressive voice with the line\'s mood', async () => {
   const calls = [];
   const fetchImpl = async (url, init) => { calls.push({ url, headers: init.headers, body: JSON.parse(init.body) }); return new Response(Buffer.alloc(3000)); };
   const v = new MavaeVoice({ baseUrl: 'http://tts', voice: 'af_heart', fetchImpl, expressive: () => ({ url: 'http://gpu:8795', key: 'k' }) });
@@ -124,8 +124,17 @@ test('story lines use her expressive voice with the line\'s mood; chat stays on 
   await v.synthesize('Once upon a time.', { mood: 'nonsense', expressive: true });
   assert.equal(calls[1].body.voice, 'af_heart');
   assert.equal(calls[1].body.mood, 'warm');
-  await v.synthesize('Sure, added milk.', {});
-  assert.equal(calls[2].url, 'http://tts/v1/audio/speech');
+});
+
+test('chat replies from the TV and Home Hub are spoken in her expressive voice too', async () => {
+  const seen = [];
+  const voice = { synthesize: async (text, options) => { seen.push(options); return { id: 'x'.repeat(24), audio: Buffer.from('ID3') }; } };
+  await serve({ pool, voice, bridgeKey: () => 'hub-key' }, async base => {
+    const post = (path, body, headers) => fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    await post('/api/device/mavae/speech', { text: 'Sure, added milk.' }, { authorization: `Bearer ${goodToken}` });
+    await post('/api/hub/mavae/speech', { text: 'Once upon a time.', style: 'story' }, { 'x-hub-key': 'hub-key' });
+  });
+  assert.deepEqual(seen.map(o => [o.expressive, o.expressiveTimeout]), [[true, 20000], [true, 120000]]);
 });
 
 test('if the expressive voice is down she still reads in her usual voice, never another', async () => {
