@@ -459,11 +459,11 @@ const slidesSchema = (lab) => ({
   type: 'object', required: ['slides', 'exit_ticket'],
   properties: {
     slides: list({
-      type: 'object', required: ['kind', 'title', 'board', 'say', 'minutes'],
+      // Flat and all required (empty when unused): small models skip optional nested objects.
+      type: 'object', required: ['kind', 'title', 'board', 'say', 'minutes', 'question', 'answer', 'instructions', 'starter', 'expected', 'hints'],
       properties: {
         kind: { type: 'string', enum: SLIDE_KINDS }, title: str, board: str, say: str, minutes: { type: 'integer' },
-        lab: { type: 'object', required: ['instructions'], properties: { instructions: str, starter: str, expected: str, hints: list(str) } },
-        check: { type: 'object', required: ['question', 'answer'], properties: { question: str, answer: str } }
+        question: str, answer: str, instructions: str, starter: str, expected: str, hints: { type: 'array', items: str }
       }
     }, 4),
     exit_ticket: list(questionSchema, 3)
@@ -487,12 +487,13 @@ export async function writeSlides(model, { course, lesson, plan, technical = fal
     `"board" = exactly what you write on the whiteboard (short lines, key terms, formulas, diagrams in text${technical ? ', and code in plain text with correct indentation' : ''}), ` +
     `"say" = what you say out loud while pointing at the board (2 to 6 natural spoken sentences, warm, like a great teacher in front of the class; do not read the board word for word), and minutes.\n` +
     (technical
-      ? 'Include at least one worked example and at least one hands-on lab. A lab gives clear instructions, "starter" code the student completes (Python 3, standard library only, no input() calls, no files or network), what correct output looks like ("expected"), and 2 or 3 hints from gentle to specific.\n'
+      ? 'Include at least one worked example and at least one hands-on lab. A lab gives clear instructions (what to do, not the answer), "starter" code the student completes (Python 3, standard library only, no input() calls, no files or network), what correct output looks like ("expected"), and 2 or 3 hints from gentle to specific.\n'
       : 'Include at least one worked example and one hands-on practice activity (kind lab: instructions the student answers in writing, expected = what a good answer includes, and hints).\n') +
-    'Every lab slide MUST have its "lab" object. Add a quick check slide after each new idea: put the question in check.question and its answer in check.answer; ' +
+    'Every slide has the fields question, answer, instructions, starter, expected and hints: fill question and answer only on check slides, and instructions, starter, expected and hints only on lab slides; leave them empty (" or []) on other slides. ' +
+    'Add a quick check slide after each new idea (question = the question, answer = its answer); ' +
     'on a check slide the board shows only the question and you only ask it (never write or say the answer: the student answers first). End with a summary slide. Then write the exit ticket: 3 to 5 questions on the objectives ' +
     '(type "choice" with the answer exactly one of the choices, "truefalse", or "short" with a model answer), each tied to one objective. ' + HONESTY,
-    slidesSchema(technical), { words: 2600, temperature: 0.4 });
+    slidesSchema(technical), { words: 3600, temperature: 0.4 });
   const raw = (made.slides ?? []).filter(s => String(s.title ?? '').trim() || String(s.board ?? '').trim()).slice(0, 18).map(s => repairSlide(s, technical));
   const total = raw.reduce((n, s) => n + Math.max(1, Number(s.minutes) || 1), 0) || 1;
   const slides = raw.map((s, i) => {
@@ -518,12 +519,23 @@ export async function writeSlides(model, { course, lesson, plan, technical = fal
  * a lab without its details. Checks become real questions (answer kept back); labs get their details.
  */
 function repairSlide(s, technical) {
+  const filled = v => typeof v === 'string' && v.trim();
+  if (!s.check && filled(s.question)) s = { ...s, check: { question: s.question.trim(), answer: String(s.answer ?? '').trim() } };
+  if (!s.lab && filled(s.instructions)) {
+    s = { ...s, lab: { instructions: s.instructions.trim(), starter: String(s.starter ?? ''), expected: String(s.expected ?? ''), hints: Array.isArray(s.hints) ? s.hints.filter(filled) : [] } };
+  }
   if (s.kind === 'check' && !(s.check?.question && s.check?.answer)) {
     const board = String(s.board ?? '');
     const m = board.match(/Q[:.)]\s*([\s\S]+?)\s*\n?\s*A[:.)]\s*([\s\S]+)/i);
     if (!m) return { ...s, kind: 'teach' };
     const question = m[1].trim();
     return { ...s, board: `Q: ${question}`, say: `Quick check: ${question} Take a moment, then tell me your answer.`, check: { question, answer: m[2].trim() } };
+  }
+  if (s.kind === 'check' && s.check?.answer) {
+    const answer = s.check.answer.toLowerCase().trim();
+    const gives = v => answer.length > 2 && String(v ?? '').toLowerCase().includes(answer);
+    if (gives(s.say)) s = { ...s, say: `Quick check: ${s.check.question} Take a moment, then tell me your answer.` };
+    if (gives(s.board)) s = { ...s, board: `Q: ${s.check.question}` };
   }
   if (s.kind === 'lab' && !s.lab?.instructions) {
     return { ...s, lab: { instructions: String(s.board ?? s.say ?? '').trim(), starter: technical ? '# Your code here\n' : '', expected: '', hints: [] } };

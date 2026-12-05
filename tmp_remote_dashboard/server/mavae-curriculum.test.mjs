@@ -17,14 +17,15 @@ const MATH = {
   ]
 };
 
+const blank = { question: '', answer: '', instructions: '', starter: '', expected: '', hints: [] };
 const SLIDES = {
   slides: [
-    { kind: 'teach', title: 'What is a fraction?', board: '1/2 = one of two equal parts', say: 'A fraction names equal parts.', minutes: 10 },
-    { kind: 'lab', title: 'Lab: halves', board: 'print(...)', say: 'Your turn.', minutes: 20, lab: { instructions: 'Print one half as a decimal.', starter: 'print()', expected: '0.5', hints: ['Use /', 'print(1 / 2)'] } },
-    { kind: 'check', title: 'Quick check', board: '1/4?', say: 'Quick question.', minutes: 5, check: { question: 'How many quarters make a whole?', answer: '4' } },
-    { kind: 'summary', title: 'Summary', board: 'Equal parts', say: 'Great work today.', minutes: 10 },
-    { kind: 'check', title: 'Answer on the board', board: 'Q: What is 1/2 + 1/2? A: 1 whole', say: 'One half and one half make 1 whole.', minutes: 2 },
-    { kind: 'lab', title: 'Lab without details', board: 'Print 3/4 as a decimal.', say: 'Try it.', minutes: 5 }
+    { ...blank, kind: 'teach', title: 'What is a fraction?', board: '1/2 = one of two equal parts', say: 'A fraction names equal parts.', minutes: 10 },
+    { ...blank, kind: 'lab', title: 'Lab: halves', board: 'print(...)', say: 'Your turn.', minutes: 20, instructions: 'Print one half as a decimal.', starter: 'print()', expected: '0.5', hints: ['Use /', 'print(1 / 2)'] },
+    { ...blank, kind: 'check', title: 'Quick check', board: '1/4?', say: 'Quick question.', minutes: 5, question: 'How many quarters make a whole?', answer: '4' },
+    { ...blank, kind: 'summary', title: 'Summary', board: 'Equal parts', say: 'Great work today.', minutes: 10 },
+    { ...blank, kind: 'check', title: 'Answer on the board', board: 'Q: What is 1/2 + 1/2? A: 1 whole', say: 'One half and one half make 1 whole.', minutes: 2 },
+    { ...blank, kind: 'lab', title: 'Lab without details', board: 'Print 3/4 as a decimal.', say: 'Try it.', minutes: 5 }
   ],
   exit_ticket: [{ type: 'choice', prompt: 'Which is one half?', choices: ['1/2', '2/1'], answer: '1/2', objective: 'Partition a whole' },
     { type: 'truefalse', prompt: 'Parts of a fraction are equal.', answer: 'true', objective: 'Name the fraction' },
