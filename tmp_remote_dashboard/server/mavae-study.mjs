@@ -66,7 +66,8 @@ export class MemoryStudyStore {
   async setLessonPlan(lessonId, plan) { const l = this.lessons.get(lessonId); l.content = { ...(l.content ?? {}), plan }; }
   async addLessons(courseId, lessons) { for (const l of lessons) this.lessons.set(l.id, { ...l, course_id: courseId, content: l.content ?? null }); }
   async updateSyllabus(courseId, syllabus) { const c = this.courses.get(courseId); c.syllabus = syllabus; c.updated_at = new Date(); }
-  async listBuilding() { return [...this.courses.values()].filter(c => ['lessons', 'plans'].includes(c.syllabus?.build?.state)).map(c => ({ id: c.id, household_id: c.household_id })); }
+  async updateCourseMeta(courseId, { title, description }) { Object.assign(this.courses.get(courseId), { title, description, updated_at: new Date() }); }
+  async listBuilding() { return [...this.courses.values()].filter(c => ['planning', 'lessons', 'plans'].includes(c.syllabus?.build?.state)).map(c => ({ id: c.id, household_id: c.household_id })); }
   async getProgress(lessonId, email) { return this.progress.get(`${lessonId}|${email}`) ?? null; }
   async setProgress(lessonId, email, p) { this.progress.set(`${lessonId}|${email}`, { lesson_id: lessonId, student_email: email, ...p }); }
   async listProgress(courseId, email) { const ids = new Set([...this.lessons.values()].filter(l => l.course_id === courseId).map(l => l.id)); return [...this.progress.values()].filter(p => ids.has(p.lesson_id) && p.student_email === email); }
@@ -173,9 +174,12 @@ export class PgStudyStore {
   async updateSyllabus(courseId, syllabus) {
     await this.q('UPDATE millitop_tv.study_courses SET syllabus=$2::jsonb, updated_at=now() WHERE id=$1', [courseId, JSON.stringify(syllabus)]);
   }
+  async updateCourseMeta(courseId, { title, description }) {
+    await this.q('UPDATE millitop_tv.study_courses SET title=$2, description=$3, updated_at=now() WHERE id=$1', [courseId, title, description]);
+  }
   async listBuilding() {
     return this.q(`SELECT id, household_id FROM millitop_tv.study_courses
-      WHERE status='active' AND syllabus->'build'->>'state' IN ('lessons','plans') ORDER BY created_at`);
+      WHERE status='active' AND syllabus->'build'->>'state' IN ('planning','lessons','plans') ORDER BY created_at`);
   }
   async getProgress(lessonId, email) { return (await this.q('SELECT * FROM millitop_tv.study_lesson_progress WHERE lesson_id=$1 AND student_email=$2', [lessonId, email]))[0] ?? null; }
   async setProgress(lessonId, email, p) {
@@ -304,10 +308,90 @@ export class StudyService {
     await this.store.updateSyllabus(courseId, { ...course.syllabus, build: { ...course.syllabus.build, ...patch } });
   }
 
+  /** A: the syllabus (framework, outcomes, units and their size), from what was asked. */
+  async planSyllabus(course) {
+    const req = course.syllabus.build.request;
+    const framework = course.syllabus.framework.framework;
+    const lvl = course.level;
+    const material = course.material_id ? await this.store.getMaterial(course.household_id, course.material_id) : null;
+    const { topic, levelText, subjectKey, goals } = req;
+    const gradeInfo = framework === 'k12-ohio' ? gradeOf(levelText, topic) : null;
+    // Financial literacy is taught in Ohio's Economics and Financial Literacy course (social studies standards).
+    const catalogSubject = subjectKey === 'financial' && !this.standards.has('financial') ? 'social' : subjectKey;
+    const standards = framework === 'k12-ohio' && catalogSubject && gradeInfo
+      ? this.standards.standardsFor(catalogSubject, subjectKey === 'financial' && gradeInfo.grade === 'HS' ? { ...gradeInfo, course: 'Economics and Financial Literacy' } : gradeInfo)
+      : [];
+    const spans = material ? bookSpans(material.chapters, lvl, subjectKey) : null;
+    const minutes = LESSON_MINUTES[lvl] ?? 60;
+    const research = material ? [] : await this.research(`${topic} ${lvl} course syllabus`, 5);
+    const frame = await planFrame(this.model, {
+      framework, subject: topic, level: lvl, goals, material, spans, standards, gradeInfo, subjectKey, sources: research,
+      credits: req.credits, contactHours: req.hours
+    });
+
+    // Units and how many lessons each: the book's chapters, or what the course needs.
+    let units;
+    if (spans) {
+      units = unitsOfSpans(spans).map((group, i) => ({
+        title: `Unit ${i + 1}`, lessons: group.length, spans: group,
+        topics: [...new Set(group.flatMap(s => s.chapters.map(c => material.chapters[c]?.title).filter(Boolean)))].slice(0, 12),
+        standards: []
+      }));
+      // A K-12 book course still teaches standards: spread the grade's standards over its units.
+      if (standards.length) {
+        const per = Math.ceil(standards.length / units.length);
+        units.forEach((u, i) => { u.standards = standards.slice(i * per, (i + 1) * per).map(s => s.code); });
+      }
+    } else {
+      units = (frame.units ?? []).map(u => ({
+        title: String(u.title).slice(0, 200), topics: (u.topics ?? []).map(String).slice(0, 12),
+        lessons: Math.min(20, Math.max(1, Math.round(Number(u.lessons) || 1))),
+        standards: standards.length ? this.standards.valid(u.standards, standards) : []
+      })).filter(u => u.title);
+      if (!units.length) throw new Error('Mavae couldn\'t plan the units for that class');
+      // College courses meet for their credit hours: scale the units to that many class meetings.
+      if (framework === 'college') {
+        const target = collegeLessons(Number(frame.credit_hours) || 3, minutes);
+        const total = units.reduce((n, u) => n + u.lessons, 0);
+        units.forEach(u => { u.lessons = Math.max(1, Math.round((u.lessons / total) * target)); });
+      }
+      let total = units.reduce((n, u) => n + u.lessons, 0);
+      while (total > 180) { const big = units.reduce((a, b) => (b.lessons > a.lessons ? b : a)); big.lessons--; total--; }
+    }
+
+    let grading = (frame.grading ?? []).filter(g => g.percent > 0).map(g => ({ part: String(g.part).slice(0, 80), percent: g.percent }));
+    const sum = grading.reduce((n, g) => n + g.percent, 0);
+    grading = grading.length && sum > 0 ? grading.map(g => ({ ...g, percent: Math.round((g.percent / sum) * 100) }))
+      : [{ part: 'Quizzes', percent: 40 }, { part: 'Assignments', percent: 40 }, { part: 'Final test', percent: 20 }];
+    const lessonCount = units.reduce((n, u) => n + u.lessons, 0);
+    const perWeek = framework === 'k12-ohio' ? 5 : framework === 'college' ? Math.max(1, Math.round(lessonCount / 15)) : 2;
+    const details = frameworkDetails(framework, frame, { gradeInfo, subjectKey, standardsSource: standards.length ? this.standards.source(catalogSubject) : null });
+    if (framework === 'professional' && spans) {
+      // A book course's contact time is its lessons, not a guess.
+      details.contact_hours = Math.max(1, Math.round((lessonCount * minutes) / 60));
+      details.ceus = Math.round((details.contact_hours / 10) * 10) / 10;
+    }
+    await this.store.updateCourseMeta(course.id, {
+      title: String(frame.title).trim().slice(0, 200) || topic.slice(0, 200), description: String(frame.description ?? '').slice(0, 4000)
+    });
+    const syllabus = {
+      goals: (frame.outcomes ?? []).map(String).slice(0, 10), outcomes: (frame.outcomes ?? []).map(String).slice(0, 10),
+      weeks: Math.max(1, Math.ceil(lessonCount / perWeek)), minutes, grading, assessment_plan: String(frame.assessment_plan ?? '').slice(0, 2000),
+      framework: details, units: units.map(u => u.title), lessons_planned: lessonCount,
+      sources: research.map(s => ({ id: s.id, title: s.title, url: s.url })),
+      build: { state: 'lessons', next_unit: 0, units }
+    };
+    await this.store.updateSyllabus(course.id, syllabus);
+  }
+
   /** B: each unit's lessons, then C: every lesson's plan, in order. Safe to run again after a restart. */
   async build({ courseId, householdId }) {
     let course = await this.store.getCourse(householdId, courseId);
     if (!course?.syllabus?.build) return;
+    if (course.syllabus.build.state === 'planning' || !course.syllabus.build.units) {
+      await this.planSyllabus(course);
+      course = await this.store.getCourse(householdId, courseId);
+    }
     const build = course.syllabus.build;
     const framework = course.syllabus.framework?.framework;
     const material = course.material_id ? await this.store.getMaterial(householdId, course.material_id) : null;
@@ -589,72 +673,23 @@ const ACTIONS = {
     if (framework === 'ask' && args.v !== 2) framework = 'professional';
     if (framework === 'ask') return { ...FRAMEWORK_QUESTION };
     const topic = subject || material.title;
-    const goals = text(args.goals, 3000, 'Goals', { optional: true });
-    const gradeInfo = framework === 'k12-ohio' ? gradeOf(levelText, topic) : null;
     const subjectKey = subjectOf(`${topic} ${material?.title ?? ''}`);
-    // Financial literacy is taught in Ohio's Economics and Financial Literacy course (social studies standards).
-    const catalogSubject = subjectKey === 'financial' && !this.standards.has('financial') ? 'social' : subjectKey;
-    const standards = framework === 'k12-ohio' && catalogSubject && gradeInfo
-      ? this.standards.standardsFor(catalogSubject, subjectKey === 'financial' && gradeInfo.grade === 'HS' ? { ...gradeInfo, course: 'Economics and Financial Literacy' } : gradeInfo)
-      : [];
-    const spans = material ? bookSpans(material.chapters, lvl) : null;
-    const minutes = LESSON_MINUTES[lvl] ?? 60;
-    const research = material ? [] : await this.research(`${topic} ${lvl} course syllabus`, 5);
-    const frame = await planFrame(this.model, {
-      framework, subject: topic, level: lvl, goals, material, spans, standards, gradeInfo, subjectKey, sources: research,
-      credits: Number(args.credits) || null, contactHours: Number(args.hours) || null
-    });
-
-    // Units and how many lessons each: the book's spans, or what the course needs.
-    let units;
-    if (spans) {
-      units = unitsOfSpans(spans).map((group, i) => ({
-        title: `Unit ${i + 1}`, lessons: group.length, spans: group,
-        topics: [...new Set(group.flatMap(s => s.chapters.map(c => material.chapters[c]?.title).filter(Boolean)))].slice(0, 12),
-        standards: standards.length ? this.standards.valid(frame.units?.[i]?.standards ?? [], standards) : []
-      }));
-      // A K-12 book course still teaches standards: spread the grade's standards over its units.
-      if (standards.length && units.every(u => !u.standards.length)) {
-        const per = Math.ceil(standards.length / units.length);
-        units.forEach((u, i) => { u.standards = standards.slice(i * per, (i + 1) * per).map(s => s.code); });
-      }
-    } else {
-      units = (frame.units ?? []).map(u => ({
-        title: String(u.title).slice(0, 200), topics: (u.topics ?? []).map(String).slice(0, 12),
-        lessons: Math.min(20, Math.max(1, Math.round(Number(u.lessons) || 1))),
-        standards: standards.length ? this.standards.valid(u.standards, standards) : []
-      })).filter(u => u.title);
-      if (!units.length) throw new StudyError(502, 'Mavae couldn\'t plan the units for that class. Please try again.');
-      // College courses meet for their credit hours: scale the units to that many class meetings.
-      if (framework === 'college') {
-        const target = collegeLessons(Number(frame.credit_hours) || 3, minutes);
-        const total = units.reduce((n, u) => n + u.lessons, 0);
-        units.forEach(u => { u.lessons = Math.max(1, Math.round((u.lessons / total) * target)); });
-      }
-      let total = units.reduce((n, u) => n + u.lessons, 0);
-      while (total > 180) { const big = units.reduce((a, b) => (b.lessons > a.lessons ? b : a)); big.lessons--; total--; }
-    }
-
-    let grading = (frame.grading ?? []).filter(g => g.percent > 0).map(g => ({ part: String(g.part).slice(0, 80), percent: g.percent }));
-    const sum = grading.reduce((n, g) => n + g.percent, 0);
-    grading = grading.length && sum > 0 ? grading.map(g => ({ ...g, percent: Math.round((g.percent / sum) * 100) }))
-      : [{ part: 'Quizzes', percent: 40 }, { part: 'Assignments', percent: 40 }, { part: 'Final test', percent: 20 }];
-    const lessonCount = units.reduce((n, u) => n + u.lessons, 0);
-    const perWeek = framework === 'k12-ohio' ? 5 : framework === 'college' ? Math.max(1, Math.round(lessonCount / 15)) : 2;
-    const details = frameworkDetails(framework, frame, { gradeInfo, subjectKey, standardsSource: standards.length ? this.standards.source(catalogSubject) : null });
+    const spans = material ? bookSpans(material.chapters, lvl, subjectKey) : null;
+    if (spans && !spans.length) throw new StudyError(400, 'That book has no text Mavae can teach from.');
+    // The syllabus, lessons and lesson plans are all written in the background (it can take a while
+    // for a big course); the class appears now and fills in.
     const courseId = randomUUID();
-    const course = {
-      id: courseId, household_id: who.householdId, owner_email: who.email, title: String(frame.title).trim().slice(0, 200) || topic.slice(0, 200),
-      subject: topic.slice(0, 300), level: lvl, description: String(frame.description ?? '').slice(0, 4000), material_id: material?.id ?? null,
+    await this.store.addCourse({
+      id: courseId, household_id: who.householdId, owner_email: who.email, title: topic.slice(0, 200), subject: topic.slice(0, 300), level: lvl,
+      description: '', material_id: material?.id ?? null,
       syllabus: {
-        goals: (frame.outcomes ?? []).map(String).slice(0, 10), outcomes: (frame.outcomes ?? []).map(String).slice(0, 10),
-        weeks: Math.max(1, Math.ceil(lessonCount / perWeek)), minutes, grading, assessment_plan: String(frame.assessment_plan ?? '').slice(0, 2000),
-        framework: details, units: units.map(u => u.title), lessons_planned: lessonCount,
-        sources: research.map(s => ({ id: s.id, title: s.title, url: s.url })),
-        build: { state: 'lessons', next_unit: 0, units }
+        framework: { framework }, minutes: LESSON_MINUTES[lvl] ?? 60, lessons_planned: spans?.length ?? null,
+        build: { state: 'planning', request: {
+          topic, levelText, subjectKey, goals: text(args.goals, 3000, 'Goals', { optional: true }),
+          credits: Number(args.credits) || null, hours: Number(args.hours) || null
+        } }
       }
-    };
-    await this.store.addCourse(course, []);
+    }, []);
     // Who is taking it: named students (grown-ups choosing), otherwise the person asking.
     const students = Array.isArray(args.students) && who.kind !== 'child' && args.students.length
       ? args.students.filter(s => s && typeof s.email === 'string').slice(0, 30)
@@ -663,7 +698,6 @@ const ACTIONS = {
     this.queueBuild(courseId, who.householdId);
     return ACTIONS['course.get'].call(this, who, { courseId });
   },
-
   async 'course.get'(who, args) {
     const { course, teacherView } = await this.course(who, args.courseId);
     const [assignments, quizzes, progress] = await Promise.all([
@@ -700,7 +734,9 @@ const ACTIONS = {
   async 'course.rebuild'(who, args) {
     const { course } = await this.course(who, args.courseId);
     if (!course.syllabus?.build) return ACTIONS['course.get'].call(this, who, { courseId: course.id });
-    await this.store.updateSyllabus(course.id, { ...course.syllabus, build: { ...course.syllabus.build, state: course.syllabus.build.next_unit >= course.syllabus.build.units.length ? 'plans' : 'lessons', error: undefined } });
+    const b = course.syllabus.build;
+    const state = !b.units ? 'planning' : b.next_unit >= b.units.length ? 'plans' : 'lessons';
+    await this.store.updateSyllabus(course.id, { ...course.syllabus, build: { ...b, state, error: undefined } });
     this.queueBuild(course.id, course.household_id);
     return ACTIONS['course.get'].call(this, who, { courseId: course.id });
   },

@@ -60,7 +60,7 @@ test('a book sets the size: longer books make more lessons; long chapters split,
   const short = bookSpans([{ title: 'A', text: words(300) }, { title: 'B', text: words(300) }], 'college');
   assert.equal(short.length, 1);
   const long = bookSpans([{ title: 'A', text: words(300) }, { title: 'Big', text: words(20000) }, { title: 'C', text: words(4000) }], 'college');
-  assert.deepEqual(long.map(s => [s.chapters, s.part]), [[[0], 1], [[1], 1], [[1], 2], [[1], 3], [[1], 4], [[2], 1]]);
+  assert.deepEqual(long.map(s => s.chapters[0]), [0, 1, 1, 1, 1, 1, 1, 1, 2], 'a 20,000-word chapter is 7 lessons; its neighbours stay apart');
   assert.ok(bookSpans([{ title: 'Big', text: words(20000) }], 'elementary').length > bookSpans([{ title: 'Big', text: words(20000) }], 'college').length,
     'younger readers cover less per lesson');
 });
@@ -68,9 +68,10 @@ test('a book sets the size: longer books make more lessons; long chapters split,
 test('K-12 lessons cite only real Ohio standards for the grade, and plans carry the standard text', async () => {
   const study = service(model({ units: [{ title: 'Fractions', topics: ['unit fractions'], lessons: 2, standards: ['3.NF.1', '3.NF.2'] }] }));
   const made = await study.run(adult, 'course.create', { subject: 'Fractions', level: '3rd grade' });
-  assert.match(made.syllabus_text, /Ohio's Learning Standards: Mathematics \(2017\)/);
+  assert.equal(made.build.state, 'planning', 'the class appears at once and is planned in the background');
   await study.building;
   const built = await study.run(adult, 'course.get', { courseId: made.course.id });
+  assert.match(built.syllabus_text, /Ohio's Learning Standards: Mathematics \(2017\)/);
   assert.equal(built.lessons.length, 2, 'as many lessons as the units need');
   assert.deepEqual(built.lessons[0].standards, ['3.NF.1']);
   const got = await study.run(adult, 'lesson.plan', { lessonId: built.lessons[0].id });
@@ -84,13 +85,12 @@ test('a college course meets for its credit hours; without a book she researches
   const search = async query => { searched.push(query); return [{ title: 'Fractions explained', url: 'https://example.edu/fractions', snippet: 'A fraction is...', source: 'example.edu' }]; };
   const study = service(model({ units: [{ title: 'One', topics: ['a'], lessons: 1 }, { title: 'Two', topics: ['b'], lessons: 3 }] }), { search });
   const made = await study.run(adult, 'course.create', { subject: 'Discrete math', level: 'college' });
-  assert.equal(made.course.syllabus.framework.credit_hours, 3);
-  assert.match(made.course.syllabus.framework.faculty_qualifications, /HLC/);
-  assert.equal(made.build.lessons_planned, collegeLessons(3, 75), '3 credit hours = 36 meetings of 75 minutes');
-  const lesson = await study.run(adult, 'course.get', { courseId: made.course.id });
-  assert.equal(lesson.course.syllabus.sources[0].url, 'https://example.edu/fractions');
   await study.building;
   const built = await study.run(adult, 'course.get', { courseId: made.course.id });
+  assert.equal(built.course.syllabus.framework.credit_hours, 3);
+  assert.match(built.course.syllabus.framework.faculty_qualifications, /HLC/);
+  assert.equal(built.build.lessons_planned, collegeLessons(3, 75), '3 credit hours = 36 meetings of 75 minutes');
+  assert.equal(built.course.syllabus.sources[0].url, 'https://example.edu/fractions');
   const got = await study.run(adult, 'lesson.plan', { lessonId: built.lessons[0].id });
   assert.deepEqual(got.plan.sources.map(s => s.url), ['https://example.edu/fractions']);
   assert.doesNotMatch(got.plan.teaching_notes, /\[X7\]|\[O1\]/, 'citations to sources she was not given are removed');

@@ -935,7 +935,7 @@ class _MavaeCourseScreenState extends State<MavaeCourseScreen> {
       // While Mavae is still writing the class, look again every 20 seconds.
       final state = (data['build'] as Map?)?['state'];
       _refresh?.cancel();
-      if (state == 'lessons' || state == 'plans') {
+      if (state == 'planning' || state == 'lessons' || state == 'plans') {
         _refresh = Timer(const Duration(seconds: 20), () => unawaited(_load()));
       }
     } catch (error) {
@@ -956,6 +956,8 @@ class _MavaeCourseScreenState extends State<MavaeCourseScreen> {
   }
 
   String? _buildText(Map? build) => switch (build?['state']) {
+    'planning' =>
+      'Mavae is planning the syllabus: the framework, outcomes and how many lessons this class needs. It appears here in a minute or two.',
     'lessons' =>
       'Mavae is writing the lessons: ${build!['lessons_written']} of ${build['lessons_planned']} so far.',
     'plans' =>

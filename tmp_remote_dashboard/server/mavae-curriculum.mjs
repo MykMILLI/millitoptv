@@ -71,52 +71,80 @@ export const FRAMEWORK_QUESTION = {
 
 // ------------------------------------------------------------------ sizing
 // About how much a lesson covers when it teaches from a book (words read per lesson).
-const WORDS_PER_LESSON = { 'pre-k': 500, kindergarten: 700, elementary: 1500, 'middle school': 2500, 'high school': 3500, college: 5000, "master's": 6000, 'adult learner': 5000 };
+const WORDS_PER_LESSON = { 'pre-k': 500, kindergarten: 700, elementary: 1200, 'middle school': 1800, 'high school': 2500, college: 3000, "master's": 3500, 'adult learner': 2500 };
+// Technical books are dense (code, worked problems): about half as much per lesson.
+const DENSE = new Set(['cs', 'math', 'science']);
 export const LESSON_MINUTES = { 'pre-k': 20, kindergarten: 30, elementary: 45, 'middle school': 50, 'high school': 50, college: 75, "master's": 150, 'adult learner': 60 };
 const MAX_LESSONS = 180;
+// A chapter (or part, unit, project, appendix) heading starts a new unit; lessons never span two.
+const HEADING = /^(chapter|part|unit|module|section|lesson|project|appendix|book)\b\s*[\divxlc:.\s-]/i;
+// Front and back matter is not taught.
+const MATTER = /^(thank you|one last thing|acknowledg|about the (author|publisher)|copyright|(table of )?contents|dedication|also by|index$|bibliography|notes$)|\.(docx?|pdf|epub|txt)$/i;
 
 const words = text => (String(text ?? '').match(/\S+/g) ?? []).length;
 
 /**
- * Splits a book into lesson spans by how much a learner at this level reads in
- * a lesson: long chapters become several lessons, short neighbours share one.
- * Each span: { chapter (first), chapters: [i...], part, parts, words }.
+ * Splits a book into lessons the way a teacher would: by its chapters, with
+ * long sections split and short neighbouring sections taught together, sized
+ * by how much a learner at this level reads in a lesson. Each span:
+ * { chapter (first), chapters: [i...], part, parts, words, group (its unit) }.
  */
-export function bookSpans(chapters, level) {
-  const per = WORDS_PER_LESSON[levelOf(level)] ?? 4000;
+export function bookSpans(chapters, level, subjectKey = null) {
+  const per = Math.round((WORDS_PER_LESSON[levelOf(level)] ?? 2500) * (DENSE.has(subjectKey) ? 0.5 : 1));
   const spans = [];
   let open = null;
+  let group = 0;
+  let lastKind = null;
   chapters.forEach((c, i) => {
+    const title = String(c.title ?? '').trim();
     const w = words(c.text);
+    if (MATTER.test(title) || w === 0) return;
+    if (HEADING.test(title) && (open || spans.length)) {
+      const kind = title.match(/^[a-z]+/i)[0].toLowerCase();
+      // Appendices are one unit; a project's parts stay in the project.
+      const continues = (kind === 'appendix' && lastKind === 'appendix') || (kind === 'part' && lastKind === 'project');
+      if (!continues) {
+        if (open) { spans.push(open); open = null; }
+        group++;
+        lastKind = kind;
+      }
+    } else if (HEADING.test(title)) {
+      lastKind = title.match(/^[a-z]+/i)[0].toLowerCase();
+    }
     if (w > per * 1.4) {
       if (open) { spans.push(open); open = null; }
       const parts = Math.min(12, Math.round(w / per));
-      for (let p = 0; p < parts; p++) spans.push({ chapter: i, chapters: [i], part: p + 1, parts, words: Math.round(w / parts) });
+      for (let p = 0; p < parts; p++) spans.push({ chapter: i, chapters: [i], part: p + 1, parts, words: Math.round(w / parts), group });
       return;
     }
     if (open && open.words + w > per * 1.2) { spans.push(open); open = null; }
-    if (!open) open = { chapter: i, chapters: [], part: 1, parts: 1, words: 0 };
+    if (!open) open = { chapter: i, chapters: [], part: 1, parts: 1, words: 0, group };
     open.chapters.push(i);
     open.words += w;
   });
   if (open) spans.push(open);
-  // Never more lessons than a course can hold: merge neighbours evenly.
+  // Never more lessons than a course can hold: merge the smallest neighbours (same unit first).
   while (spans.length > MAX_LESSONS) {
-    for (let i = 0; i + 1 < spans.length && spans.length > MAX_LESSONS; i++) {
-      const [a, b] = [spans[i], spans[i + 1]];
-      spans.splice(i, 2, { chapter: a.chapter, chapters: [...new Set([...a.chapters, ...b.chapters])], part: a.part, parts: a.parts, words: a.words + b.words });
+    let best = 0;
+    let bestCost = Infinity;
+    for (let i = 0; i + 1 < spans.length; i++) {
+      const cost = spans[i].words + spans[i + 1].words + (spans[i].group === spans[i + 1].group ? 0 : 1e9);
+      if (cost < bestCost) { bestCost = cost; best = i; }
     }
+    const [a, b] = [spans[best], spans[best + 1]];
+    spans.splice(best, 2, { chapter: a.chapter, chapters: [...new Set([...a.chapters, ...b.chapters])], part: a.part, parts: a.parts, words: a.words + b.words, group: a.group });
   }
-  return spans.filter(s => s.words > 0 || s.chapters.length);
+  return spans;
 }
 
-/** Groups lesson spans into units of about `size`, keeping a split chapter in one unit. */
-export function unitsOfSpans(spans, size = 6) {
+/** Groups lesson spans into units: one per chapter (long chapters split into units of about `size`). */
+export function unitsOfSpans(spans, size = 8) {
   const units = [];
   let current = [];
   for (const s of spans) {
-    const sameChapter = current.length && current.at(-1).chapter === s.chapter && s.part > 1;
-    if (current.length >= size && !sameChapter) { units.push(current); current = []; }
+    const newChapter = current.length && current.at(-1).group !== s.group;
+    const full = current.length >= size && !(current.at(-1).chapter === s.chapter && s.part > 1);
+    if (newChapter || full) { units.push(current); current = []; }
     current.push(s);
   }
   if (current.length) units.push(current);
@@ -389,6 +417,8 @@ export function frameworkDetails(framework, frame, { gradeInfo = null, subjectKe
 export function frameworkText(details) {
   if (!details?.framework) return [];
   const lines = ['## Framework', `${FRAMEWORKS[details.framework]}`];
+  // While the syllabus is still being planned only the framework itself is known.
+  if (Object.keys(details).length === 1) return [...lines, ''];
   if (details.framework === 'k12-ohio') {
     if (details.grade) lines.push(`- Grade: ${details.grade === 'HS' ? 'high school' : details.grade}${details.course_name ? ` (${details.course_name})` : ''}; subject: ${details.subject ?? 'general'}`);
     lines.push(`- Ohio diploma: ${details.diploma_area ? `${details.credit} credit toward ${details.diploma_area} (20-credit diploma: ${OHIO_DIPLOMA.map(d => `${d.credits} ${d.area}`).join(', ')})` : 'no high school credit'}`);

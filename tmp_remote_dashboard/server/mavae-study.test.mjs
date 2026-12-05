@@ -60,12 +60,12 @@ test('a course built from a book teaches, checks, adapts, grades and reports', a
   const made = await study.run(mom, 'course.create', { materialId: added.material.id, level: '2nd grade', weeks: 1, students: [{ email: 'avery@example.com', name: 'Avery' }] });
   assert.equal(made.course.level, 'elementary');
   assert.equal(made.course.syllabus.framework.framework, 'k12-ohio', 'a 2nd grade class follows Ohio K-12');
-  assert.equal(made.build.state, 'lessons', 'the syllabus comes back first; lessons are written in the background');
+  assert.equal(made.build.state, 'planning', 'the class appears at once; syllabus, lessons and plans are written in the background');
   await study.building;
   const built = await study.run(mom, 'course.get', { courseId: made.course.id });
   assert.equal(built.build.state, 'done');
-  assert.equal(built.lessons.length, 1, 'a two-paragraph book is one lesson, not a fixed count');
-  assert.equal(built.build.plans_ready, 1);
+  assert.equal(built.lessons.length, 2, 'one lesson per chapter of this short book, not a fixed count');
+  assert.equal(built.build.plans_ready, 2);
   assert.match(built.syllabus_text, /Ohio K-12[\s\S]*1\. The Den[\s\S]*Students: Avery/);
   const planned = await study.run(mom, 'lesson.plan', { lessonId: built.lessons[0].id });
   assert.deepEqual(planned.plan.sources.map(s => s.id), ['B1'], 'only sources she was given are cited');
