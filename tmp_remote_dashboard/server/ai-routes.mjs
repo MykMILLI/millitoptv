@@ -30,7 +30,9 @@ export function registerAiRoutes(app, pool, {
   planner = askMavaePlan,
   sportsProvider = askPerplexitySports,
   drive = null,
-  enabled = () => process.env.MILLITOP_AI_ENABLED === 'true'
+  enabled = () => process.env.MILLITOP_AI_ENABLED === 'true',
+  // Whether a household's TVs may use Mavae (tvadmin's app access; on for the Mills-Roberts Home).
+  mavaeAllowed = async () => true
 } = {}) {
   const preAuthLimit = rateLimit({windowMs: 60000, limit: 30,
     standardHeaders: 'draft-8', legacyHeaders: false,
@@ -60,6 +62,9 @@ export function registerAiRoutes(app, pool, {
         LIMIT 1`, [createHash('sha256').update(match[1]).digest('hex')]);
       if (!result.rowCount) return res.status(401).json({error: 'Device credential is invalid or revoked.'});
       req.aiDevice = result.rows[0];
+      if (!(await mavaeAllowed(req.aiDevice.household_id))) {
+        return res.status(403).json({error: 'Mavae isn\'t switched on for this household. Ask MILLITOP to turn it on.'});
+      }
       next();
     } catch { return res.status(503).json({error: 'Device access could not be verified.'}); }
   }

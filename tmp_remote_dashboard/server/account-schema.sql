@@ -208,3 +208,24 @@ GRANT USAGE, SELECT ON SEQUENCE millitop_tv.mavae_journal_id_seq TO "millitop_tv
 DROP POLICY IF EXISTS backend_access ON millitop_tv.mavae_journal;
 CREATE POLICY backend_access ON millitop_tv.mavae_journal FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true);
 INSERT INTO millitop_tv.account_schema (version) VALUES (4) ON CONFLICT DO NOTHING;
+
+-- Per-household app defaults (app-access.mjs). Each person's own access lives in their MILLITOP
+-- account (auth.users app_metadata.apps); this only says what new people in a household get.
+CREATE TABLE IF NOT EXISTS millitop_tv.household_app_policy (
+  household_id uuid PRIMARY KEY REFERENCES millitop_tv.households(id) ON DELETE CASCADE,
+  auto boolean NOT NULL DEFAULT false,
+  adult jsonb NOT NULL DEFAULT '{}'::jsonb,
+  child jsonb NOT NULL DEFAULT '{}'::jsonb,
+  devices_mavae boolean NOT NULL DEFAULT false,
+  updated_by text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE millitop_tv.household_app_policy ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON millitop_tv.household_app_policy FROM anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON millitop_tv.household_app_policy TO millitop_tv_api;
+DROP POLICY IF EXISTS backend_access ON millitop_tv.household_app_policy;
+CREATE POLICY backend_access ON millitop_tv.household_app_policy FOR ALL TO millitop_tv_api USING (true) WITH CHECK (true);
+INSERT INTO millitop_tv.household_app_policy (household_id, auto, adult, child, devices_mavae, updated_by)
+VALUES ('664d46b2-dd0a-41d5-b420-f1875b7d5ad3', true,
+  '{"homehub":"basic","millitoptv":true,"drive":"user","mavae":true}', '{"homehub":"basic","millitoptv":true,"mavae":true}', true, 'setup')
+ON CONFLICT (household_id) DO NOTHING;

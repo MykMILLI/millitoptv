@@ -38,8 +38,9 @@ function memberFromHeader(req) {
 }
 
 export function registerMavaeStudyRoutes(app, {
-  pool, study, limiter, bridgeKey, sameKey, householdFor, driveKey = readDriveKey, log = console
+  pool, study, limiter, bridgeKey, sameKey, householdFor, driveKey = readDriveKey, access = null, log = console
 }) {
+  const NO_MAVAE = 'Mavae isn\'t switched on for your account. Ask your household admin.';
   const limit = limiter({ windowMs: 60000, limit: 40, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Mavae is busy teaching. Try again in a moment.' } });
   const uploadLimit = limiter({ windowMs: 60 * 60000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Too many books uploaded this hour.' } });
   const raw = express.raw({ type: () => true, limit: MAX_BOOK_BYTES + 1024 });
@@ -76,6 +77,7 @@ export function registerMavaeStudyRoutes(app, {
     if (!email) throw new StudyError(400, 'Add an email to your Home Hub profile so Mavae can keep your classes and stories.');
     const householdId = await householdFor({ email, emails: Array.isArray(admins) ? admins.filter(e => typeof e === 'string').slice(0, 10) : [] });
     const kind = KINDS.has(member?.kind) ? member.kind : 'adult';
+    if (access && !(await access.allows(email, 'mavae', { unknown: true }))) throw new StudyError(403, NO_MAVAE);
     return { householdId, email, name: String(member?.name ?? '').slice(0, 120), kind };
   }
   app.post('/api/hub/mavae/study', limit, async (req, res) => {
@@ -103,6 +105,7 @@ export function registerMavaeStudyRoutes(app, {
       WHERE c.token_hash = $1 AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at > now())
         AND d.revoked_at IS NULL AND h.active = true LIMIT 1`, [createHash('sha256').update(match[1]).digest('hex')]);
     if (!r.rowCount) throw new StudyError(401, 'Device credential is invalid or revoked.');
+    if (access && !(await access.devicesMavae(r.rows[0].household_id))) throw new StudyError(403, 'Mavae isn\'t switched on for this household.');
     // Each TV profile is its own student, like Mavae in Drive.
     return { householdId: r.rows[0].household_id, email: `tv-profile-${id}@tv.invalid`, name: String(profileName ?? '').slice(0, 120), kind: 'adult' };
   }
@@ -124,6 +127,7 @@ export function registerMavaeStudyRoutes(app, {
     if (!sameKey(req.get('x-drive-key') ?? '', key)) throw new StudyError(401, 'Not allowed.');
     const email = String(user?.email ?? '').trim().toLowerCase();
     if (!email) throw new StudyError(400, 'Your Drive account needs an email address to use Study.');
+    if (access && !(await access.allows(email, 'mavae'))) throw new StudyError(403, NO_MAVAE);
     const householdId = await householdFor({ email, emails: [email] });
     return { householdId, email, name: String(user?.name ?? '').slice(0, 120), kind: KINDS.has(user?.kind) ? user.kind : 'adult' };
   }
