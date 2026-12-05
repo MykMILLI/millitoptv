@@ -43,7 +43,7 @@ $added = @(
   'server/mavae-journal.mjs', 'server/mavae-journal.test.mjs', 'web/MavaeJournalPanel.jsx',
   'server/mavae-search.mjs', 'server/mavae-search.test.mjs',
   # Mavae in each person's own Drive (and the tests that go with the changed AI routes).
-  'server/mavae-drive.mjs', 'server/mavae-drive.test.mjs', 'server/hub-mavae-drive.test.mjs',
+  'server/mavae-math.mjs', 'server/mavae-math.test.mjs', 'server/mavae-expertise.mjs', 'server/mavae-expertise.test.mjs', 'server/mavae-drive.mjs', 'server/mavae-drive.test.mjs', 'server/hub-mavae-drive.test.mjs',
   'server/mavae-drive-schema.sql', 'server/verify-mavae-drive-schema.mjs',
   'server/ai-routes.test.mjs', 'server/ai-planner.test.mjs', 'server/ai-registration.test.mjs',
   # Watch parties (routes, relay, browser join page) and their admin panel.

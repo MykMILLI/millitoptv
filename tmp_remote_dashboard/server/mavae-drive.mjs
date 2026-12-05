@@ -194,12 +194,13 @@ export function createDriveTools({ links, client, pairings, journal = null, log 
 
   async function link(who) {
     const existing = await links.get(who.householdId, who.email);
-    if (existing) return { text: 'Your Drive is already linked. Ask me to find, play or save something!', actions: [] };
+    if (existing) return { text: 'Your Drive is already linked. Ask me to find, play or save something!', actions: [], linked: true };
     const started = await client.startPairing('Mavae assistant');
     pairings.set(who.householdId, who.email, started);
     return {
       text: 'Open this link while signed in to your Drive and press "Link Mavae to my Drive". It works for 5 minutes. Then tell me you did it.',
       actions: [{ type: 'open_link', url: started.link, label: 'Link Mavae to my Drive' }],
+      linked: false, link: started.link,
     };
   }
 
@@ -252,8 +253,14 @@ export function createDriveTools({ links, client, pairings, journal = null, log 
 
   const run = {
     'drive.link': async who => (await finishLink(who).catch(() => false))
-      ? { text: "Done! I'm linked to your Drive now.", actions: [] }
+      ? { text: "Done! I'm linked to your Drive now.", actions: [], linked: true }
       : link(who),
+
+    // Is this person linked yet? Never starts a new pairing; the app polls it while they sign in to Drive.
+    'drive.status': async who => {
+      if (await links.get(who.householdId, who.email)) return { text: 'linked', actions: [], linked: true };
+      return { text: 'waiting', actions: [], linked: Boolean(await finishLink(who).catch(() => false)) };
+    },
 
     'drive.search': (who, a) => withToken(who, async token => {
       const kind = KINDS.includes(a.kind) ? a.kind : 'any';

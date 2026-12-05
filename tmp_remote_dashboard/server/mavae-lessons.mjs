@@ -16,6 +16,7 @@
 // Lessons never override her safety rules or what a person is allowed to do,
 // and she refuses to remember passwords, PINs or card numbers.
 
+import { KEEP_ALIVE, NUM_CTX } from './ai-provider.mjs';
 import { createHash } from 'node:crypto';
 
 const LESSON_MAX = 500;
@@ -360,8 +361,8 @@ export function ollamaAsk({ fetchImpl = fetch, baseUrl = process.env.MILLITOP_AI
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(40000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model, stream: false, think: false, format: 'json', keep_alive: '15m',
-        options: { num_ctx: 4096, num_predict: 300, temperature: 0.3 },
+        model, stream: false, think: false, format: 'json', keep_alive: KEEP_ALIVE,
+        options: { num_ctx: NUM_CTX, num_predict: 300, temperature: 0.3 },
         messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
       }),
     });

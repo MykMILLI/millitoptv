@@ -1,11 +1,13 @@
 import { MAVAE_PERSONA } from './mavae-persona.mjs';
 
-// Ollama's context window, in tokens. Normal chats use 8k; long messages
-// (people pasting a lot of context) get 16k so nothing is silently cut off.
-// About 3.5 characters per token, plus room for her instructions and reply.
-export function contextWindow(...texts) {
-  const chars = texts.flat().reduce((n, t) => n + String(t ?? '').length, 0);
-  return chars / 3.5 + 2500 > 8192 ? 16384 : 8192;
+// Ollama's context window, in tokens, and how long the model stays loaded. Every call uses the
+// SAME window: Ollama reloads the whole model (~8 s on the AI server) whenever num_ctx changes,
+// which was most of Mavae's delay. 16k fits long pasted messages; with flash attention and a q8
+// KV cache on the AI server it costs little memory. keep_alive -1 = never unload.
+export const NUM_CTX = Math.min(32768, Math.max(4096, Number(process.env.MILLITOP_AI_NUM_CTX) || 16384));
+export const KEEP_ALIVE = -1;
+export function contextWindow() {
+  return NUM_CTX;
 }
 import { readFile } from 'node:fs/promises';
 
@@ -145,9 +147,9 @@ export async function askOllama(messages, {
       ],
       think: false,
       stream: false,
-      keep_alive: '15m',
+      keep_alive: KEEP_ALIVE,
       options: {
-        num_ctx: contextWindow(localInstructions, messages.map(m => m.text)),
+        num_ctx: NUM_CTX,
         num_predict: 512,
         temperature: 0.6
       }

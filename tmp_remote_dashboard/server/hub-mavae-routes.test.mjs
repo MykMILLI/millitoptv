@@ -158,3 +158,78 @@ test('asking for a story or a lesson opens the Kids\' corner, other chat does no
     assert.equal(studyIntent(said), null, said);
   }
 });
+import { streamable, streamModel } from './hub-mavae-routes.mjs';
+
+test('streaming hides control lines and thinking from the visible text', () => {
+  assert.equal(streamable('Hello there'), 'Hello there');
+  assert.equal(streamable('Hello there\nMOOD: warm'), 'Hello there');
+  assert.equal(streamable('Sure.\nACTION: {"tool":"memo.add"}'), 'Sure.');
+  assert.equal(streamable('Sure.\nMOO'), 'Sure.');
+  assert.equal(streamable('<think>hmm</think>Hi'), 'Hi');
+  assert.equal(streamable('<think>still thinking'), '');
+  assert.equal(streamable('A moment, let me look.'), 'A moment, let me look.');
+});
+
+function ndjson(pieces) {
+  const enc = new TextEncoder();
+  return new Response(new ReadableStream({ start(c) { for (const p of pieces) c.enqueue(enc.encode(JSON.stringify({ message: { content: p } }) + '\n')); c.close(); } }));
+}
+
+test('streamModel yields words as they arrive, then the parsed reply', async () => {
+  let sent;
+  const fetchImpl = async (_url, init) => { sent = JSON.parse(init.body); return ndjson(['Okay, ', 'the total is ', '$630.', '\nMOOD: ', 'calm']); };
+  const events = [];
+  for await (const e of streamModel('what is the Akron budget', [], { name: 'Mykal' }, homeContext(), '', { fetchImpl, baseUrl: 'http://ai.local', canSearch: false })) events.push(e);
+  assert.equal(sent.stream, true);
+  assert.match(sent.messages[0].content, /Work mode/);
+  const deltas = events.filter(e => e.type === 'delta').map(e => e.text).join('');
+  assert.equal(deltas, 'Okay, the total is $630.');
+  const done = events.at(-1);
+  assert.equal(done.type, 'done');
+  assert.equal(done.reply.text, 'Okay, the total is $630.');
+  assert.equal(done.reply.mood, 'calm');
+});
+
+test('verified maths reaches the model, and bare sums skip it entirely', async () => {
+  let prompt = '';
+  const fetchImpl = async (_u, init) => { prompt = JSON.parse(init.body).messages[0].content; return ndjson(['Fine.']); };
+  for await (const _ of streamModel('I need to approve 15% of $4,200 for the Akron renovation budget', [], {}, homeContext(), '', { fetchImpl, baseUrl: 'http://ai.local', canSearch: false })) { /* drain */ }
+  assert.match(prompt, /Verified maths[\s\S]*= \$630\.00/);
+  await serve({ bridgeKey: () => 'k', ask: async () => { throw new Error('model must not be called'); } }, async url => {
+    const reply = await (await post(url, { message: "what's 15% of 4200?" }, 'k')).json();
+    assert.equal(reply.text, '15% of 4,200 is 630.');
+  });
+});
+
+test('the stream route sends deltas then a final answer, and needs the key', async () => {
+  const stream = async function* () { yield { type: 'delta', text: 'One. ' }; yield { type: 'delta', text: 'Two.' }; yield { type: 'done', reply: { text: 'One. Two.', actions: [], mood: 'warm' } }; };
+  await serve({ bridgeKey: () => 'k', stream }, async url => {
+    assert.equal((await post(`${url}/stream`, { message: 'what can you help me with today?' }, 'nope')).status, 401);
+    const text = await (await post(`${url}/stream`, { message: 'what can you help me with today?' }, 'k')).text();
+    const events = text.split('\n\n').filter(Boolean).map(l => JSON.parse(l.replace(/^data: /, '')));
+    assert.deepEqual(events.map(e => e.type), ['delta', 'delta', 'done']);
+    assert.equal(events.at(-1).text, 'One. Two.');
+  });
+  await serve({ bridgeKey: () => 'k', stream: async function* () { throw new Error('down'); } }, async url => {
+    const text = await (await post(`${url}/stream`, { message: 'what can you help me with today?' }, 'k')).text();
+    assert.match(text, /"type":"done"[\s\S]*thoughts are a little slow/);
+  });
+});
+
+test('connect-Drive route returns the sign-in link, then reports linked', async () => {
+  let linked = false;
+  const drive = { householdFor: async () => 'h1', tools: { run: async (who, tool) => {
+    assert.equal(who.email, 'a@b.co');
+    if (tool === 'drive.status') return { linked };
+    return { text: 'x', actions: [], linked: false, link: 'https://files.example/connect?x=1' };
+  } } };
+  await serve({ bridgeKey: () => 'k', drive }, async url => {
+    const body = { member: { name: 'A', email: 'a@b.co' } };
+    assert.equal((await post(`${url}/drive`, body)).status, 401);
+    const first = await (await post(`${url}/drive`, { ...body, action: 'link' }, 'k')).json();
+    assert.equal(first.link, 'https://files.example/connect?x=1');
+    assert.equal((await (await post(`${url}/drive`, { ...body, action: 'status' }, 'k')).json()).linked, false);
+    linked = true;
+    assert.equal((await (await post(`${url}/drive`, { ...body, action: 'status' }, 'k')).json()).linked, true);
+  });
+});

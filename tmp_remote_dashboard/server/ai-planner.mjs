@@ -1,4 +1,4 @@
-import { contextWindow } from './ai-provider.mjs';
+import { KEEP_ALIVE, NUM_CTX } from './ai-provider.mjs';
 const soundIds = ['heavy-rain', 'thunder', 'white-noise', 'pink-noise'];
 const string = maxLength => ({type: 'string', minLength: 1, maxLength});
 const object = properties => ({type: 'object', properties,
@@ -102,11 +102,11 @@ export async function askMavaePlan(messages, {
   const response = await fetchImpl(new URL('/api/chat', base).href, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(55000),
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({model, think: false, stream: false, keep_alive: '15m',
+    body: JSON.stringify({model, think: false, stream: false, keep_alive: KEEP_ALIVE,
       format: mavaePlanSchema,
       messages: [{role: 'system', content: instructions},
         ...messages.map(({role, text}) => ({role, content: text}))],
-      options: {num_ctx: contextWindow(instructions, messages.map(m => m.text)), num_predict: 768, temperature: 0.4}})
+      options: {num_ctx: NUM_CTX, num_predict: 768, temperature: 0.4}})
   });
   if (!response.ok) {
     await response.body?.cancel();

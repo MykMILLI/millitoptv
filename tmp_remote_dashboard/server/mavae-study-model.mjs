@@ -7,6 +7,8 @@
 // Long things (an hour-long story, a whole course) are made in pieces by the
 // callers; each call here is one piece. JSON replies use Ollama's structured
 // output and are checked against the schema; a bad reply is retried once.
+import { KEEP_ALIVE, NUM_CTX } from './ai-provider.mjs';
+
 export class ModelError extends Error {
   constructor(message) { super(message); this.status = 502; }
 }
@@ -50,18 +52,17 @@ export function createStudyModel({
     if (!baseUrl) throw new ModelError('Mavae\'s model is not set up on this server (MILLITOP_AI_OLLAMA_URL).');
     const base = new URL(baseUrl);
     if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) throw new ModelError('Invalid local AI URL');
-    const chars = system.length + prompt.length;
     const response = await fetchImpl(new URL('/api/chat', base).href, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model, stream: false, think: false, keep_alive: '15m',
+        model, stream: false, think: false, keep_alive: KEEP_ALIVE,
         ...(format ? { format } : {}),
         messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
         options: {
-          num_ctx: chars / 3.5 + words * 2 + 1500 > 8192 ? 16384 : 8192,
+          num_ctx: NUM_CTX,
           // About 1.4 tokens per English word, plus room for tags and JSON.
           num_predict: Math.min(6000, Math.round(words * 1.6) + 200),
           temperature

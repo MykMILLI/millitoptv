@@ -12,9 +12,11 @@
 import { readFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { MAVAE_PERSONA } from './mavae-persona.mjs';
-import { contextWindow } from './ai-provider.mjs';
+import { KEEP_ALIVE, NUM_CTX } from './ai-provider.mjs';
 import { looksLikeTeaching } from './mavae-lessons.mjs';
 import { DRIVE_TOOLS, isDriveTool } from './mavae-drive.mjs';
+import { MAVAE_EXPERTISE, isWorkTalk } from './mavae-expertise.mjs';
+import { CALCULATE_TOOL, mathBlock, mathDirect, runCalculate } from './mavae-math.mjs';
 import { WEB_SEARCH_TOOL, resultsBlock, searchEnabled, sourcesFrom, wantsSearch, webSearch } from './mavae-search.mjs';
 
 export const MOODS = ['warm', 'excited', 'playful', 'calm', 'gentle', 'sympathetic', 'serious'];
@@ -167,7 +169,7 @@ function timeOfDay(now = new Date()) {
   return hour < 5 ? 'late at night' : hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : hour < 21 ? 'evening' : 'night';
 }
 
-export function systemPrompt(member, home = homeContext(), lessons = '', { surface = 'voice', canSearch = false } = {}) {
+export function systemPrompt(member, home = homeContext(), lessons = '', { surface = 'voice', canSearch = false, work = false, math = '' } = {}) {
   const pages = HUB_PAGES.map(p => `- ${p.name} (${p.path}): ${p.help}`).join('\n');
   const tv = TV_TOPICS.map(t => `- ${t.help}`).join('\n');
   const first = String(member?.name || '').split(' ')[0] || 'a family member';
@@ -209,6 +211,7 @@ ${surface === 'app'
     ? `\n${first} is typing to you in the Mavae app on their phone or tablet, so they're reading, not listening: you can use up to two short paragraphs when the question deserves it. Still plain text, no markdown, lists or emoji.`
     : ''}
 ${canSearch ? `\nYou can search the internet with the web_search tool. Use it for anything current or that you don't know for sure (news, weather, sports, prices, hours, events, facts about the world). Never guess at current facts.` : `\nYou can't look things up online right now; if they need current information, say so kindly.`}
+${work ? `\n\n${MAVAE_EXPERTISE}` : ''}${math ? `\n\n${math}` : ''}
 Finally, on the very last line, say how you'd sound saying this, as one word: MOOD: warm, excited, playful, calm, gentle, sympathetic or serious.${lessons ? `\n\n${lessons}` : ''}`;
 }
 
@@ -255,8 +258,8 @@ async function askModel(message, history, member, home, lessons = '', {
       signal: AbortSignal.timeout(50000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model, stream: false, think: false, keep_alive: '15m',
-        options: { num_ctx: contextWindow(messages.map(m => m.content)), num_predict: surface === 'app' ? 600 : 320, temperature: 0.75 },
+        model, stream: false, think: false, keep_alive: KEEP_ALIVE,
+        options: { num_ctx: NUM_CTX, num_predict: surface === 'app' ? (work ? 700 : 600) : 320, temperature: work ? 0.5 : 0.75 },
         messages,
         ...(tools ? { tools } : {}),
       }),
@@ -271,8 +274,9 @@ async function askModel(message, history, member, home, lessons = '', {
       return [];
     }
   };
+  const work = isWorkTalk(message, history);
   const messages = [
-    { role: 'system', content: systemPrompt(member, home, lessons, { surface, canSearch }) },
+    { role: 'system', content: systemPrompt(member, home, lessons, { surface, canSearch, work, math: mathBlock(message) }) },
     ...history.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text })),
     { role: 'user', content: message },
   ];
@@ -285,13 +289,15 @@ async function askModel(message, history, member, home, lessons = '', {
       messages.splice(messages.length - 1, 0, { role: 'system', content: resultsBlock(message, results) });
     }
   }
-  let reply = await chat(messages, canSearch && !sources.length ? [WEB_SEARCH_TOOL] : undefined);
-  const calls = Array.isArray(reply.tool_calls) ? reply.tool_calls.filter(c => c?.function?.name === 'web_search').slice(0, 2) : [];
+  const tools = [...(canSearch && !sources.length ? [WEB_SEARCH_TOOL] : []), ...(work ? [CALCULATE_TOOL] : [])];
+  let reply = await chat(messages, tools.length ? tools : undefined);
+  const calls = Array.isArray(reply.tool_calls) ? reply.tool_calls.filter(c => ['web_search', 'calculate'].includes(c?.function?.name)).slice(0, 3) : [];
   if (calls.length) {
     messages.push({ role: 'assistant', content: reply.content || '', tool_calls: calls });
     for (const call of calls) {
       let args = call.function.arguments;
       if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+      if (call.function.name === 'calculate') { messages.push({ role: 'tool', content: runCalculate(args) }); continue; }
       const query = String(args?.query || message).slice(0, 200);
       const results = await lookUp(query);
       sources = sources.concat(sourcesFrom(results)).slice(0, 5);
@@ -354,74 +360,223 @@ export async function runDriveIntent(drive, { intent, body, message, history, me
   return { text: [result.text, ...links.map(a => a.url)].join('\n'), actions: rest };
 }
 
-export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey, ask = askModel, teach = null, lessonsFor = null, drive = null, log = console } = {}) {
-  const limit = limiter({ windowMs: 60000, limit: 60, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Mavae is busy. Try again in a moment.' } });
-  app.post('/api/hub/mavae', limit, async (req, res) => {
-    const key = bridgeKey();
-    if (!key) return res.status(503).json({ error: 'Mavae for Home Hub is not set up yet (bridge key missing).' });
-    if (!sameKey(req.get('x-hub-key') ?? '', key)) return res.status(401).json({ error: 'Not allowed.' });
-    const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 12000) : '';
-    if (!message) return res.status(400).json({ error: 'Ask me something.' });
-    const member = typeof req.body?.member === 'object' && req.body.member ? {
-      name: String(req.body.member.name ?? '').slice(0, 80),
-    } : {};
-    const history = Array.isArray(req.body?.history)
-      ? req.body.history.slice(-12).filter(m => m && typeof m.text === 'string').map(m => ({ role: m.role, text: m.text.slice(0, 4000) }))
-      : [];
-    // A correction ("no, I meant Costco", "remember that…"): Mavae learns.
-    if (teach && looksLikeTeaching(message, { afterReply: history.some(m => m.role === 'assistant') })) {
-      try {
-        const learned = await teach(req.body, message);
-        if (learned) return res.json({ actions: [], ...learned });
-      } catch (error) {
-        log.warn?.(`Hub Mavae could not learn: ${error?.message ?? error}`);
-      }
+/** Hide the control lines (ACTION / MOOD / PAGE) and any thinking from text that is still being written. */
+export function streamable(full) {
+  let text = String(full ?? '').replace(/<think>[\s\S]*?<\/think>/g, '');
+  const open = text.indexOf('<think>');
+  if (open >= 0) text = text.slice(0, open);
+  const control = /(^|\n)[ \t]*(?:ACTION:|MOOD:|PAGE:)/.exec(text);
+  if (control) text = text.slice(0, control.index);
+  // A last line that is still "A", "AC", "MOO"... might become a control line: wait for more.
+  const nl = text.lastIndexOf('\n');
+  const last = text.slice(nl + 1).trimStart();
+  if (last && ['ACTION:', 'MOOD:', 'PAGE:'].some(word => word.startsWith(last.toUpperCase()) && last.length < word.length)) text = text.slice(0, nl + 1);
+  return text.replace(/\s+$/, '');
+}
+
+/**
+ * The same answer as askModel, but written out as it is produced so the
+ * first words reach the screen (and the voice) in a fraction of the time.
+ * Yields { type: 'delta', text } while writing, then { type: 'done', reply }.
+ */
+export async function* streamModel(message, history, member, home, lessons = '', {
+  fetchImpl = fetch,
+  baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
+  model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b',
+  surface = 'voice',
+  search = webSearch,
+  canSearch = searchEnabled(),
+  signal = null,
+} = {}) {
+  if (!baseUrl) throw new Error('Local AI URL not configured');
+  const work = isWorkTalk(message, history);
+  const messages = [
+    { role: 'system', content: systemPrompt(member, home, lessons, { surface, canSearch: false, work, math: mathBlock(message) }) },
+    ...history.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text })),
+    { role: 'user', content: message },
+  ];
+  let sources = [];
+  if (canSearch && wantsSearch(message)) {
+    let results = [];
+    try { results = await search(message); } catch { results = []; }
+    if (results.length) {
+      sources = sourcesFrom(results);
+      messages.splice(messages.length - 1, 0, { role: 'system', content: resultsBlock(message, results) });
     }
-    if (drive && wantsDriveLink(message)) {
-      try {
-        const done = await runDriveIntent(drive, { intent: { tool: 'drive.link' }, body: req.body, message, history, member, home: homeContext(req.body?.home), lessons: '', ask, surface: req.body?.surface === 'app' ? 'app' : 'voice' });
-        return res.json({ text: done.text, actions: done.actions });
-      } catch (error) {
-        log.warn?.(`Hub Mavae could not start the Drive link: ${error?.message ?? error}`);
-        return res.json({ text: "I couldn't start linking your Drive just now. Please try again in a moment.", actions: [] });
-      }
+  }
+  const timeout = AbortSignal.timeout(60000);
+  const response = await fetchImpl(new URL('/api/chat', new URL(baseUrl)).href, {
+    method: 'POST',
+    redirect: 'error',
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model, stream: true, think: false, keep_alive: KEEP_ALIVE,
+      options: { num_ctx: NUM_CTX, num_predict: surface === 'app' ? (work ? 700 : 600) : 320, temperature: work ? 0.5 : 0.75 },
+      messages,
+    }),
+  });
+  if (!response.ok || !response.body) throw new Error('Local AI request failed');
+  const decoder = new TextDecoder();
+  let pending = '';
+  let full = '';
+  let sent = 0;
+  const take = function* (line) {
+    if (!line.trim()) return;
+    let piece = '';
+    try { piece = JSON.parse(line)?.message?.content ?? ''; } catch { return; }
+    if (!piece) return;
+    full += piece;
+    const visible = streamable(full);
+    if (visible.length > sent) {
+      const text = visible.slice(sent);
+      sent = visible.length;
+      yield { type: 'delta', text };
     }
-    const studying = studyIntent(message);
-    if (studying) {
-      const { intent, ...reply } = studying;
-      return res.json(reply);
-    }
-    const direct = hubMavaeAnswer(message);
-    // Answer directly when it's clearly about one page; otherwise ask the model.
-    const confident = direct && (
-      direct.actions.some(a => a.open) ||
-      (direct.score ?? 0) >= 3 ||
-      (/\b(how|where)\b/i.test(message) && (direct.score ?? 0) >= 2)
-    );
-    if (confident) {
-      const { score, ...reply } = direct;
-      return res.json(reply);
-    }
+  };
+  for await (const chunk of response.body) {
+    pending += decoder.decode(chunk, { stream: true });
+    const lines = pending.split('\n');
+    pending = lines.pop();
+    for (const line of lines) yield* take(line);
+  }
+  yield* take(pending);
+  const parsed = parseModelAnswer(full);
+  if (!parsed.text && !parsed.intent) throw new Error('Empty AI answer');
+  yield { type: 'done', reply: sources.length ? { ...parsed, sources } : parsed };
+}
+
+const MEMBER_FALLBACK = "Sorry, my thoughts are a little slow right now. I can still add things to your lists, hand out chores, post memos or give stars. Just tell me what you need!";
+
+const memberOf = body => (typeof body?.member === 'object' && body.member ? { name: String(body.member.name ?? '').slice(0, 80) } : {});
+
+/** The checks every Mavae request goes through. Returns { code, body } to stop, { body } for an instant answer, or { ctx } for the model. */
+async function gate(req, { bridgeKey, teach, lessonsFor, drive, ask, log }) {
+  const denied = checkKey(req, bridgeKey);
+  if (denied) return denied;
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 12000) : '';
+  if (!message) return { code: 400, body: { error: 'Ask me something.' } };
+  const member = memberOf(req.body);
+  const history = Array.isArray(req.body?.history)
+    ? req.body.history.slice(-12).filter(m => m && typeof m.text === 'string').map(m => ({ role: m.role, text: m.text.slice(0, 4000) }))
+    : [];
+  const surface = req.body?.surface === 'app' ? 'app' : 'voice';
+  // A correction ("no, I meant Costco", "remember that…"): Mavae learns.
+  if (teach && looksLikeTeaching(message, { afterReply: history.some(m => m.role === 'assistant') })) {
     try {
-      const lessons = lessonsFor ? await lessonsFor(req.body, message).catch(() => '') : '';
-      const surface = req.body?.surface === 'app' ? 'app' : 'voice';
-      const home = homeContext(req.body?.home);
-      const reply = await ask(message, history, member, home, lessons, { surface });
-      if (reply.intent && isDriveTool(reply.intent.tool)) {
-        const { intent, ...rest } = reply;
-        if (!drive) return res.json({ ...rest, text: "Drive isn't connected to me here yet.", actions: [] });
-        const done = await runDriveIntent(drive, { intent, body: req.body, message, history, member, home, lessons, ask, surface });
-        // Keep the model's lead-in ("let me look") unless the Drive answer is the answer.
-        const lead = intent.tool === 'drive.about' || !rest.text ? '' : `${rest.text}\n\n`;
-        return res.json({ ...rest, text: `${lead}${done.text}`.slice(0, 1800), actions: [...(rest.actions ?? []), ...done.actions] });
-      }
-      return res.json(reply);
+      const learned = await teach(req.body, message);
+      if (learned) return { body: { actions: [], ...learned } };
+    } catch (error) {
+      log.warn?.(`Hub Mavae could not learn: ${error?.message ?? error}`);
+    }
+  }
+  if (drive && wantsDriveLink(message)) {
+    try {
+      const done = await runDriveIntent(drive, { intent: { tool: 'drive.link' }, body: req.body, message, history, member, home: homeContext(req.body?.home), lessons: '', ask, surface });
+      return { body: { text: done.text, actions: done.actions } };
+    } catch (error) {
+      log.warn?.(`Hub Mavae could not start the Drive link: ${error?.message ?? error}`);
+      return { body: { text: "I couldn't start linking your Drive just now. Please try again in a moment.", actions: [] } };
+    }
+  }
+  // "Tell me a story" / "teach me...": the Kids' corner.
+  const studying = studyIntent(message);
+  if (studying) {
+    const { intent, ...reply } = studying;
+    return { body: reply };
+  }
+  // A bare sum is answered exactly, instantly, without the model.
+  const sum = mathDirect(message);
+  if (sum) return { body: { text: sum, actions: [], mood: 'calm' } };
+  const direct = hubMavaeAnswer(message);
+  // Answer directly when it's clearly about one page; otherwise ask the model.
+  const confident = direct && (
+    direct.actions.some(a => a.open) ||
+    (direct.score ?? 0) >= 3 ||
+    (/\b(how|where)\b/i.test(message) && (direct.score ?? 0) >= 2)
+  );
+  if (confident) {
+    const { score, ...reply } = direct;
+    return { body: reply };
+  }
+  const lessons = lessonsFor ? await lessonsFor(req.body, message).catch(() => '') : '';
+  return { ctx: { message, history, member, home: homeContext(req.body?.home), lessons, surface, direct } };
+}
+
+function checkKey(req, bridgeKey) {
+  const key = bridgeKey();
+  if (!key) return { code: 503, body: { error: 'Mavae for Home Hub is not set up yet (bridge key missing).' } };
+  if (!sameKey(req.get('x-hub-key') ?? '', key)) return { code: 401, body: { error: 'Not allowed.' } };
+  return null;
+}
+
+/** A Drive action the model asked for runs here; everything else passes through. */
+async function withDrive(reply, c, body, { drive, ask }) {
+  if (!(reply.intent && isDriveTool(reply.intent.tool))) return reply;
+  const { intent, ...rest } = reply;
+  if (!drive) return { ...rest, text: "Drive isn't connected to me here yet.", actions: [] };
+  const done = await runDriveIntent(drive, { intent, body, message: c.message, history: c.history, member: c.member, home: c.home, lessons: c.lessons, ask, surface: c.surface });
+  // Keep the model's lead-in ("let me look") unless the Drive answer is the answer.
+  const lead = intent.tool === 'drive.about' || !rest.text ? '' : `${rest.text}\n\n`;
+  return { ...rest, text: `${lead}${done.text}`.slice(0, 1800), actions: [...(rest.actions ?? []), ...done.actions] };
+}
+
+export function registerHubMavaeRoutes(app, { limiter, bridgeKey = readBridgeKey, ask = askModel, stream = streamModel, teach = null, lessonsFor = null, drive = null, log = console } = {}) {
+  const limit = limiter({ windowMs: 60000, limit: 60, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Mavae is busy. Try again in a moment.' } });
+  const deps = { bridgeKey, teach, lessonsFor, drive, ask, log };
+
+  app.post('/api/hub/mavae', limit, async (req, res) => {
+    const g = await gate(req, deps);
+    if (g.code) return res.status(g.code).json(g.body);
+    if (g.body) return res.json(g.body);
+    const c = g.ctx;
+    try {
+      const reply = await ask(c.message, c.history, c.member, c.home, c.lessons, { surface: c.surface });
+      return res.json(await withDrive(reply, c, req.body, deps));
     } catch (error) {
       log.warn?.(`Hub Mavae model unavailable: ${error?.message ?? error}`);
-      return res.json({
-        text: "Sorry, my thoughts are a little slow right now. I can still add things to your lists, hand out chores, post memos or give stars. Just tell me what you need!",
-        actions: direct ? direct.actions : [],
-      });
+      return res.json({ text: MEMBER_FALLBACK, actions: c.direct ? c.direct.actions : [] });
+    }
+  });
+
+  // Same questions, answered as server-sent events: { type: 'delta', text } as she writes, then { type: 'done', ...reply }.
+  app.post('/api/hub/mavae/stream', limit, async (req, res) => {
+    const g = await gate(req, deps);
+    if (g.code) return res.status(g.code).json(g.body);
+    res.status(200).set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders?.();
+    const send = event => { if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`); };
+    if (g.body) { send({ type: 'done', ...g.body }); return res.end(); }
+    const c = g.ctx;
+    const controller = new AbortController();
+    res.on('close', () => controller.abort());
+    try {
+      let final = null;
+      for await (const event of stream(c.message, c.history, c.member, c.home, c.lessons, { surface: c.surface, signal: controller.signal })) {
+        if (event.type === 'delta') send(event); else final = event.reply;
+      }
+      send({ type: 'done', ...(await withDrive(final, c, req.body, deps)) });
+    } catch (error) {
+      if (!controller.signal.aborted) log.warn?.(`Hub Mavae stream unavailable: ${error?.message ?? error}`);
+      send({ type: 'done', text: MEMBER_FALLBACK, actions: c.direct ? c.direct.actions : [] });
+    }
+    res.end();
+  });
+
+  // Connect (or check) this person's Drive. The app opens the link, the person signs in to Drive and taps once.
+  app.post('/api/hub/mavae/drive', limit, async (req, res) => {
+    const denied = checkKey(req, bridgeKey);
+    if (denied) return res.status(denied.code).json(denied.body);
+    if (!drive) return res.json({ available: false, linked: false });
+    const email = String(req.body?.member?.email ?? '').trim().toLowerCase();
+    const admins = Array.isArray(req.body?.admin_emails) ? req.body.admin_emails.filter(e => typeof e === 'string').slice(0, 10) : [];
+    try {
+      const householdId = email ? await drive.householdFor({ email, emails: admins }) : null;
+      const result = await drive.tools.run({ householdId, email, name: memberOf(req.body).name }, req.body?.action === 'status' ? 'drive.status' : 'drive.link', {});
+      return res.json({ available: true, linked: result.linked === true, link: typeof result.link === 'string' ? result.link : null, text: result.text });
+    } catch (error) {
+      log.warn?.(`Hub Mavae Drive connect failed: ${error?.message ?? error}`);
+      return res.status(502).json({ available: true, linked: false, error: "I couldn't reach Drive just now." });
     }
   });
 }
