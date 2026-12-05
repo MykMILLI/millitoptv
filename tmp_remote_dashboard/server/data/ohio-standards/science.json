@@ -1,0 +1,1605 @@
+{
+ "subject": "science",
+ "title": "Ohio's Learning Standards for Science",
+ "year": 2018,
+ "url": "https://education.ohio.gov/Topics/Learning-in-Ohio/Science/Ohios-Learning-Standards-and-MC",
+ "files": [
+  "https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Science/Ohios-Learning-Standards-and-MC/SciFinalStandardsMC060719.pdf.aspx?lang=en-US"
+ ],
+ "standards": [
+  {
+   "code": "K.ESS.1",
+   "grade": "K",
+   "strand": "Earth and Space Science",
+   "text": "Weather changes are long-term and short-term."
+  },
+  {
+   "code": "K.ESS.2",
+   "grade": "K",
+   "strand": "Earth and Space Science",
+   "text": "The moon, sun and stars can be observed at different times of the day or night."
+  },
+  {
+   "code": "K.PS.1",
+   "grade": "K",
+   "strand": "Physical Science",
+   "text": "Objects and materials can be sorted and described by their properties."
+  },
+  {
+   "code": "K.PS.2",
+   "grade": "K",
+   "strand": "Physical Science",
+   "text": "Some objects and materials can be made to vibrate to produce sound."
+  },
+  {
+   "code": "K.LS.1",
+   "grade": "K",
+   "strand": "Life Science",
+   "text": "Living things have specific characteristics and traits."
+  },
+  {
+   "code": "K.LS.2",
+   "grade": "K",
+   "strand": "Life Science",
+   "text": "Living things have physical traits and behaviors, which influence their survival."
+  },
+  {
+   "code": "1.ESS.2",
+   "grade": "1",
+   "strand": "Earth and Space Science",
+   "text": "Water on Earth is present in many forms."
+  },
+  {
+   "code": "1.ESS.1",
+   "grade": "1",
+   "strand": "Earth and Space Science",
+   "text": "The sun is the principal source of energy. 1.PS.1: Properties of obje change."
+  },
+  {
+   "code": "1.PS.2",
+   "grade": "1",
+   "strand": "Physical Science",
+   "text": "Objects can be mo such as straight, zigzag, c forth."
+  },
+  {
+   "code": "1.PS.1",
+   "grade": "1",
+   "strand": "Physical Science",
+   "text": "Properties of objects and materials can change."
+  },
+  {
+   "code": "1.LS.1",
+   "grade": "1",
+   "strand": "Life Science",
+   "text": "Living things have basic needs, which are met by obtaining materials from the physical environment."
+  },
+  {
+   "code": "1.LS.2",
+   "grade": "1",
+   "strand": "Life Science",
+   "text": "Living things survive only in environments that meet their needs."
+  },
+  {
+   "code": "2.ESS.1",
+   "grade": "2",
+   "strand": "Earth and Space Science",
+   "text": "The atmosphere is primarily made up of 2 air."
+  },
+  {
+   "code": "2.ESS.2",
+   "grade": "2",
+   "strand": "Earth and Space Science",
+   "text": "Water is present in the atmosphere."
+  },
+  {
+   "code": "2.ESS.3",
+   "grade": "2",
+   "strand": "Earth and Space Science",
+   "text": "Long-and short-term weather changes occur due to changes in energy."
+  },
+  {
+   "code": "2.PS.1",
+   "grade": "2",
+   "strand": "Physical Science",
+   "text": "Forces change the motion of an object."
+  },
+  {
+   "code": "2.LS.1",
+   "grade": "2",
+   "strand": "Life Science",
+   "text": "Living things cause changes on Earth."
+  },
+  {
+   "code": "2.LS.2",
+   "grade": "2",
+   "strand": "Life Science",
+   "text": "All organisms alive today result from their ancestors, some of which may be extinct. Not all kinds of organisms that lived in the past are represented by living organisms today."
+  },
+  {
+   "code": "3.ESS.1",
+   "grade": "3",
+   "strand": "Earth and Space Science",
+   "text": "Earth's nonliving resources have specific properties."
+  },
+  {
+   "code": "3.ESS.2",
+   "grade": "3",
+   "strand": "Earth and Space Science",
+   "text": "Earth's resources can be used for energy."
+  },
+  {
+   "code": "3.ESS.3",
+   "grade": "3",
+   "strand": "Earth and Space Science",
+   "text": "Some of Earth's resources are limited."
+  },
+  {
+   "code": "3.PS.1",
+   "grade": "3",
+   "strand": "Physical Science",
+   "text": "All objects and substances in the natural world are composed of matter."
+  },
+  {
+   "code": "3.PS.2",
+   "grade": "3",
+   "strand": "Physical Science",
+   "text": "Matter exists in different states, each of which has different properties."
+  },
+  {
+   "code": "3.PS.3",
+   "grade": "3",
+   "strand": "Physical Science",
+   "text": "Heat, electrical energy, light, sound and magnetic energy are forms of energy."
+  },
+  {
+   "code": "3.LS.1",
+   "grade": "3",
+   "strand": "Life Science",
+   "text": "Offspring resemble their parents and each other."
+  },
+  {
+   "code": "3.LS.2",
+   "grade": "3",
+   "strand": "Life Science",
+   "text": "Individuals of the same kind of organism differ in their inherited traits. These differences give some individuals an advantage in surviving and/or reproducing."
+  },
+  {
+   "code": "3.LS.3",
+   "grade": "3",
+   "strand": "Life Science",
+   "text": "Plants and animals have life cycles that are part of their adaptations for survival in their natural environments."
+  },
+  {
+   "code": "4.ESS.3",
+   "grade": "4",
+   "strand": "Earth and Space Science",
+   "text": "The surface of Earth changes due to fo erosion and deposition."
+  },
+  {
+   "code": "4.ESS.1",
+   "grade": "4",
+   "strand": "Earth and Space Science",
+   "text": "Earth's surface has specific 4.PS.1: When objects brea characteristics and landforms that can be identified. dissolve, or change state, matter is conserved."
+  },
+  {
+   "code": "4.ESS.2",
+   "grade": "4",
+   "strand": "Earth and Space Science",
+   "text": "The surface of Earth changes due to weathering."
+  },
+  {
+   "code": "4.PS.1",
+   "grade": "4",
+   "strand": "Physical Science",
+   "text": "When objects break into smaller pieces, dissolve, or change state, the total amount of matter is conserved."
+  },
+  {
+   "code": "4.PS.2",
+   "grade": "4",
+   "strand": "Physical Science",
+   "text": "Energy can be transferred from one location to another or can be transformed from one form to another."
+  },
+  {
+   "code": "4.LS.1",
+   "grade": "4",
+   "strand": "Life Science",
+   "text": "Changes in an organism's environment are sometimes beneficial to its survival and sometimes harmful."
+  },
+  {
+   "code": "4.LS.2",
+   "grade": "4",
+   "strand": "Life Science",
+   "text": "Fossils can be compared to one another and to present-day organisms according to their similarities and differences."
+  },
+  {
+   "code": "5.ESS.1",
+   "grade": "5",
+   "strand": "Earth and Space Science",
+   "text": "The solar system includes the sun and all celestial bodies that orbit the sun. Each planet in the solar system has unique characteristics."
+  },
+  {
+   "code": "5.ESS.2",
+   "grade": "5",
+   "strand": "Earth and Space Science",
+   "text": "The sun is one of many stars that exist in the universe."
+  },
+  {
+   "code": "5.ESS.3",
+   "grade": "5",
+   "strand": "Earth and Space Science",
+   "text": "Most of the cycles and patterns of motion between the Earth and sun are predictable."
+  },
+  {
+   "code": "5.PS.1",
+   "grade": "5",
+   "strand": "Physical Science",
+   "text": "The amount of change in movement of an object is based on the mass of the object and the amount of force exerted."
+  },
+  {
+   "code": "5.PS.2",
+   "grade": "5",
+   "strand": "Physical Science",
+   "text": "Light and sound are forms of energy that behave in predictable ways."
+  },
+  {
+   "code": "5.LS.1",
+   "grade": "5",
+   "strand": "Life Science",
+   "text": "Organisms perform a variety of roles in an ecosystem."
+  },
+  {
+   "code": "5.LS.2",
+   "grade": "5",
+   "strand": "Life Science",
+   "text": "All of the processes that take place within organisms require energy."
+  },
+  {
+   "code": "6.ESS.1",
+   "grade": "6",
+   "strand": "Earth and Space Science",
+   "text": "Minerals have specific, quantifiable properties."
+  },
+  {
+   "code": "6.ESS.2",
+   "grade": "6",
+   "strand": "Earth and Space Science",
+   "text": "Igneous, metamorphic and sedimentary rocks have unique characteristics that can be used for identification and/or classification."
+  },
+  {
+   "code": "6.ESS.3",
+   "grade": "6",
+   "strand": "Earth and Space Science",
+   "text": "Igneous, metamorphic and sedimentary rocks form in different ways."
+  },
+  {
+   "code": "6.ESS.4",
+   "grade": "6",
+   "strand": "Earth and Space Science",
+   "text": "Soil is unconsolidated material that contains organic matter and weathered rock."
+  },
+  {
+   "code": "6.ESS.5",
+   "grade": "6",
+   "strand": "Earth and Space Science",
+   "text": "Rocks, minerals and soils have common and practical uses."
+  },
+  {
+   "code": "6.PS.1",
+   "grade": "6",
+   "strand": "Physical Science",
+   "text": "Matter is made up of small particles called atoms."
+  },
+  {
+   "code": "6.PS.2",
+   "grade": "6",
+   "strand": "Physical Science",
+   "text": "Changes of state are explained by a model of matter composed of particles that are in motion."
+  },
+  {
+   "code": "6.PS.3",
+   "grade": "6",
+   "strand": "Physical Science",
+   "text": "There are two categories of energy: kinetic and potential."
+  },
+  {
+   "code": "6.PS.4",
+   "grade": "6",
+   "strand": "Physical Science",
+   "text": "An object's motion can be described by its speed and the direction in which it is moving."
+  },
+  {
+   "code": "6.LS.1",
+   "grade": "6",
+   "strand": "Life Science",
+   "text": "Cells are the fundamental unit of life."
+  },
+  {
+   "code": "6.LS.2",
+   "grade": "6",
+   "strand": "Life Science",
+   "text": "All cells come from pre-existing cells."
+  },
+  {
+   "code": "6.LS.3",
+   "grade": "6",
+   "strand": "Life Science",
+   "text": "Cells carry on specific functions that sustain life."
+  },
+  {
+   "code": "6.LS.4",
+   "grade": "6",
+   "strand": "Life Science",
+   "text": "Living systems at all levels of organization demonstrate the complementary nature of structure and function."
+  },
+  {
+   "code": "7.ESS.1",
+   "grade": "7",
+   "strand": "Earth and Space Science",
+   "text": "The hydrologic cycle illustrates the changing states of water as it moves through the lithosphere, biosphere, hydrosphere and atmosphere."
+  },
+  {
+   "code": "7.ESS.2",
+   "grade": "7",
+   "strand": "Earth and Space Science",
+   "text": "Thermal-energy transfers in the ocean and the atmosphere contribute to the formation of currents, which influence global climate patterns."
+  },
+  {
+   "code": "7.ESS.3",
+   "grade": "7",
+   "strand": "Earth and Space Science",
+   "text": "The atmosphere has different properties at different elevations and contains a mixture of gases that cycle through the lithosphere, biosphere, hydrosphere and atmosphere."
+  },
+  {
+   "code": "7.ESS.4",
+   "grade": "7",
+   "strand": "Earth and Space Science",
+   "text": "The relative patterns of motion and positions of Earth, moon and sun cause solar and lunar eclipses, tides and phases of the moon."
+  },
+  {
+   "code": "7.ESS.5",
+   "grade": "7",
+   "strand": "Earth and Space Science",
+   "text": "The relative positions of Earth and the sun cause patterns we call seasons."
+  },
+  {
+   "code": "7.PS.1",
+   "grade": "7",
+   "strand": "Physical Science",
+   "text": "Elements can be organized by properties."
+  },
+  {
+   "code": "7.PS.2",
+   "grade": "7",
+   "strand": "Physical Science",
+   "text": "Matter can be separated or changed, but in a closed system, the number and types of atoms remains constant."
+  },
+  {
+   "code": "7.PS.3",
+   "grade": "7",
+   "strand": "Physical Science",
+   "text": "Energy can be transformed or transferred but is never lost."
+  },
+  {
+   "code": "7.PS.4",
+   "grade": "7",
+   "strand": "Physical Science",
+   "text": "Energy can be transferred through a variety of ways."
+  },
+  {
+   "code": "7.LS.1",
+   "grade": "7",
+   "strand": "Life Science",
+   "text": "Energy flows and matter is transferred continuously from one organism to another and between organisms and their physical environments."
+  },
+  {
+   "code": "7.LS.2",
+   "grade": "7",
+   "strand": "Life Science",
+   "text": "In any particular biome, the number, growth and survival of organisms and populations depend on biotic and abiotic factors."
+  },
+  {
+   "code": "8.ESS.1",
+   "grade": "8",
+   "strand": "Earth and Space Science",
+   "text": "The composition and properties of Earth's interior are identified by the behavior of seismic waves."
+  },
+  {
+   "code": "8.ESS.2",
+   "grade": "8",
+   "strand": "Earth and Space Science",
+   "text": "Earth's lithosphere consists of major and minor tectonic plates that move relative to each other."
+  },
+  {
+   "code": "8.ESS.3",
+   "grade": "8",
+   "strand": "Earth and Space Science",
+   "text": "A combination of constructive and destructive geologic processes formed Earth's surface."
+  },
+  {
+   "code": "8.ESS.4",
+   "grade": "8",
+   "strand": "Earth and Space Science",
+   "text": "Evidence of the dynamic changes of Earth's surface through time is found in the geologic record."
+  },
+  {
+   "code": "8.PS.1",
+   "grade": "8",
+   "strand": "Physical Science",
+   "text": "Objects can experience a force due to an external field such as magnetic, electrostatic, or gravitational fields."
+  },
+  {
+   "code": "8.PS.2",
+   "grade": "8",
+   "strand": "Physical Science",
+   "text": "Forces can act to change the motion of objects."
+  },
+  {
+   "code": "8.LS.1",
+   "grade": "8",
+   "strand": "Life Science",
+   "text": "Diversity of species, a result of variation of traits, occurs through the process of evolution and extinction over many generations. The fossil records provide evidence that changes have occurred in number and types of species."
+  },
+  {
+   "code": "8.LS.2",
+   "grade": "8",
+   "strand": "Life Science",
+   "text": "Every organism alive today comes from a long line of ancestors who reproduced successfully every generation."
+  },
+  {
+   "code": "8.LS.3",
+   "grade": "8",
+   "strand": "Life Science",
+   "text": "The characteristics of an organism are a result of inherited traits received from parent(s)."
+  },
+  {
+   "code": "PS.M.5",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Reactions of matter",
+   "text": "Reactions of matter. In middle school, the law of conservation of matter was expanded to chemical reactions, noting that the number and type of atoms and the total mass are the same before and after the reaction. In this course, conservation of matter is expressed by writing balanced chemical equations."
+  },
+  {
+   "code": "PS.EW.1",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Conservation of energy",
+   "text": "Conservation of energy"
+  },
+  {
+   "code": "PS.EW.4",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Thermal energy",
+   "text": "Thermal energy. In middle school, thermal energy is introduced as the energy of movement of the particles that make up matter. Processes of heat transfer, including conduction, convection and radiation, were studied. In other sections of this course, the role of thermal energy during heating, cooling and phase changes is explored conceptually and graphically. In this course, rates of thermal energy transfer and thermal equilibrium are introduced. Thermal conductivity depends on the rate at which thermal energy is transferred from one end of a material to another. Thermal conductors have a high rate of thermal energy transfer and thermal insulators have a slow rate of thermal energy transfer."
+  },
+  {
+   "code": "PS.EW.5",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Electricity",
+   "text": "Electricity. In earlier grades, concepts of electrical conductors and insulators were introduced. A complete loop is needed for an electrical circuit that may be in parallel or in series. In this course, current, voltage and resistance are introduced conceptually to explain what was observed in middle school. The differences between electrical conductors and insulators can be explained by how freely the electrons flow throughout the material due to how firmly electrons are held by the nucleus. By convention, electric current is the rate at which positive charge flows in a circuit. In reality, it is the negatively charged electrons that are actually moving. Current is measured in amperes (A). An ampere is equal to one coulomb of charge per second (C/s)."
+  },
+  {
+   "code": "PS.FM.1",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Motion",
+   "text": "Motion"
+  },
+  {
+   "code": "PS.M.3",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Periodic trends of the elements",
+   "text": "Periodic trends of the elements. Content from the middle school level, specifically the properties of metals, nonmetals and metalloids and their positions on the periodic table, is further expanded in this course. The periodic table was arranged so that elements with similar chemical and physical properties are in the same group or family. When elements are listed in order of increasing atomic number, the same sequence of properties appears over and over again; this is the periodic law. Trends in simple observable properties, like density or melting point, can be examined within families or groups on the periodic table. These trends allow scientists to make predictions about new elements. Metalloids are elements that have some properties of metals and some properties of nonmetals."
+  },
+  {
+   "code": "PS.M.1",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Classification of matter",
+   "text": "Classification of matter"
+  },
+  {
+   "code": "PS.M.2",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Atoms",
+   "text": "Atoms"
+  },
+  {
+   "code": "PS.M.4",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Bonding and compounds",
+   "text": "Bonding and compounds. Middle school content introduced the concept that compounds are composed of atoms of two or more different elements joined together chemically. In this course, the chemical joining of atoms is studied in more detail. Atoms may be bonded together by losing, gaining or sharing valence electrons to form molecules or three- dimensional lattices. An ionic bond involves the attraction of two oppositely charged ions, typically a metal cation and a nonmetal anion formed by transferring electrons between the atoms. An ion attracts oppositely charged ions from every direction, resulting in the formation of a three-dimensional lattice. Covalent bonds result from the sharing of electrons between two atoms, usually nonmetals."
+  },
+  {
+   "code": "PS.EW.2",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Transfer and transformation of energy (including work)",
+   "text": "Transfer and transformation of energy (including work). In middle school, concepts of energy transfer and transformation were addressed. Topics included conservation of energy, conduction, convection and radiation, the transformation of electrical energy, and the dissipation of energy into thermal energy. Work was introduced as a method of energy transfer into or out of the system when an outside force moves an object over a distance. In this course, these concepts are further developed. As long as the force, F, and displacement, Δx, are in the same or opposite directions, work, W, can be calculated from the equation W = FΔx. Work can also be quantified as W = ΔE. Energy transformations for a phenomenon can be represented through a series of pie graphs or bar graphs."
+  },
+  {
+   "code": "PS.EW.3",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Waves",
+   "text": "Waves"
+  },
+  {
+   "code": "PS.FM.2",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Forces",
+   "text": "Forces. Force is a vector quantity, having both magnitude and direction. Force diagrams are useful tools for visualizing and analyzing the forces acting on objects. The (SI) unit of force is a newton. One newton of net force will cause a 1 kg object to experience an acceleration of 1 m/s2. A newton can also be represented as kg·m/s2. The opportunity to measure force in the lab is provided (e.g., with a spring scale or a force probe). Normal forces and tension forces are introduced conceptually at this level. These forces and other forces introduced in prior grades (friction, drag, gravitational, electric and magnetic) can be used as examples of forces that affect motion. In this course, only forces in one dimension (positive and negative) will be addressed. The net force can be determined by one-dimensional vector addition."
+  },
+  {
+   "code": "PS.FM.3",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Dynamics (how forces affect motion)",
+   "text": "Dynamics (how forces affect motion)"
+  },
+  {
+   "code": "PS.U.1",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "History of the universe",
+   "text": "History of the universe"
+  },
+  {
+   "code": "PS.U.2",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Galaxies",
+   "text": "Galaxies"
+  },
+  {
+   "code": "PS.U.3",
+   "grade": "HS",
+   "courses": [
+    "Physical Science"
+   ],
+   "strand": "Physical Science",
+   "topic": "Stars",
+   "text": "Stars. Early in the formation of the universe, stars coalesced out of clouds of hydrogen and helium and clumped together by gravitational attraction into galaxies. When heated to a sufficiently high temperature by gravitational attraction, stars begin nuclear reactions, which convert matter to energy and fuse the lighter elements into heavier ones. All elements, except for hydrogen and some helium and lithium, originated from nuclear fusion reactions of stars. Stars are classified by their color, size, luminosity and mass. A Hertzprung-Russell diagram can be used to estimate the sizes of stars and predict how stars will evolve."
+  },
+  {
+   "code": "B.E.1",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Mechanisms",
+   "text": "Mechanisms"
+  },
+  {
+   "code": "B.E.2",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Speciation",
+   "text": "Speciation"
+  },
+  {
+   "code": "B.DI.1",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Biodiversity",
+   "text": "Biodiversity. The great diversity of organisms and ecological niches they occupy result from more than 3.8 billion years of evolution. Populations of individual species and groups of species comprise a vast reserve of genetic diversity. Loss of diversity alters energy flow, cycles of matter and persistence within biological communities. Loss of genetic diversity in a population increases its probability of extinction."
+  },
+  {
+   "code": "B.DI.2",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Ecosystems",
+   "text": "Ecosystems. Ecosystems change as geological and biological conditions vary due to natural and anthropogenic factors. Like many complex systems, ecosystems have cyclical fluctuations around a state of equilibrium. The rate of these fluctuations in ecosystems can increase due to anthropogenic factors. Changes in ecosystems may lead to disequilibrium, which can be seen in variations in carrying capacities for many species. Authentic data are used to study the rate of change in matter and energy relationships, population dynamics, carbon and nitrogen cycling, population changes and growth within an ecosystem."
+  },
+  {
+   "code": "B.H.2",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Structure and function of DNA in cells",
+   "text": "Structure and function of DNA in cells. Mendel's laws of inheritance (introduced in grade 8) are interwoven with current knowledge of DNA and chromosome structure and function to build toward basic knowledge of modern genetics. Genes are segments of DNA molecules. The sequence of DNA bases in a chromosome determines the sequence of amino acids in a protein. Inserting, deleting or substituting segments of DNA molecules can alter genes. Sorting and recombination of genes in sexual reproduction and meiosis specifically result in a variance in traits of the offspring of any two parents. This content can be explicitly connected to evolution."
+  },
+  {
+   "code": "B.H.3",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Genetic mechanisms and inheritance",
+   "text": "Genetic mechanisms and inheritance. Genetic variation in traits among offspring is a result of the movement of chromosomes crossing over, independent assortment, and recombination during gamete formation. Gene interactions described in middle school were limited primarily to dominant and codominant traits. In high school, genetic mechanisms, both classical and modern, including incomplete dominance, sex-linked traits, and dihybrid crosses, are investigated through real-world examples. Statistics and probability allow us to compare observations made in the real world with predicted outcomes. Dihybrid crosses can be used to explore linkage groups, gene interactions and phenotypic variations. Chromosome maps reveal linkage groups."
+  },
+  {
+   "code": "B.H.5",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Modern genetics",
+   "text": "Modern genetics"
+  },
+  {
+   "code": "B.H.1",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Cellular genetics",
+   "text": "Cellular genetics. Life is specified by genomes. Each organism has a genome that contains all the biological information needed to develop and maintain that organism. The biological information contained in a genome is encoded in its deoxyribonucleic acid (DNA) and is divided into discrete units called genes. Genes code for proteins. Different parts of the genetic instructions are used in different types of cells, influenced by the cell's environment and history. The many body cells in an individual can be very different from one another, even though they are all descended from a single cell and thus have essentially identical genetic instructions."
+  },
+  {
+   "code": "B.H.4",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Mutations",
+   "text": "Mutations. Genes can be altered by insertion, deletion, or substitution of a segment of DNA molecules. An altered gene is a mutation and will be passed on to every cell that develops from it. The resulting features may help, harm or have little or no effect on the offspring's success in its environments. Gene mutations in gametes are passed on to offspring."
+  },
+  {
+   "code": "B.DI.3",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Loss of diversity",
+   "text": "Loss of diversity. An ecosystem will maintain equilibrium with small fluctuations in its abiotic and biotic components, but significant fluctuations can result in long-term alterations of the ecosystem and ultimately a loss of biodiversity. This can be caused by natural and anthropogenic events. Humans are a biotic factor in ecosystems and can impact critical variables within these systems. Climate is dependent on a number of feedback loops between sunlight, the ocean, the atmosphere and the biosphere. Increasing mean global temperatures cause increased variance in weather that impacts both biotic and abiotic factors."
+  },
+  {
+   "code": "B.C.1",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Cell structure and function",
+   "text": "Cell structure and function. Every cell produces a membrane through which substances pass differentially, maintaining homeostasis. Molecular properties and concentration of the substances determine which molecules pass freely and which molecules require the input of energy. In all but quite primitive cells, a complex network of proteins provides organization and shape. Within the cell are specialized parts that transport materials, transform energy, build proteins, dispose of waste and provide information feedback and movement. Many chemical reactions that occur in some cells of multicellular organisms do not occur in most of the other cells of the organism. Prokaryotes, simple single-celled organisms, are first found in the fossil record about 3.8 billion years ago."
+  },
+  {
+   "code": "B.C.2",
+   "grade": "HS",
+   "courses": [
+    "Biology"
+   ],
+   "strand": "Biology",
+   "topic": "Cellular processes",
+   "text": "Cellular processes. Living cells interact with, and can have an impact on, their environment. Carbon is a necessary element that cells acquire from their environment. Cells use carbon, along with hydrogen, oxygen, nitrogen, phosphorous and sulfur, during essential processes like respiration, photosynthesis, chemosynthesis and biosynthesis of macromolecules (e.g., proteins, lipids, carbohydrates). Chemical reactions that occur within a cell can cause the storage or release of energy by forming or breaking chemical bonds. Specialized proteins called enzymes lower the activation energy required for chemical reactions, increasing the reaction rate. Positive and negative feedback mechanisms regulate internal cell functions as external conditions vary."
+  },
+  {
+   "code": "C.PM.2",
+   "grade": "HS",
+   "courses": [
+    "Chemistry"
+   ],
+   "strand": "Chemistry",
+   "topic": "Periodic Table",
+   "text": "Periodic Table"
+  },
+  {
+   "code": "C.PM.3",
+   "grade": "HS",
+   "courses": [
+    "Chemistry"
+   ],
+   "strand": "Chemistry",
+   "topic": "Chemical bonding",
+   "text": "Chemical bonding"
+  },
+  {
+   "code": "C.IM.2",
+   "grade": "HS",
+   "courses": [
+    "Chemistry"
+   ],
+   "strand": "Chemistry",
+   "topic": "Gas laws",
+   "text": "Gas laws"
+  },
+  {
+   "code": "C.PM.1",
+   "grade": "HS",
+   "courses": [
+    "Chemistry"
+   ],
+   "strand": "Chemistry",
+   "topic": "Atomic structure",
+   "text": "Atomic structure"
+  },
+  {
+   "code": "C.PM.4",
+   "grade": "HS",
+   "courses": [
+    "Chemistry"
+   ],
+   "strand": "Chemistry",
+   "topic": "Representing compounds",
+   "text": "Representing compounds"
+  },
+  {
+   "code": "C.PM.5",
+   "grade": "HS",
+   "courses": [
+    "Chemistry"
+   ],
+   "strand": "Chemistry",
+   "topic": "Quantifying matter",
+   "text": "Quantifying matter"
+  },
+  {
+   "code": "C.PM.6",
+   "grade": "HS",
+   "courses": [
+    "Chemistry"
+   ],
+   "strand": "Chemistry",
+   "topic": "Intermolecular forces of attraction",
+   "text": "Intermolecular forces of attraction. In middle school, solids, liquids and gases were explored in relation to the spacing of the particles, motion of the particles and strength of attraction between the particles that make up the substance. The intermolecular forces of attraction between particles that determine whether a substance is a solid, liquid or gas at room temperature are addressed in greater detail in this course. Intermolecular attractions are generally weak when compared to intramolecular bonds, but span a wide range of strengths. The composition of a substance and the shape and polarity of a molecule are particularly important in determining the type and strength of bonding and intermolecular interactions."
+  },
+  {
+   "code": "C.IM.1",
+   "grade": "HS",
+   "courses": [
+    "Chemistry"
+   ],
+   "strand": "Chemistry",
+   "topic": "Chemical reactions",
+   "text": "Chemical reactions"
+  },
+  {
+   "code": "C.IM.3",
+   "grade": "HS",
+   "courses": [
+    "Chemistry"
+   ],
+   "strand": "Chemistry",
+   "topic": "Stoichiometry",
+   "text": "Stoichiometry. A stoichiometric calculation involves the conversion from the amount of one substance in a chemical reaction to the amount of another substance. The coefficients of the balanced equation indicate the ratios of the substances involved in the reaction in terms of both particles and moles. Once the number of moles of a substance is known, amounts can be changed to mass, volume of a gas, volume of solutions and/or number of particles. Molarity is a measure of the concentration of a solution that can be used in stoichiometric calculations. When performing a reaction in the lab, the experimental yield can be compared to the theoretical yield to calculate percent yield. The concept of limiting reagents is treated conceptually."
+  },
+  {
+   "code": "ENV.ES.5",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Movement of matter and energy through the hydrosphere,",
+   "text": "Movement of matter and energy through the hydrosphere,"
+  },
+  {
+   "code": "ENV.ER.2",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Air and air pollution",
+   "text": "Air and air pollution"
+  },
+  {
+   "code": "ENV.ER.4",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Soil and land",
+   "text": "Soil and land"
+  },
+  {
+   "code": "ENV.ES.1",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Biosphere",
+   "text": "Biosphere"
+  },
+  {
+   "code": "ENV.ES.2",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Atmosphere",
+   "text": "Atmosphere"
+  },
+  {
+   "code": "ENV.ES.3",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Lithosphere",
+   "text": "Lithosphere"
+  },
+  {
+   "code": "ENV.ES.4",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Hydrosphere",
+   "text": "Hydrosphere"
+  },
+  {
+   "code": "ENV.GP.1",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Human Population",
+   "text": "Human Population"
+  },
+  {
+   "code": "ENV.GP.2",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Potable water quality, use and availability",
+   "text": "Potable water quality, use and availability"
+  },
+  {
+   "code": "ENV.GP.3",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Climate change",
+   "text": "Climate change"
+  },
+  {
+   "code": "ENV.GP.4",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Sustainability",
+   "text": "Sustainability"
+  },
+  {
+   "code": "ENV.GP.5",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Species depletion and extinction",
+   "text": "Species depletion and extinction"
+  },
+  {
+   "code": "ENV.GP.6",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Air quality",
+   "text": "Air quality"
+  },
+  {
+   "code": "ENV.GP.7",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Food production and availability",
+   "text": "Food production and availability"
+  },
+  {
+   "code": "ENV.GP.8",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Deforestation and loss of biodiversity",
+   "text": "Deforestation and loss of biodiversity"
+  },
+  {
+   "code": "ENV.GP.9",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Waste management (solid and hazardous)",
+   "text": "Waste management (solid and hazardous)"
+  },
+  {
+   "code": "ENV.ER.1",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Energy resources",
+   "text": "Energy resources"
+  },
+  {
+   "code": "ENV.ER.3",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Water and water pollution",
+   "text": "Water and water pollution"
+  },
+  {
+   "code": "ENV.ER.5",
+   "grade": "HS",
+   "courses": [
+    "Environmental Science"
+   ],
+   "strand": "Environmental Science",
+   "topic": "Wildlife and wilderness",
+   "text": "Wildlife and wilderness"
+  },
+  {
+   "code": "PG.IMS.2",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Metamorphic",
+   "text": "Metamorphic"
+  },
+  {
+   "code": "PG.IMS.3",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Sedimentary",
+   "text": "Sedimentary"
+  },
+  {
+   "code": "PG.EH.1",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "The geologic rock record",
+   "text": "The geologic rock record"
+  },
+  {
+   "code": "PG.M.1",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Atoms and elements",
+   "text": "Atoms and elements"
+  },
+  {
+   "code": "PG.M.2",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Chemical bonding (ionic, covalent, metallic)",
+   "text": "Chemical bonding (ionic, covalent, metallic). Conduct tests to differentiate between Identify types of bonds present in ionically and covalently bonded each mineral group/family. materials. Design a 3-D model of the different types of chemical bonding."
+  },
+  {
+   "code": "PG.M.3",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Crystallinity (crystal structure)",
+   "text": "Crystallinity (crystal structure). Explain why specific crystalline Categorize crystalline shapes (7) and structures are different from each list what minerals would be found in other. each category. Use crystal or atomic models to illustrate the crystal structure of common minerals. Relate the structure to a specific quantifiable property (e.g., cleavage, hardness)."
+  },
+  {
+   "code": "PG.M.4",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Criteria of a mineral (crystalline solid, occurs in nature,",
+   "text": "Criteria of a mineral (crystalline solid, occurs in nature,"
+  },
+  {
+   "code": "PG.M.5",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Properties of minerals (hardness, luster, cleavage, streak,",
+   "text": "Properties of minerals (hardness, luster, cleavage, streak,"
+  },
+  {
+   "code": "PG.IMS.1",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Igneous",
+   "text": "Igneous"
+  },
+  {
+   "code": "PG.PT.1",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Internal Earth",
+   "text": "Internal Earth"
+  },
+  {
+   "code": "PG.PT.2",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Structure of Earth",
+   "text": "Structure of Earth"
+  },
+  {
+   "code": "PG.GG.1",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Glaciers and glaciation",
+   "text": "Glaciers and glaciation"
+  },
+  {
+   "code": "PG.PT.3",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Historical review",
+   "text": "Historical review"
+  },
+  {
+   "code": "PG.PT.4",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Plate motion",
+   "text": "Plate motion"
+  },
+  {
+   "code": "PG.ER.1",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Energy resources",
+   "text": "Energy resources"
+  },
+  {
+   "code": "PG.ER.2",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Air",
+   "text": "Air"
+  },
+  {
+   "code": "PG.IMS.4",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Ocean",
+   "text": "Ocean"
+  },
+  {
+   "code": "PG.ER.3",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Water",
+   "text": "Water"
+  },
+  {
+   "code": "PG.ER.4",
+   "grade": "HS",
+   "courses": [
+    "Physical Geology"
+   ],
+   "strand": "Physical Geology",
+   "topic": "Soil and sediment",
+   "text": "Soil and sediment"
+  },
+  {
+   "code": "P.F.1",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Newton's laws applied to complex problems",
+   "text": "Newton's laws applied to complex problems. Newton's laws of motion, especially the third law, can be used to solve complex problems that involve systems of many objects that move together as one (e.g., an Atwood machine). The equation a = Fnet/m that was introduced in physical science can be used to solve more complex problems involving systems of objects and situations involving forces that must themselves be quantified (e.g., gravitational forces, elastic forces, friction forces)."
+  },
+  {
+   "code": "P.F.2",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Gravitational force and fields",
+   "text": "Gravitational force and fields"
+  },
+  {
+   "code": "P.F.3",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Elastic forces",
+   "text": "Elastic forces"
+  },
+  {
+   "code": "P.F.5",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Air resistance and drag",
+   "text": "Air resistance and drag. Liquids have more drag than gases. When an object pushes on the particles in a fluid, the fluid particles can push back on the object according to Newton's third law and cause a change in motion of the object. This is how helicopters experience lift and how swimmers propel themselves forward. Forces from fluids are quantified using Newton's second law and force diagrams. Factors that affect air resistance and drag and the determination of terminal velocity may be included."
+  },
+  {
+   "code": "P.F.6",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Forces in two dimensions",
+   "text": "Forces in two dimensions"
+  },
+  {
+   "code": "P.F.7",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Momentum, impulse and conservation of momentum",
+   "text": "Momentum, impulse and conservation of momentum. Momentum, p, is a vector quantity that is directly proportional to the mass, m, and the velocity, v, of the object. Momentum is in the same direction the object is moving and can be mathematically represented by the equation p = mv. The conservation of linear momentum states that the total (net) momentum before an interaction in a closed system is equal to the total momentum after the interaction. In a closed system, linear momentum is always conserved for elastic, inelastic and totally inelastic collisions. While total energy is conserved for any collision, in an elastic collision, the kinetic energy also is conserved."
+  },
+  {
+   "code": "P.E.1",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Gravitational potential energy",
+   "text": "Gravitational potential energy. will provide a foundation for further study in science and scientific literacy."
+  },
+  {
+   "code": "P.E.2",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Energy in springs",
+   "text": "Energy in springs. Students engage in investigations to understand and explain motion, forces P.E.3: Work and power and energy in a variety of inquiry and design scenarios that incorporate P.E.4: Conservation of energy scientific reasoning, analysis, communication skills and real-world P.E.5: Nuclear energy applications."
+  },
+  {
+   "code": "P.M.1",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Motion graphs",
+   "text": "Motion graphs. Instantaneous velocity for an accelerating object can be determined by calculating the slope of the tangent line for some specific instant on a position vs. time graph. Instantaneous velocity will be the same as average velocity for conditions of constant velocity, but this is rarely the case for accelerating objects. The position vs. time graph for objects increasing in speed will become steeper as they progress and the position vs. time graph for objects decreasing in speed will become less steep. On a velocity vs. time graph, objects increasing in speed will slope away from the x-axis and objects decreasing in speed will slope toward the x-axis. The slope of a velocity vs. time graph indicates the acceleration so the graph will be a straight line (not necessarily horizontal) when the acceleration is constant."
+  },
+  {
+   "code": "P.M.2",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Problem solving",
+   "text": "Problem solving. Many problems can be solved from interpreting graphs and charts as detailed in the motion graphs section. In addition, when acceleration is constant, average velocity can be calculated by taking the average of the initial and final instantaneous velocities (vavg = (vf − vi)/2). This relationship does not hold true when the acceleration changes. The equation can be used in conjunction with other kinematic equations to solve increasingly complex problems, including those involving free fall with negligible air resistance in which objects fall with uniform acceleration. Near the surface of Earth, in the absence of other forces, the acceleration of freely falling objects is 9.81 m/s2."
+  },
+  {
+   "code": "P.M.3",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Projectile Motion",
+   "text": "Projectile Motion. When an object has both horizontal and vertical components of motion, as in a projectile, the components act independently of each other. For a projectile in the absence of air resistance, this means that horizontally, the projectile will continue to travel at constant speed just like it would if there were no vertical motion. Likewise, vertically the object will accelerate just as it would without any horizontal motion. Problem solving will be limited to solving for the range, time, initial height, initial velocity or final velocity of horizontally launched projectiles with negligible air resistance. While it is not inappropriate to explore more complex projectile problems, it must not be done at the expense of other parts of the curriculum."
+  },
+  {
+   "code": "P.EM.1",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Charging objects",
+   "text": "Charging objects. (friction, contact and induction) For all methods of charging neutral objects, one object/system ends up with a surplus of positive charge and the other object/system ends up with the same amount of surplus of negative charge. This supports the law of conservation of charge that states that charges cannot be created or destroyed. Tracing the movement of electrons for each step in different ways of charging objects (rubbing together two neutral materials to charge by friction; charging by contact and by induction) can explain the differences between them. When an electrical conductor is charged, the charge \"spreads out\" over the surface. When an electrical insulator is charged, the excess or deficit of electrons on the surface is localized to a small area of the insulator."
+  },
+  {
+   "code": "P.EM.2",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Coulomb's law",
+   "text": "Coulomb's law. Two charged objects, which are small compared to the distance between them, can be modeled as point charges. The forces between point charges are proportional to the product of the charges and inversely proportional to the square of the distance between the point charges [Fe = (ke q1 q2)/r2]. Problems may be solved for the electric force, the amount of charge on one of the two objects or the distance between the two objects. Problems may also be solved for three- or four-point charges in a line if the vector sum of the forces is zero. This can be explored experimentally through computer simulations. Electric forces acting within and between atoms are vastly stronger than the gravitational forces acting between the atoms."
+  },
+  {
+   "code": "P.EM.3",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Electric fields and electric potential energy",
+   "text": "Electric fields and electric potential energy. The strength of the electrical field of a charged object at a certain location is given by the electric force per unit charge experienced by another charged object placed at that location, E = Fe/q. This equation can be used to calculate the electric field strength, the electric force or the electric charge. However, the electric field is always there, even if the object is not interacting with anything else. The direction of the electric field at a certain location is parallel to the direction of the electrical force on a positively charged object at that location."
+  },
+  {
+   "code": "P.EM.4",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "DC circuits",
+   "text": "DC circuits. Once a circuit is switched on, the current and potential difference are experienced almost instantaneously in all parts of the circuit even though the electrons are only moving at speeds of a few centimeters per hour in a current-carrying wire. It is the electric field that travels instantaneously through all parts of the circuit, moving the electrons that are already present in the wire. Since electrical charge is conserved, in a closed system such as a circuit, the current flowing into a branch point junction must equal the total current flowing out of the junction (junction rule). Resistance is measured in ohms and has different cumulative effects when added to series and parallel circuits."
+  },
+  {
+   "code": "P.EM.5",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Magnetic fields",
+   "text": "Magnetic fields. The direction of the magnetic field at any point in space is the equilibrium direction of the north end of a compass placed at that point. Magnetic fields can be represented by field diagrams obtained by plotting field arrows at a series of locations. Field line diagrams are excluded from this course. Calculations for the magnetic field strength are not required at this grade level, but it is important to note that greater magnetic fields result in larger magnetic forces on magnetic objects or moving charges placed in the field. In this course, the concept of magnetic fields will not be addressed mathematically."
+  },
+  {
+   "code": "P.EM.6",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Electromagnetic interactions",
+   "text": "Electromagnetic interactions. Magnetic forces are very closely related to electric forces. Even though they appear to be distinct from each other, they are thought of as different aspects of a single electromagnetic force. A flow of charged particles (including an electric current) creates a magnetic field around the moving particles or the current carrying wire. Motion in a nearby magnet is evidence of this field. Electric currents in Earth's interior give Earth an extensive magnetic field, which is detected from the orientation of compass needles. The motion of electrically charged particles in atoms produces magnetic fields. Usually these magnetic fields in an atom are randomly oriented and therefore cancel each other out. In magnetic materials, the subatomic magnetic fields are aligned, resulting in a macroscopic magnetic field."
+  },
+  {
+   "code": "P.F.4",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Friction force (static and kinetic)",
+   "text": "Friction force (static and kinetic). Friction forces (static and kinetic) Plan and conduct an investigation to Solve problems involving calculations determine the coefficient of kinetic of the force of kinetic friction between friction between two surfaces. Collect two surfaces. Problems should sufficient relevant data and analyze include objects moving at constant the data graphically to determine the velocity, objects that are accelerating value for the coefficient of kinetic due to an external force other than friction. Then, compare the value to friction, and situations where friction is either the accepted value of kinetic the only force acting on an object to friction when possible or to the results slow it to a stop."
+  },
+  {
+   "code": "P.E.3",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Work and power",
+   "text": "Work and power. Work can be calculated for situations in which the force and the displacement are at angles to one another using the equation W = FΔx(cosθ) where W is the work, F is the force, Δx is the displacement, and θ is the angle between the force and the displacement. This means when the force and the displacement are at right angles, no work is done and no energy is transferred between the objects. Such is the case for circular motion. The rate of energy change or transfer is called power (P) and can be mathematically represented by P = ΔE/Δt or P = W/Δt. Power is a scalar property. The unit of power is the watt (W), which is equivalent to one joule of energy transferred in one second (J/s)."
+  },
+  {
+   "code": "P.E.4",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Conservation of energy",
+   "text": "Conservation of energy. The total initial energy of the system and the energy entering the system are equal to the total final energy of the system and the energy leaving the system. Although the various forms of energy appear very different, each can be measured in a way that makes it possible to keep track of how much of one form is converted into another. Situations involving energy transformations can be represented with verbal or written descriptions, energy diagrams and mathematical equations. Translations can be made between these representations."
+  },
+  {
+   "code": "P.E.5",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Nuclear energy",
+   "text": "Nuclear energy. Alpha, beta, gamma and positron emission each have different properties and result in different changes to the nucleus. The identity of new elements can be predicted for radioisotopes that undergo alpha or beta decay. Nuclear reactions, such as fission and fusion, are accompanied by large energy changes that are much greater than those that accompany chemical reactions. Nuclear fission reactions are used as a controlled source of energy in nuclear power plants. There are advantages and disadvantages of generating electricity from fission and fusion. During nuclear interactions, the transfer of energy out of a system is directly proportional to the change in mass of the system as expressed by E = mc2, which is known as the equation for mass-energy equivalence."
+  },
+  {
+   "code": "P.W.1",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Wave properties",
+   "text": "Wave properties. When a wave reaches a barrier or a new medium, a portion of its energy is reflected at the boundary and a portion of the energy passes into the new medium. Some of the energy that passes to the new medium may be absorbed by the medium and transformed to other forms of energy, usually thermal energy, and some continues as a wave in the new medium. Some of the energy may also be dissipated and no longer be part of the wave since it has been transformed into thermal energy or transferred out of the system due to the interaction of the system with surrounding objects. Usually all of these processes occur simultaneously, but the total amount of energy must remain constant."
+  },
+  {
+   "code": "P.W.2",
+   "grade": "HS",
+   "courses": [
+    "Physics"
+   ],
+   "strand": "Physics",
+   "topic": "Light phenomena",
+   "text": "Light phenomena. The path of light waves can be represented with ray diagrams to show reflection and refraction through converging lenses, diverging lenses and plane mirrors. Since light is a wave, the law of reflection applies. Snell's law, n1sinθ1 = n2sinθ2, quantifies refraction in which n is the index of refraction of the medium and θ is the angle the wave enters or leaves the medium as measured from the normal line."
+  },
+  {
+   "code": "AP.IC.3",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Endocrine System",
+   "text": "Endocrine System. The endocrine system is comprised of glands that secrete hormones resulting in a response in target cells or organs. Glands with their associated hormones may include pituitary, hypothalamus, thyroid, thymus, parathyroid, pineal, pancreas, adrenal, ovaries and testes. The endocrine system results in regulating metabolism, maintaining homeostasis, regulating growth and development, and controlling reproduction through hormonal release. The processes involved in the endocrine system should include a comparison of negative and positive feedback systems. Negative feedback examples can include regulation of blood glucose levels, calcium levels, blood pressure and temperature."
+  },
+  {
+   "code": "AP.T.1",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Blood",
+   "text": "Blood. Blood is composed of plasma and the formed elements: red blood cells (erythrocytes), white blood cells (leukocytes), and platelets (thrombocytes). The primary functions of blood are transportation, protection and regulation. Plasma, the most abundant component of blood, is the liquid portion that transports dissolved nutrients, waste, hormones, antibodies and proteins throughout the body. Red blood cells carry oxygen used during cellular processes throughout the body. White blood cells identify and protect the body against infectious disease and foreign cells. Platelets bind together when a blood vessel is damaged resulting in blood clot formation. The major ABO blood types, A, B, AB and O, are determined by the presence or absence of antigens on the surface of red blood cells."
+  },
+  {
+   "code": "AP.AE.1",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Digestive System",
+   "text": "Digestive System. The digestive system consists of the gastrointestinal tract (alimentary canal) as well as various accessory organs including the teeth, tongue, salivary glands, liver, gallbladder and pancreas. The digestive system processes and supplies the molecules needed to sustain the living tissues within the body through the absorption of nutrients. Six major functions of the digestive system include secretion, ingestion, mechanical processing, enzymatic digestion, absorption and excretion. The lining of the digestive system protects surrounding tissues from the mechanical and enzymatic stresses of the digestive process. Processes of the digestive system include the mechanical and chemical breakdown of food into small molecules which are then absorbed by the digestive tract."
+  },
+  {
+   "code": "AP.AE.2",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Respiratory System",
+   "text": "Respiratory System. The respiratory system is comprised of the airways, lungs and diaphragm. The airways include the nasal and oral cavities, pharynx, larynx, trachea, bronchi, bronchioles and alveoli. The respiratory system transports and exchanges gases including oxygen and carbon dioxide. Processes involved in the respiratory system include respiration mechanics and gas exchange. Respiration mechanics is the process by which humans breathe and includes the movement of the diaphragm and pressure-volume relationships. Gas exchange refers to the diffusion of gas across the alveolar epithelium in the respiratory system and capillary endothelium of the cardiovascular system. Lung volumes and capacities can be measured using spirometry."
+  },
+  {
+   "code": "AP.AE.3",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Urinary System",
+   "text": "Urinary System. The urinary system is a regulatory system that helps maintain homeostasis. The structures of the urinary system include the kidneys, ureters, bladder and urethra. Each kidney consists of the renal cortex, medulla and renal pyramids. The functional unit of the kidney is the nephron. The renal pelvis is a funnel-shaped chamber that is connected to the ureter. The primary functions of the urinary system are excretion, elimination and regulation of blood volume and pressure. Processes of the urinary system include filtration, reabsorption and secretion, which occurs in the nephrons. Urine is normally a clear, yellow, sterile solution but the composition can vary slightly between individuals. Urinalysis is a diagnostic tool for detecting substances and conditions in the body."
+  },
+  {
+   "code": "AP.R.1",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Reproductive System",
+   "text": "Reproductive System. analyze descriptive results of abnormal physiology and evaluate clinical consequences. A workable knowledge of medical terminology will be demonstrated."
+  },
+  {
+   "code": "AP.LO.1",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Hierarchy of Organization",
+   "text": "Hierarchy of Organization"
+  },
+  {
+   "code": "AP.LO.2",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Types of Tissues",
+   "text": "Types of Tissues. The human body is comprised of four types of tissues: epithelial, connective, muscle and nervous. This topic includes a broad overview of the structure, function and location of each tissue type. Tissues can be studied as an independent unit or as they are encountered within each organ system. Investigations are used to understand and explain types of tissues in a variety of inquiry and design scenarios that can incorporate evolutionary concepts, scientific reasoning, comparative analysis, communication skills and real-world applications."
+  },
+  {
+   "code": "AP.LO.3",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Homeostasis",
+   "text": "Homeostasis. Homeostasis is a theme that is explored throughout the course. Homeostasis involves positive and negative feedback mechanisms that continuously monitor and adjust the body's internal conditions (e.g., temperature regulation, pH, hormone regulation, blood pressure, hemostasis). At times, there can be a disruption (or disruptions) in the feedback loops, creating an imbalance. This homeostatic imbalance can result in a variety of conditions."
+  },
+  {
+   "code": "AP.LO.4",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Anatomical Terminology",
+   "text": "Anatomical Terminology. Standard anatomical position is to be used as a reference point. Each area of the human body is identified by region. The features and structures of the body, relative to each other, are described by directional terms. The body and its organs can be divided by planes. The organs are located in cavities."
+  },
+  {
+   "code": "AP.SM.1",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Integumentary System",
+   "text": "Integumentary System. The integumentary system consists of skin and accessory structures. The skin is composed of three layers: the epidermis, the dermis and the hypodermis (subcutaneous layer). The accessory structures can include sweat glands, sebaceous glands, arrector pili muscles, hair follicles and nails. Skin functions include protection, temperature regulation, excretion and sensory perception. These occur through the processes of perspiration, skin production and shedding, vitamin D synthesis and repair. Homeostatic imbalances are explored. These include, but are not limited to, burns, skin cancer, anhidrosis, acne, eczema or scleroderma."
+  },
+  {
+   "code": "AP.SM.2",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Skeletal System",
+   "text": "Skeletal System. The skeletal system is composed of bones, cartilage, joints and ligaments. Bones make up most of the skeleton. There are four main cell types that compose bone tissue, each with a specific function: osteogenic cells, osteocytes, osteoblasts and osteoclasts. The microscopic anatomy of compact bone includes osteons. Bones are classified by their shape. The structure of a typical long bone can be explored. Specific bones of the skeleton can be studied by their subdivisions: the axial skeleton and the appendicular skeleton. Cartilage is found in areas of the nose, ears, ribs and joints. Joints can be classified by structure or by function. The general structure of synovial joints may be explored. Ligaments connect bone to bone, stabilizing joints."
+  },
+  {
+   "code": "AP.SM.3",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Muscular System",
+   "text": "Muscular System. The muscular system consists of three types of muscle cells: skeletal, smooth and cardiac. The primary function of the muscular system is to contract, thereby, moving the body and internal fluids, maintaining posture, generating heat and stabilizing joints. Muscles are controlled voluntarily and/or involuntarily. Heart muscle cells are mononucleated, branched and striated. Intercalated disks are characteristic of cardiac muscle and aid in communication between cardiac muscle cells. Smooth muscle cells, found in the hollow organs and blood vessels, are mononucleated, spindle-shaped and nonstriated. Skeletal muscle cells, found attached to bones and skin, are multinucleated, cylindrical and striated."
+  },
+  {
+   "code": "AP.IC.1",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Nervous System",
+   "text": "Nervous System. The nervous system consists of neurons and supporting cells that combine to form nerves, the spinal cord and the brain. The primary functions of the nervous system are sensation, integration and response. A comparison of the structures and functions of the central and peripheral nervous systems should be explored. The central nervous system is composed of the brain and spinal cord. The peripheral nervous system includes the remaining nervous tissue. A neuron consists of dendrites, a cell body and an axon. Neurons conduct electrical impulses along their membranes and at synapses. Brain cells can detect and sometimes respond to these impulses. Neuroglial cells help to support neural function."
+  },
+  {
+   "code": "AP.IC.2",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Special Senses",
+   "text": "Special Senses"
+  },
+  {
+   "code": "AP.T.2",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Cardiovascular system",
+   "text": "Cardiovascular system. The cardiovascular system consists of the heart and blood vessels. The heart is mostly comprised of cardiac muscle which is supplied with oxygenated blood by coronary arteries. The structure of the heart includes four chambers, four valves and major vessels leading to and from the heart. The flow of blood through the heart, pulmonary and systemic circuits should be explored. Blood flows from arteries, to arterioles, to capillaries, to venules, then to veins. In the capillaries, oxygen, nutrients, and chemical messengers diffuse out (leave) and carbon dioxide and other waste products diffuse in (enter). Veins have valves that keep the blood flowing toward the heart. The primary function of the cardiovascular system is the transport of oxygen, carbon dioxide, hormones, nutrients, waste products and chemical messengers."
+  },
+  {
+   "code": "AP.T.3",
+   "grade": "HS",
+   "courses": [
+    "Human Anatomy and Physiology"
+   ],
+   "strand": "Human Anatomy and Physiology",
+   "topic": "Lymphatic and immune system",
+   "text": "Lymphatic and immune system. The lymphatic system includes lymph, lymphatic vessels, lymph nodes and the immune system. The lymphatic system has multiple, interrelated functions. They include the removal of fluid from tissues, absorption of large fatty acids in small intestines and transport of white blood cells to the lymph nodes. The immune system consists of white blood cells that destroy foreign antigens. Tissue fluid that has entered into lymphatic capillaries becomes lymph. Multiple lymphatic capillaries form lymphatic vessels. As lymph circulates through the body, it passes through multiple lymph nodes. These lymph nodes contain lymphocytes which destroy foreign antigens. Processes of the lymphatic system include defense through nonspecific and specific resistance."
+  }
+ ]
+}

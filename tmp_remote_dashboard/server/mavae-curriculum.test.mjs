@@ -136,3 +136,15 @@ test('a lesson opened before its plan is written says so at once and has its pla
   const again = await study.run(adult, 'lesson.plan', { lessonId: last.id });
   assert.ok(again.plan && !again.preparing);
 });
+
+test('the shipped Ohio catalog has the official codes and wording for each core subject', () => {
+  const ohio = new OhioStandards();
+  assert.match(ohio.get('3.NF.1').text, /^Understand a fraction 1\/b as the quantity formed by 1 part when a whole is partitioned into b equal parts/);
+  assert.match(ohio.get('RL.3.1').text, /literary text/);
+  assert.equal(ohio.get('K.ESS.1').text, 'Weather changes are long-term and short-term.');
+  assert.match(ohio.get('SS.2.3').text, /^Maps are created to share information/);
+  const algebra1 = ohio.standardsFor('math', gradeOf('high school', 'Algebra 1'));
+  assert.ok(algebra1.length > 30 && algebra1.every(s => s.courses.includes('Algebra 1')));
+  assert.ok(ohio.standardsFor('social', gradeOf('10th grade', 'American History')).every(s => s.code.startsWith('SS.AH.')));
+  for (const subject of ['math', 'ela', 'science', 'social']) assert.match(ohio.source(subject).url, /^https:\/\/education\.ohio\.gov\//);
+});

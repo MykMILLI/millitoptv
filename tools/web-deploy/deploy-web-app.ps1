@@ -59,7 +59,8 @@ $added = @(
   'server/mavae-books.mjs', 'server/mavae-books.test.mjs', 'server/mavae-stories.mjs', 'server/mavae-stories.test.mjs',
   'server/mavae-teacher.mjs', 'server/mavae-teacher.test.mjs', 'server/mavae-study-schema.sql', 'server/verify-mavae-study-schema.mjs',
   # Standards-aligned classes (Ohio K-12 / HLC college / professional) and the verified Ohio standards catalog.
-  'server/mavae-curriculum.mjs', 'server/mavae-curriculum.test.mjs', 'server/ohio-standards.mjs'
+  'server/mavae-curriculum.mjs', 'server/mavae-curriculum.test.mjs', 'server/ohio-standards.mjs',
+  'server/data/ohio-standards/math.json', 'server/data/ohio-standards/ela.json', 'server/data/ohio-standards/science.json', 'server/data/ohio-standards/social.json'
 )
 
 foreach ($f in $managed + $optional) {

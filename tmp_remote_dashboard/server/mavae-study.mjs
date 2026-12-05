@@ -590,7 +590,11 @@ const ACTIONS = {
     const goals = text(args.goals, 3000, 'Goals', { optional: true });
     const gradeInfo = framework === 'k12-ohio' ? gradeOf(levelText, topic) : null;
     const subjectKey = subjectOf(`${topic} ${material?.title ?? ''}`);
-    const standards = framework === 'k12-ohio' && subjectKey && gradeInfo ? this.standards.standardsFor(subjectKey, gradeInfo) : [];
+    // Financial literacy is taught in Ohio's Economics and Financial Literacy course (social studies standards).
+    const catalogSubject = subjectKey === 'financial' && !this.standards.has('financial') ? 'social' : subjectKey;
+    const standards = framework === 'k12-ohio' && catalogSubject && gradeInfo
+      ? this.standards.standardsFor(catalogSubject, subjectKey === 'financial' && gradeInfo.grade === 'HS' ? { ...gradeInfo, course: 'Economics and Financial Literacy' } : gradeInfo)
+      : [];
     const spans = material ? bookSpans(material.chapters, lvl) : null;
     const minutes = LESSON_MINUTES[lvl] ?? 60;
     const research = material ? [] : await this.research(`${topic} ${lvl} course syllabus`, 5);
@@ -635,7 +639,7 @@ const ACTIONS = {
       : [{ part: 'Quizzes', percent: 40 }, { part: 'Assignments', percent: 40 }, { part: 'Final test', percent: 20 }];
     const lessonCount = units.reduce((n, u) => n + u.lessons, 0);
     const perWeek = framework === 'k12-ohio' ? 5 : framework === 'college' ? Math.max(1, Math.round(lessonCount / 15)) : 2;
-    const details = frameworkDetails(framework, frame, { gradeInfo, subjectKey, standardsSource: standards.length ? this.standards.source(subjectKey) : null });
+    const details = frameworkDetails(framework, frame, { gradeInfo, subjectKey, standardsSource: standards.length ? this.standards.source(catalogSubject) : null });
     const courseId = randomUUID();
     const course = {
       id: courseId, household_id: who.householdId, owner_email: who.email, title: String(frame.title).trim().slice(0, 200) || topic.slice(0, 200),

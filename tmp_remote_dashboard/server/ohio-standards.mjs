@@ -57,13 +57,17 @@ export function subjectOf(text) {
   return null;
 }
 
+// Ohio's high school courses as the standards documents name them (most specific first).
 const HS_COURSES = [
-  [/algebra ?(2|ii)\b/i, 'Algebra 2'], [/algebra ?(1|i)?\b/i, 'Algebra 1'], [/geometry/i, 'Geometry'],
-  [/pre-?calculus|precalc/i, 'Precalculus'], [/calculus/i, 'Calculus'], [/statistics/i, 'Statistics'],
+  [/algebra ?(2|ii)\b/i, 'Algebra 2'], [/algebra( ?(1|i))?\b/i, 'Algebra 1'], [/\bmath(ematics)? ?(3|iii)\b/i, 'Math 3'],
+  [/\bmath(ematics)? ?(2|ii)\b/i, 'Math 2'], [/\bmath(ematics)? ?(1|i)\b/i, 'Math 1'], [/geometry/i, 'Geometry'],
+  [/statistics|probability/i, 'Statistics and Probability'], [/data science/i, 'Data Science Foundations'],
+  [/quantitative reasoning/i, 'Advanced Quantitative Reasoning'], [/discrete math/i, 'Discrete Math/Computer Science'],
   [/biology/i, 'Biology'], [/chemistry/i, 'Chemistry'], [/physics/i, 'Physics'], [/physical science/i, 'Physical Science'],
-  [/environmental/i, 'Environmental Science'], [/anatomy/i, 'Anatomy and Physiology'],
+  [/environmental/i, 'Environmental Science'], [/geology/i, 'Physical Geology'], [/anatomy|physiology/i, 'Human Anatomy and Physiology'],
   [/american government|civics/i, 'American Government'], [/american history|u\.?s\.? history/i, 'American History'],
-  [/world history/i, 'World History'], [/economics/i, 'Economics and Financial Literacy'], [/world geography/i, 'World Geography']
+  [/world history/i, 'Modern World History'], [/world geography/i, 'World Geography'], [/contemporary world/i, 'Contemporary World Issues'],
+  [/economics|personal finance|financial literacy/i, 'Economics and Financial Literacy']
 ];
 
 /**
@@ -127,8 +131,8 @@ export class OhioStandards {
     };
     let list = d.standards.filter(inGrade);
     if (hs && course) {
-      const forCourse = list.filter(s => !s.course || s.course === course);
-      if (forCourse.some(s => s.course === course)) list = forCourse.filter(s => s.course === course);
+      const forCourse = list.filter(s => (s.courses ?? []).includes(course));
+      if (forCourse.length) list = forCourse;
     }
     return list;
   }

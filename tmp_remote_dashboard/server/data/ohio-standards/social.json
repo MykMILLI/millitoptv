@@ -1,0 +1,2466 @@
+{
+ "subject": "social",
+ "title": "Ohio's Learning Standards for Social Studies",
+ "year": 2026,
+ "url": "https://education.ohio.gov/Topics/Learning-in-Ohio/Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies",
+ "files": [
+  "https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies_K-8-7-2026.pdf.aspx?lang=en-US",
+  "https://education.ohio.gov/getattachment/Topics/Learning-in-Ohio/Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies/Ohio-s-Learning-Standards-for-Social-Studies_01-2019.pdf.aspx?lang=en-US"
+ ],
+ "note": "Ohio's social studies standards are numbered content statements without official codes. SS.<grade>.<n> is grade <grade> content statement <n> (K-8, revised July 2026); SS.<course>.<n> is a high school course content statement (adopted 2018): AH = American History, AG = American Government, MWH = Modern World History, WG = World Geography, CWI = Contemporary World Issues, EFL = Economics and Financial Literacy, FL = Financial Literacy.",
+ "standards": [
+  {
+   "code": "SS.K.1",
+   "grade": "K",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Time can be measured."
+  },
+  {
+   "code": "SS.K.2",
+   "grade": "K",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Photographs, videos, artifacts, and books can be used to learn about the past."
+  },
+  {
+   "code": "SS.K.3",
+   "grade": "K",
+   "strand": "Social Studies Skills",
+   "topic": "Spatial Thinking",
+   "text": "Landmarks and directions can be used to talk about the relative location of familiar places."
+  },
+  {
+   "code": "SS.K.4",
+   "grade": "K",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Individuals work toward the achievement of common goals in schools and communities."
+  },
+  {
+   "code": "SS.K.5",
+   "grade": "K",
+   "strand": "History",
+   "topic": "Ohio – Past, Present, And Future",
+   "text": "Ohio's communities reflect many traditions and customs. A community's culture is shown through the arts, celebrations, festivals, and language."
+  },
+  {
+   "code": "SS.K.6",
+   "grade": "K",
+   "strand": "History",
+   "topic": "Ohio – Past, Present, And Future",
+   "text": "Ohio is a state in the United States. Both Ohio and the United States have symbols and practices that represent the state and country."
+  },
+  {
+   "code": "SS.K.7",
+   "grade": "K",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Humans use natural resources found in the physical environment for food, clothing, and shelter."
+  },
+  {
+   "code": "SS.K.8",
+   "grade": "K",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Individuals are unique but share common characteristics of multiple groups."
+  },
+  {
+   "code": "SS.K.9",
+   "grade": "K",
+   "strand": "Government",
+   "topic": "Rules And Laws",
+   "text": "Individuals contribute to the community by following rules to keep everyone safe. Authority figures enforce rules to maintain order, security, and safety at school and in the community."
+  },
+  {
+   "code": "SS.K.10",
+   "grade": "K",
+   "strand": "Economics",
+   "topic": "Production And Consumption",
+   "text": "Individuals use goods and services throughout their daily lives."
+  },
+  {
+   "code": "SS.1.1",
+   "grade": "1",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Time can be divided into categories."
+  },
+  {
+   "code": "SS.1.2",
+   "grade": "1",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Primary and secondary sources provide evidence to understand the past."
+  },
+  {
+   "code": "SS.1.3",
+   "grade": "1",
+   "strand": "Social Studies Skills",
+   "topic": "Spatial Thinking",
+   "text": "Maps, globes, and other simple geographic models can be used to locate and identify places."
+  },
+  {
+   "code": "SS.1.4",
+   "grade": "1",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Positive citizenship qualities include individuals making responsible choices, being accountable for choices and actions, and respecting the rights of others."
+  },
+  {
+   "code": "SS.1.5",
+   "grade": "1",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Collaboration requires group members to respect the rights and opinions of others."
+  },
+  {
+   "code": "SS.1.6",
+   "grade": "1",
+   "strand": "History",
+   "topic": "Ohio – Past, Present, And Future",
+   "text": "Science and technology have changed how Ohioans meet their needs for food, clothing, and shelter."
+  },
+  {
+   "code": "SS.1.7",
+   "grade": "1",
+   "strand": "Geography",
+   "topic": "Places And Regions",
+   "text": "Places and regions are unique based on their physical characteristics (landforms and bodies of water) and human characteristics (structures built by people)."
+  },
+  {
+   "code": "SS.1.8",
+   "grade": "1",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Cultures develop in unique ways over time, in part through the influence of the physical environment."
+  },
+  {
+   "code": "SS.1.9",
+   "grade": "1",
+   "strand": "Government",
+   "topic": "Rules And Laws",
+   "text": "Laws are rules which apply to all people in a community and describe ways people are expected to behave."
+  },
+  {
+   "code": "SS.1.10",
+   "grade": "1",
+   "strand": "Economics",
+   "topic": "Scarcity",
+   "text": "Individuals make economic choices based on unlimited wants, needs, and scarcity of resources."
+  },
+  {
+   "code": "SS.1.11",
+   "grade": "1",
+   "strand": "Economics",
+   "topic": "Production And Consumption",
+   "text": "Individuals can be both producers and consumers."
+  },
+  {
+   "code": "SS.1.12",
+   "grade": "1",
+   "strand": "Economics",
+   "topic": "Markets",
+   "text": "People trade to obtain goods and services they want."
+  },
+  {
+   "code": "SS.2.1",
+   "grade": "2",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Time can be displayed using calendars and timelines."
+  },
+  {
+   "code": "SS.2.2",
+   "grade": "2",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Change over time can be shown with primary and secondary sources."
+  },
+  {
+   "code": "SS.2.3",
+   "grade": "2",
+   "strand": "Social Studies Skills",
+   "topic": "Spatial Thinking",
+   "text": "Maps are created to share information about places and their relative location. Individuals can locate places and landmarks using a map and cardinal directions."
+  },
+  {
+   "code": "SS.2.4",
+   "grade": "2",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Individuals promote school and community citizenship by expressing their opinions and compromising for the common good."
+  },
+  {
+   "code": "SS.2.5",
+   "grade": "2",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Groups are accountable for choices they make and actions they take."
+  },
+  {
+   "code": "SS.2.6",
+   "grade": "2",
+   "strand": "Social Studies Skills",
+   "topic": "Economic Decision Making",
+   "text": "Tables, charts, and graphs organize information and show relationships between data sets. Tables, charts, and graphs are titled to indicate the data being presented."
+  },
+  {
+   "code": "SS.2.7",
+   "grade": "2",
+   "strand": "History",
+   "topic": "Ohio – Past, Present, And Future",
+   "text": "Manufacturing, agriculture, and business have shaped local communities and Ohio's past development and future opportunities."
+  },
+  {
+   "code": "SS.2.8",
+   "grade": "2",
+   "strand": "Geography",
+   "topic": "Places And Regions",
+   "text": "Ohio's regions have similar and different physical and human characteristics."
+  },
+  {
+   "code": "SS.2.9",
+   "grade": "2",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Sharing customs, traditions, celebrations, language, and food help individuals understand different ways of life and create common experiences."
+  },
+  {
+   "code": "SS.2.10",
+   "grade": "2",
+   "strand": "Government",
+   "topic": "Rules And Laws",
+   "text": "Laws can protect rights and assign responsibilities."
+  },
+  {
+   "code": "SS.2.11",
+   "grade": "2",
+   "strand": "Economics",
+   "topic": "Scarcity",
+   "text": "Both positive and negative incentives affect individuals' choices and behaviors."
+  },
+  {
+   "code": "SS.2.12",
+   "grade": "2",
+   "strand": "Economics",
+   "topic": "Production And Consumption",
+   "text": "Businesses pay individuals for their skills and knowledge for the business to produce goods and services. Individuals earn income by working in a job or career."
+  },
+  {
+   "code": "SS.2.13",
+   "grade": "2",
+   "strand": "Economics",
+   "topic": "Markets",
+   "text": "People use different forms of payment to buy and sell goods and services."
+  },
+  {
+   "code": "SS.3.1",
+   "grade": "3",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Timelines can be used to explain cause and effect relationships between historical events."
+  },
+  {
+   "code": "SS.3.2",
+   "grade": "3",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Examining primary and secondary sources can result in new or unanswered questions."
+  },
+  {
+   "code": "SS.3.3",
+   "grade": "3",
+   "strand": "Social Studies Skills",
+   "topic": "Spatial Thinking",
+   "text": "Different types of maps have distinctive characteristics and purposes. Places can be located on a map using an alphanumeric grid."
+  },
+  {
+   "code": "SS.3.4",
+   "grade": "3",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Individuals have a variety of opportunities to act in and influence their school and local community."
+  },
+  {
+   "code": "SS.3.5",
+   "grade": "3",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Groups use problem-solving and compromise to achieve goals and work toward the common good."
+  },
+  {
+   "code": "SS.3.6",
+   "grade": "3",
+   "strand": "Social Studies Skills",
+   "topic": "Economic Decision Making",
+   "text": "Tables help individuals make economic decisions by organizing data to help individuals identify relationships and demonstrate a rate of change."
+  },
+  {
+   "code": "SS.3.7",
+   "grade": "3",
+   "strand": "History",
+   "topic": "Ohio – Past, Present, And Future",
+   "text": "Ohio's local communities have challenges and opportunities that are shaped by their history and current actions to build a better future."
+  },
+  {
+   "code": "SS.3.8",
+   "grade": "3",
+   "strand": "Geography",
+   "topic": "Places And Regions",
+   "text": "Geographic locations are organized from the smallest units to the largest units."
+  },
+  {
+   "code": "SS.3.9",
+   "grade": "3",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Human activities impact Ohio's environment positively and negatively."
+  },
+  {
+   "code": "SS.3.10",
+   "grade": "3",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Ohio's location and transportation systems influence the movement of people, goods, and services within the state and beyond."
+  },
+  {
+   "code": "SS.3.11",
+   "grade": "3",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "People reside in urban, suburban, and rural areas. Communities share similar characteristics and form distinct cultures based on the people who live there, customs, traditions, and belief systems."
+  },
+  {
+   "code": "SS.3.12",
+   "grade": "3",
+   "strand": "Government",
+   "topic": "Rules And Laws",
+   "text": "Local governments enforce laws to maintain order and security, deliver public services, and protect individual rights."
+  },
+  {
+   "code": "SS.3.13",
+   "grade": "3",
+   "strand": "Government",
+   "topic": "Roles And Systems Of Government",
+   "text": "The structure of local governments may differ from one community to another."
+  },
+  {
+   "code": "SS.3.14",
+   "grade": "3",
+   "strand": "Economics",
+   "topic": "Scarcity",
+   "text": "Individuals make decisions due to the scarcity of resources. An economic decision involves trade-offs and opportunity cost."
+  },
+  {
+   "code": "SS.3.15",
+   "grade": "3",
+   "strand": "Economics",
+   "topic": "Production And Consumption",
+   "text": "Resources can be used in various ways to produce goods and services."
+  },
+  {
+   "code": "SS.3.16",
+   "grade": "3",
+   "strand": "Economics",
+   "topic": "Markets",
+   "text": "A market is where producers and consumers exchange goods and services."
+  },
+  {
+   "code": "SS.4.1",
+   "grade": "4",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Multiple-tier timelines can be used to show relationships between events and places."
+  },
+  {
+   "code": "SS.4.2",
+   "grade": "4",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Primary and secondary sources can be used to explore multiple perspectives."
+  },
+  {
+   "code": "SS.4.3",
+   "grade": "4",
+   "strand": "Social Studies Skills",
+   "topic": "Spatial Thinking",
+   "text": "Relative location of physical and human characteristics of Ohio and the United States can be described using cardinal and intermediate directions. A map scale can be used to approximate distances between places."
+  },
+  {
+   "code": "SS.4.4",
+   "grade": "4",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "People and groups can be involved with and influence both Ohio's government and the U.S. government. Citizens have rights and responsibilities."
+  },
+  {
+   "code": "SS.4.5",
+   "grade": "4",
+   "strand": "Social Studies Skills",
+   "topic": "Economic Decision Making",
+   "text": "Data shown in bar graphs and circle graphs or pie charts can be used to make economic decisions."
+  },
+  {
+   "code": "SS.4.6",
+   "grade": "4",
+   "strand": "History",
+   "topic": "Ohio – Past, Present, And Future",
+   "text": "American Indians shaped the territory that is present day Ohio through trade, farming, hunting, and fishing. The arrival of immigrants and migrating settlers altered American Indian culture and trade interactions, resulting in lasting impacts."
+  },
+  {
+   "code": "SS.4.7",
+   "grade": "4",
+   "strand": "History",
+   "topic": "Ohio – Past, Present, And Future",
+   "text": "American Indians experienced ongoing conflicts as migrating settlers and immigrants moved into the Ohio Country. Ongoing frontier conflicts contributed to the exclusion and removal of American Indians."
+  },
+  {
+   "code": "SS.4.8",
+   "grade": "4",
+   "strand": "History",
+   "topic": "Ohio – Past, Present, And Future",
+   "text": "The Declaration of Independence outlined the colonial objections to British rule and led to the American Revolution. American independence led to expanded western settlement and diplomatic relations with Europe."
+  },
+  {
+   "code": "SS.4.9",
+   "grade": "4",
+   "strand": "History",
+   "topic": "Ohio – Past, Present, And Future",
+   "text": "Ohio became a state in 1803 following the procedures established in the Northwest Ordinance. Upon achieving statehood, Ohio and its citizens were guaranteed rights and protections under the U.S. Constitution."
+  },
+  {
+   "code": "SS.4.10",
+   "grade": "4",
+   "strand": "History",
+   "topic": "Ohio – Past, Present, And Future",
+   "text": "Ohioans have made significant contributions to the United States since statehood, with their impact continuing today."
+  },
+  {
+   "code": "SS.4.11",
+   "grade": "4",
+   "strand": "History",
+   "topic": "Early Civilizations",
+   "text": "Evidence of early North American civilizations can be found in present day Ohio."
+  },
+  {
+   "code": "SS.4.12",
+   "grade": "4",
+   "strand": "Geography",
+   "topic": "Places And Regions",
+   "text": "The Northern, Southern, and Western regions of the United States are characterized by their unique physical and human characteristics. The names of places and regions reflect the influences of the people who have lived there."
+  },
+  {
+   "code": "SS.4.13",
+   "grade": "4",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Ohio's population changed over time due to various push and pull factors, resulting in new communities, new interactions, and shared ways of life. Ohio's population changes often mirror those across the United States."
+  },
+  {
+   "code": "SS.4.14",
+   "grade": "4",
+   "strand": "Government",
+   "topic": "Rules And Laws",
+   "text": "The U.S. Constitution protects individual rights by limiting the powers of the federal government and establishing a Bill of Rights. Five of these rights are addressed in the First Amendment."
+  },
+  {
+   "code": "SS.4.15",
+   "grade": "4",
+   "strand": "Government",
+   "topic": "Roles And Systems Of Government",
+   "text": "The Ohio Constitution and the United States Constitution established a limited government by dividing it into three distinct branches, each with specific responsibilities."
+  },
+  {
+   "code": "SS.4.16",
+   "grade": "4",
+   "strand": "Economics",
+   "topic": "Production And Consumption",
+   "text": "Entrepreneurs in Ohio and the United States organize productive resources and take risks to make a profit and compete with other producers. Skills like creativity and innovation can lead to entrepreneurship."
+  },
+  {
+   "code": "SS.5.1",
+   "grade": "5",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Multiple perspectives on a historical event or individual can be examined using primary and secondary sources. Individuals create and communicate a claim or position using credible sources."
+  },
+  {
+   "code": "SS.5.2",
+   "grade": "5",
+   "strand": "Social Studies Skills",
+   "topic": "Spatial Thinking",
+   "text": "Geographic tools can be used to interpret information about people, places, and environments."
+  },
+  {
+   "code": "SS.5.3",
+   "grade": "5",
+   "strand": "Social Studies Skills",
+   "topic": "Spatial Thinking",
+   "text": "Latitude and longitude can be used to make observations about location and generalizations about climate."
+  },
+  {
+   "code": "SS.5.4",
+   "grade": "5",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Civic participation in a democratic society involves making informed and reasoned decisions by evaluating, using, and discussing information."
+  },
+  {
+   "code": "SS.5.5",
+   "grade": "5",
+   "strand": "Social Studies Skills",
+   "topic": "Economic Decision Making",
+   "text": "Line graphs can be used to show patterns or changes in data over time."
+  },
+  {
+   "code": "SS.5.6",
+   "grade": "5",
+   "strand": "History",
+   "topic": "Early Civilizations",
+   "text": "Major civilizations in the Western Hemisphere include the Maya, Inca, Aztec, and Mississippian cultures. These civilizations developed unique governments, social structures, religions, technologies, and agricultural practices."
+  },
+  {
+   "code": "SS.5.7",
+   "grade": "5",
+   "strand": "History",
+   "topic": "Early Civilizations",
+   "text": "European exploration and colonization in Central and South America during the 1400s-1700s transformed the Western Hemisphere. The impact of these interactions can be observed today."
+  },
+  {
+   "code": "SS.5.8",
+   "grade": "5",
+   "strand": "Geography",
+   "topic": "Places And Regions",
+   "text": "Continents are the largest geographic unit used to understand Earth's surface. Regions within continents can be determined using data related to various criteria including landforms, climate, population, economics, and culture."
+  },
+  {
+   "code": "SS.5.9",
+   "grade": "5",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Physical environments within the Western Hemisphere influence human activity. Human activities impact the Western Hemisphere's environment positively and negatively."
+  },
+  {
+   "code": "SS.5.10",
+   "grade": "5",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "American Indian nations and indigenous tribes share geographic and cultural similarities."
+  },
+  {
+   "code": "SS.5.11",
+   "grade": "5",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Political, environmental, social, and economic factors cause people, products, and ideas to move from place to place in the Western Hemisphere."
+  },
+  {
+   "code": "SS.5.12",
+   "grade": "5",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Life in the Western Hemisphere is shaped by the influences and interactions of various world cultures. Languages, cuisines, belief systems, and the arts contribute to both commonalities and unique characteristics within different nations."
+  },
+  {
+   "code": "SS.5.13",
+   "grade": "5",
+   "strand": "Government",
+   "topic": "Roles And Systems Of Government",
+   "text": "Democracies, dictatorships, and monarchies describe the relationship between leaders and citizens."
+  },
+  {
+   "code": "SS.5.14",
+   "grade": "5",
+   "strand": "Economics",
+   "topic": "Scarcity",
+   "text": "The fundamental questions of economics include what to produce, how to produce, and for whom to produce."
+  },
+  {
+   "code": "SS.5.15",
+   "grade": "5",
+   "strand": "Economics",
+   "topic": "Production And Consumption",
+   "text": "The availability of productive resources can have a positive or negative impact on productive capacity."
+  },
+  {
+   "code": "SS.5.16",
+   "grade": "5",
+   "strand": "Economics",
+   "topic": "Markets",
+   "text": "The growth of cities and civilizations fostered the growth of markets. Market exchanges encouraged the transition from barter to monetary economies."
+  },
+  {
+   "code": "SS.6.1",
+   "grade": "6",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Events can be arranged in order of occurrence using the conventions of B.C. and A.D. or B.C.E. and C.E."
+  },
+  {
+   "code": "SS.6.2",
+   "grade": "6",
+   "strand": "Social Studies Skills",
+   "topic": "Spatial Thinking",
+   "text": "Maps, globes, and other geographic models reflect a certain perspective of people, places, and environments. Geographers and cartographers influence this perspective by determining what information to include and how it is presented."
+  },
+  {
+   "code": "SS.6.3",
+   "grade": "6",
+   "strand": "Social Studies Skills",
+   "topic": "Spatial Thinking",
+   "text": "Latitude and longitude can be used to identify absolute location."
+  },
+  {
+   "code": "SS.6.4",
+   "grade": "6",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Individuals can understand public issues by collecting and interpreting information from multiple sources. Evaluating bias and credibility in sources ensures that individuals consume and communicate accurate information."
+  },
+  {
+   "code": "SS.6.5",
+   "grade": "6",
+   "strand": "Social Studies Skills",
+   "topic": "Economic Decision Making",
+   "text": "Individuals ask questions and make conclusions about patterns, trends, and relationships within different data sets. Data sets can contain or present bias from the information included and how it is displayed or organized."
+  },
+  {
+   "code": "SS.6.6",
+   "grade": "6",
+   "strand": "Social Studies Skills",
+   "topic": "Economic Decision Making",
+   "text": "Economic decisions made by individuals and governments depend on different factors and impact individuals and communities in both the present and future."
+  },
+  {
+   "code": "SS.6.7",
+   "grade": "6",
+   "strand": "History",
+   "topic": "Early Civilizations",
+   "text": "Early civilizations (India, Egypt, China and Mesopotamia) had unique governments, economic systems, social structures, religions, technologies, and agricultural practices and products. The cultural practices and products of these early civilizations can be used to help understand the Eastern Hemisphere today."
+  },
+  {
+   "code": "SS.6.8",
+   "grade": "6",
+   "strand": "Geography",
+   "topic": "Places And Regions",
+   "text": "Regions within the Eastern Hemisphere can be determined using data related to various criteria including landforms, climate, population, economics, and culture."
+  },
+  {
+   "code": "SS.6.9",
+   "grade": "6",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Physical environments within the Eastern Hemisphere influence human activity. Human activities impact the Eastern Hemisphere's environment positively and negatively."
+  },
+  {
+   "code": "SS.6.10",
+   "grade": "6",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Political, environmental, social, and economic factors cause people, products, and ideas to move from place to place in the Eastern Hemisphere in the past and today."
+  },
+  {
+   "code": "SS.6.11",
+   "grade": "6",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Advances in transportation, communication, and technology by civilizations in the Eastern Hemisphere have influenced global cultures and are still evident today."
+  },
+  {
+   "code": "SS.6.12",
+   "grade": "6",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Trade routes connecting Africa, Europe and Asia helped foster the spread of ideas, technology, goods, and major world religions (Buddhism, Christianity, Hinduism, Islam and Judaism) that impacted the Eastern Hemisphere."
+  },
+  {
+   "code": "SS.6.13",
+   "grade": "6",
+   "strand": "Government",
+   "topic": "Roles And Systems Of Government",
+   "text": "Citizen rights and responsibilities differ based on the limits to governmental authority in democracies, dictatorships, monarchies, and theocracies. Government functions may not align to its categorization."
+  },
+  {
+   "code": "SS.6.14",
+   "grade": "6",
+   "strand": "Economics",
+   "topic": "Scarcity",
+   "text": "Regions and countries become interdependent when they specialize in what they produce best and then trade with other regions to increase the amount and variety of goods and services available."
+  },
+  {
+   "code": "SS.6.15",
+   "grade": "6",
+   "strand": "Economics",
+   "topic": "Production And Consumption",
+   "text": "The variability of productive resources in the various regions of the world contributed to specialization, trade and interdependence."
+  },
+  {
+   "code": "SS.6.16",
+   "grade": "6",
+   "strand": "Economics",
+   "topic": "Markets",
+   "text": "When countries and regions specialize, global trade occurs in different markets. Global trade contributed to interdependence among different countries and regions."
+  },
+  {
+   "code": "SS.7.1",
+   "grade": "7",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Individuals examine historical events and issues by interpreting primary and secondary sources within their context to create and communicate a claim or position."
+  },
+  {
+   "code": "SS.7.2",
+   "grade": "7",
+   "strand": "Social Studies Skills",
+   "topic": "Spatial Thinking",
+   "text": "Maps and other geographic models help show how people have interacted and exchanged products and ideas over time. Maps and geographic models can illustrate how geography influences historical events."
+  },
+  {
+   "code": "SS.7.3",
+   "grade": "7",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Individuals and groups shape their perspectives based on the context and events of the time. Analyzing these perspectives helps individuals create and communicate a position."
+  },
+  {
+   "code": "SS.7.4",
+   "grade": "7",
+   "strand": "Social Studies Skills",
+   "topic": "Economic Decision Making",
+   "text": "Economic decisions made by individuals, businesses, and governments have impacts on both the present and future."
+  },
+  {
+   "code": "SS.7.5",
+   "grade": "7",
+   "strand": "History",
+   "topic": "Early Civilizations",
+   "text": "The Greek and Roman civilizations significantly influenced later societies through their contributions to governance, law, engineering, technology, art, architecture, literature, and history. The Roman Empire also facilitated the spread of Christianity."
+  },
+  {
+   "code": "SS.7.6",
+   "grade": "7",
+   "strand": "History",
+   "topic": "Feudalism And Transitions",
+   "text": "The Roman Empire collapsed due to various internal and external factors (political, social and economic) which led to the development of feudalism and the manorial system in the region. The fall of Rome and later invasions also allowed for the creation of new empires in the region."
+  },
+  {
+   "code": "SS.7.7",
+   "grade": "7",
+   "strand": "History",
+   "topic": "Feudalism And Transitions",
+   "text": "The Mongols conquered much of Asia which led to unified states in China and Korea. Mongol failure to conquer Japan allowed a feudal system to persist."
+  },
+  {
+   "code": "SS.7.8",
+   "grade": "7",
+   "strand": "History",
+   "topic": "Feudalism And Transitions",
+   "text": "Achievements in medicine, science, mathematics, and geography by the Islamic civilizations dominated most of the Mediterranean region after the decline of the Roman Empire. These achievements were introduced into Western Europe because of the Muslim conquests, Crusades, and trade, influencing the European Renaissance."
+  },
+  {
+   "code": "SS.7.9",
+   "grade": "7",
+   "strand": "History",
+   "topic": "Feudalism And Transitions",
+   "text": "The decline of feudalism, the rise of nation-states, and the Renaissance in Europe introduced revolutionary ideas, leading to cultural, scientific, and social changes."
+  },
+  {
+   "code": "SS.7.10",
+   "grade": "7",
+   "strand": "History",
+   "topic": "Feudalism And Transitions",
+   "text": "The Reformation introduced changes in religion including the emergence of Protestant faiths and a decline in the political power and social influence of the Roman Catholic Church."
+  },
+  {
+   "code": "SS.7.11",
+   "grade": "7",
+   "strand": "History",
+   "topic": "First Global Age",
+   "text": "Empires in Africa and Asia grew as commercial and cultural centers along trade routes."
+  },
+  {
+   "code": "SS.7.12",
+   "grade": "7",
+   "strand": "History",
+   "topic": "First Global Age",
+   "text": "The advent of the trans-Saharan slave trade had profound effects on West Africa, Central Africa, and receiving societies."
+  },
+  {
+   "code": "SS.7.13",
+   "grade": "7",
+   "strand": "History",
+   "topic": "First Global Age",
+   "text": "The Columbian Exchange transformed the world by linking the Western and Eastern Hemispheres through European exploration, conquest, colonization, and exploitation."
+  },
+  {
+   "code": "SS.7.14",
+   "grade": "7",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "The major world religions spread as early civilizations and empires in the Eastern Hemisphere interacted and traded with one another."
+  },
+  {
+   "code": "SS.7.15",
+   "grade": "7",
+   "strand": "Government",
+   "topic": "Roles And Systems Of Government",
+   "text": "Greek democracy and the Roman Republic were a radical departure from monarchy and theocracy, influencing the structure and function of modern democratic governments."
+  },
+  {
+   "code": "SS.7.16",
+   "grade": "7",
+   "strand": "Government",
+   "topic": "Roles And Systems Of Government",
+   "text": "With the decline of feudalism, consolidation of power resulted in the emergence of nation states."
+  },
+  {
+   "code": "SS.7.17",
+   "grade": "7",
+   "strand": "Economics",
+   "topic": "Scarcity",
+   "text": "Supply, demand, and competition determines market price. The price of a good or service can help determine which consumers receive the limited goods and services produced with the scarce productive resources."
+  },
+  {
+   "code": "SS.7.18",
+   "grade": "7",
+   "strand": "Economics",
+   "topic": "Markets",
+   "text": "Supply and demand interactions determine the market quantity for a good or service. Supply and demand interactions also determine the quantities of productive resources used."
+  },
+  {
+   "code": "SS.8.1",
+   "grade": "8",
+   "strand": "Social Studies Skills",
+   "topic": "Historical Thinking",
+   "text": "Presenting and defending a position requires evidence from multiple perspectives using credible primary and secondary sources. Positions are revised as new questions are asked, and new evidence is introduced."
+  },
+  {
+   "code": "SS.8.2",
+   "grade": "8",
+   "strand": "Social Studies Skills",
+   "topic": "Spatial Thinking",
+   "text": "Modern and historical maps and other geographic tools can illustrate the relationship between geography and historical events over time."
+  },
+  {
+   "code": "SS.8.3",
+   "grade": "8",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Active participation in social and civic groups can lead to the attainment of individual and public goals."
+  },
+  {
+   "code": "SS.8.4",
+   "grade": "8",
+   "strand": "Social Studies Skills",
+   "topic": "Civic Engagement",
+   "text": "Informed individuals understand how media and technology influence public opinion."
+  },
+  {
+   "code": "SS.8.5",
+   "grade": "8",
+   "strand": "Social Studies Skills",
+   "topic": "Economic Decision Making",
+   "text": "Individuals, governments and businesses must analyze costs and benefits when making economic decisions."
+  },
+  {
+   "code": "SS.8.6",
+   "grade": "8",
+   "strand": "History",
+   "topic": "Journey To Independence",
+   "text": "Europeans encountered American Indian civilizations as they explored and colonized North America for economic and religious reasons."
+  },
+  {
+   "code": "SS.8.7",
+   "grade": "8",
+   "strand": "History",
+   "topic": "Journey To Independence",
+   "text": "Europeans, colonists, and American Indians cooperated, negotiated, and clashed while competing for land and resources in North America."
+  },
+  {
+   "code": "SS.8.8",
+   "grade": "8",
+   "strand": "History",
+   "topic": "Journey To Independence",
+   "text": "Race-based slavery transformed the political, economic, and social systems of the British colonies and continued to impact the United States in the 18th and 19th centuries."
+  },
+  {
+   "code": "SS.8.9",
+   "grade": "8",
+   "strand": "History",
+   "topic": "Journey To Independence",
+   "text": "The Declaration of Independence established the purpose of the American Revolution, highlighting the grievances against the British Empire and proclaiming the natural rights of citizens and the powers of the new nation."
+  },
+  {
+   "code": "SS.8.10",
+   "grade": "8",
+   "strand": "History",
+   "topic": "Forming A More Perfect Union",
+   "text": "The Articles of Confederation represented the first attempt of creating a central government that addressed the new political, economic, and territorial landscapes the United States faced. The Northwest Ordinance of 1787 established the process for statehood."
+  },
+  {
+   "code": "SS.8.11",
+   "grade": "8",
+   "strand": "History",
+   "topic": "Forming A More Perfect Union",
+   "text": "The U.S. Constitution established a federal government with increased powers. The Federalist and Antifederalist Papers' contrasting arguments led to the development of the Bill of Rights, protecting individual liberties and limiting government power."
+  },
+  {
+   "code": "SS.8.12",
+   "grade": "8",
+   "strand": "History",
+   "topic": "Forming A More Perfect Union",
+   "text": "The United States balanced domestic and foreign challenges in the late 1700s and early 1800s by testing the limits of constitutional federal power, promoting domestic stability, acquiring new lands, and moderating international tensions."
+  },
+  {
+   "code": "SS.8.13",
+   "grade": "8",
+   "strand": "History",
+   "topic": "Forming A More Perfect Union",
+   "text": "The United States expanded the frontier westward by adding territory through armed conflict, treaties, and land purchases. Westward expansion and the concept of Manifest Destiny increased the United States' boundaries and population while forcibly removing American Indian nations from native lands."
+  },
+  {
+   "code": "SS.8.14",
+   "grade": "8",
+   "strand": "History",
+   "topic": "Preserving The Union",
+   "text": "Sectional divisions over political, economic, and social issues surrounding slavery in the 1800s led to the American Civil War."
+  },
+  {
+   "code": "SS.8.15",
+   "grade": "8",
+   "strand": "History",
+   "topic": "Preserving The Union",
+   "text": "The American Civil War transformed the United States politically, socially, and economically as the key events and significant figures influenced the Civil War's course and outcomes."
+  },
+  {
+   "code": "SS.8.16",
+   "grade": "8",
+   "strand": "History",
+   "topic": "Preserving The Union",
+   "text": "The Reconstruction period attempted to redefine social and political structures through changes to the U.S. Constitution and expanded federal authority. Lingering differences created ongoing tensions between federal power and state interests in the South."
+  },
+  {
+   "code": "SS.8.17",
+   "grade": "8",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Push and pull factors impacted the expansion of the United States environmentally, economically, politically, and socially."
+  },
+  {
+   "code": "SS.8.18",
+   "grade": "8",
+   "strand": "Geography",
+   "topic": "Human Systems",
+   "text": "Cultural biases, stereotypes and prejudices had social, political and economic impacts on different groups in the United States."
+  },
+  {
+   "code": "SS.8.19",
+   "grade": "8",
+   "strand": "Government",
+   "topic": "Roles And Systems Of Government",
+   "text": "The U.S. Constitution created a federal democratic republic with elected representatives, separation of powers, and checks and balances."
+  },
+  {
+   "code": "SS.8.20",
+   "grade": "8",
+   "strand": "Government",
+   "topic": "Roles And Systems Of Government",
+   "text": "The U.S. Constitution protects citizens' rights by limiting the powers of government."
+  },
+  {
+   "code": "SS.8.21",
+   "grade": "8",
+   "strand": "Economics",
+   "topic": "Production And Consumption",
+   "text": "The Industrial Revolution increased the production of goods and services through improvements in technology, the use of interchangeable parts, and access to new natural resources."
+  },
+  {
+   "code": "SS.8.22",
+   "grade": "8",
+   "strand": "Economics",
+   "topic": "Markets",
+   "text": "State and federal governments can impact markets by means of spending, regulations, taxes, and trade barriers."
+  },
+  {
+   "code": "SS.AH.1",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Historical Thinking And Skills",
+   "text": "The use of primary and secondary sources of information includes an examination of the credibility of each source.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.2",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Historical Thinking And Skills",
+   "text": "Historians develop theses and use evidence to support or refute positions.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.3",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Historical Thinking And Skills",
+   "text": "Historians analyze cause, effect, sequence and correlation in historical events, including multiple causation and long- and short-term causal relations.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.4",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Founding Documents",
+   "text": "The Declaration of Independence elaborates on the rights and role of the people in building the foundations of the American nation through the principles of unalienable rights and consent of the people.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.5",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Founding Documents",
+   "text": "The Northwest Ordinance elaborates on the rights and role of the people in building the foundations of the American nation through its establishment of natural rights and setting up educational institutions.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.6",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Founding Documents",
+   "text": "The U.S. Constitution established the foundations of the American nation and the relationship between the people and their government.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.7",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Founding Documents",
+   "text": "The debate presented by the Federalist and Anti-Federalist Papers over protections for individuals and limits on government power resulted in the Bill of Rights. The Bill of Rights provides constitutional protections for individual liberties and limits on governmental power.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.8",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Industrialization And Progressivism",
+   "text": "The rise of corporations, heavy industry, mechanized farming and technological innovations transformed the American economy from an agrarian to an increasingly urban industrial society.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.9",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Industrialization And Progressivism",
+   "text": "The rise of industrialization led to a rapidly expanding workforce. Labor organizations grew amidst unregulated working conditions, laissez-faire policies toward big business, and violence toward supporters of organized labor.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.10",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Industrialization And Progressivism",
+   "text": "Immigration, internal migration and urbanization transformed American life.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.11",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Industrialization And Progressivism",
+   "text": "Continued settlement by Americans in the West intensified conflict with American Indians and reinforced the policy of the reservation system.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.12",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Industrialization And Progressivism",
+   "text": "Following Reconstruction, old political and social structures reemerged and racial discrimination was institutionalized.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.13",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Industrialization And Progressivism",
+   "text": "The Progressive era was an effort to address the ills of American society stemming from industrial capitalism, urbanization and political corruption.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.14",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Foreign Affairs From Imperialism To Post-",
+   "text": "As a result of overseas expansion, the Spanish-American War and World War I, the United States emerged as a world power.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.15",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Foreign Affairs From Imperialism To Post-",
+   "text": "After World War I, the United States pursued efforts to maintain peace in the world. However, as a result of the national debate over the Versailles Treaty ratification and the League of Nations, the United States moved away from the role of world peacekeeper and limited its involvement in international affairs.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.16",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Prosperity, Depression And The New Deal (1919-",
+   "text": "Racial intolerance, anti-immigrant attitudes and the Red Scare contributed to social unrest after World War I.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.17",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Prosperity, Depression And The New Deal (1919-",
+   "text": "An improved standard of living for many, combined with technological innovations in communication, transportation and industry, resulted in social and cultural changes and tensions.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.18",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Prosperity, Depression And The New Deal (1919-",
+   "text": "Movements such as the Harlem Renaissance, African- American migration, women's suffrage and Prohibition all contributed to social change.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.19",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Prosperity, Depression And The New Deal (1919-",
+   "text": "The Great Depression was caused, in part, by the federal government's monetary policies, stock market speculation, and increasing consumer debt. The role of the federal government expanded as a result of the Great Depression.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.20",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "From Isolation To World War (1930-1945)",
+   "text": "During the 1930s, the U.S. government attempted to distance the country from earlier interventionist policies in the Western Hemisphere as well as retain an isolationist approach to events in Europe and Asia until the beginning of World War II.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.21",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "From Isolation To World War (1930-1945)",
+   "text": "United States policy and mobilization of its economic and military resources during World War II affected American society. Despite mistreatment, marginalized groups played important roles in the war effort while continuing to protest unfair treatment.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.22",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "The Cold War (1945-1991)",
+   "text": "Use of atomic weapons changed the nature of war, altered the balance of power and began the nuclear age. *",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.23",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "The Cold War (1945-1991)",
+   "text": "The United States followed a policy of containment during the Cold War in response to the spread of communism.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.24",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "The Cold War (1945-1991)",
+   "text": "The Second Red Scare and McCarthyism reflected Cold War fears in American society. 34",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.25",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "The Cold War (1945-1991)",
+   "text": "The Cold War and conflicts in Korea and Vietnam influenced domestic and international politics.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.26",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "The Cold War (1945-1991)",
+   "text": "The collapse of communist governments in Eastern Europe and the U.S.S.R. brought an end to the Cold War.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.27",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Social Transformations In The United States",
+   "text": "Following World War II, the United States experienced a struggle for racial and gender equality and the extension of civil rights.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.28",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Social Transformations In The United States",
+   "text": "The postwar economic boom and advances in science and technology, produced changes in American life.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.29",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Social Transformations In The United States",
+   "text": "The continuing population flow from cities to suburbs, the internal migrations from the Rust Belt to the Sun Belt, and the increase in immigration resulting from passage of the 1965 Immigration Act have had social and political effects.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.30",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "Social Transformations In The United States",
+   "text": "Political debates focused on the extent of the role of government in the economy, environmental protection, social welfare and national security. *January 2019: Content Statement 22 of American History listed under correct topic (Cold War)",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.31",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "United States And The Post-Cold War World",
+   "text": "Improved global communications, international trade, transnational business organizations, overseas competition and the shift from manufacturing to service industries have impacted the American economy.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.32",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "United States And The Post-Cold War World",
+   "text": "The United States faced new political, national security and economic challenges in the post-Cold War world and following the attacks on September 11, 2001.",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AH.33",
+   "grade": "HS",
+   "strand": "American History",
+   "topic": "United States And The Post-Cold War World",
+   "text": "Focusing on foreign policy, the United States faces ongoing economic, political, military, and social challenges in the post- Cold War era and following the attacks of September 11, 2001. 35",
+   "courses": [
+    "American History"
+   ]
+  },
+  {
+   "code": "SS.AG.1",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Civic Involvement",
+   "text": "Opportunities for civic engagement within the structures of government are made possible through political and public policy processes.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.2",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Civic Involvement",
+   "text": "Political parties, interest groups and the media provide opportunities for civic involvement through various means.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.3",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Civic Participation And Skills",
+   "text": "Issues can be analyzed through the critical use of credible sources.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.4",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Civic Participation And Skills",
+   "text": "The processes of persuasion, compromise, consensus building and negotiation contribute to the democratic process. 36",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.5",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Basic Principles Of The U.S. Constitution",
+   "text": "As the supreme law of the land, the U.S. Constitution incorporates basic principles that help define the government of the United States as a federal republic including its structure, powers and relationship with the governed.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.6",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Basic Principles Of The U.S. Constitution",
+   "text": "The Federalist Papers and the Anti-Federalist Papers framed the national debate over the basic principles of government encompassed by the Constitution of the United States.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.7",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Basic Principles Of The U.S. Constitution",
+   "text": "Constitutional government in the United States has changed over time as a result of amendments to the U.S. Constitution, Supreme Court decisions, legislation and informal practices.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.8",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Basic Principles Of The U.S. Constitution",
+   "text": "The Bill of Rights was drafted in response to the national debate over the ratification of the Constitution of the United States.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.9",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Basic Principles Of The U.S. Constitution",
+   "text": "The constitutional amendments known collectively as the Reconstruction Amendments extended new constitutional protections to African Americans, though the struggle to fully achieve equality would continue.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.10",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Basic Principles Of The U.S. Constitution",
+   "text": "Constitutional amendments have provided for civil rights such as suffrage for disenfranchised groups.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.11",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Basic Principles Of The U.S. Constitution",
+   "text": "Constitutional amendments have altered provisions for the structure and functions of the federal government.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.12",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Structure And Functions Of The Federal",
+   "text": "Law and public policy are created and implemented by three branches of government; each functions with its own set of powers and responsibilities.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.13",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Structure And Functions Of The Federal",
+   "text": "The political process creates a dynamic interaction among the three branches of government in addressing current issues.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.14",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Role Of The People",
+   "text": "In the United States, people have rights that protect them from undue governmental interference. Rights carry responsibilities that help define how people use their rights and that require respect for the rights of others.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.15",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Role Of The People",
+   "text": "Historically, the United States has struggled with majority rule and the extension of minority rights. As a result of this struggle, the government has increasingly extended civil rights to marginalized groups and broadened opportunities for participation.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.16",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Ohio'S State And Local Governments",
+   "text": "As a framework for the state, the Ohio Constitution has similarities and differences to the federal Constitution; it was changed in 1851 to address difficulties governing the state.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.17",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Ohio'S State And Local Governments",
+   "text": "Individuals in Ohio have a responsibility to assist state and local governments as they address relevant and often controversial problems that directly affect their communities.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.18",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Public Policy",
+   "text": "A variety of entities within the three branches of government, at all levels, address public policy issues that arise in domestic and international affairs.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.19",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Public Policy",
+   "text": "Individuals and organizations play a role within federal, state and local governments in helping to determine public (domestic and foreign) policy.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.20",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Government And The Economy",
+   "text": "The federal government uses spending and tax policy to maintain economic stability and foster economic growth. Regulatory actions carry economic costs and benefits.",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.AG.21",
+   "grade": "HS",
+   "strand": "American Government",
+   "topic": "Government And The Economy",
+   "text": "The Federal Reserve System uses monetary tools to regulate the nation's money supply and moderate the effects of expansion and contraction in the economy. 38",
+   "courses": [
+    "American Government"
+   ]
+  },
+  {
+   "code": "SS.MWH.1",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Historical Thinking And Skills",
+   "text": "The use of primary and secondary sources of information includes an examination of the credibility of each source.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.2",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Historical Thinking And Skills",
+   "text": "Historians develop theses and use evidence to support or refute positions.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.3",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Historical Thinking And Skills",
+   "text": "Historians analyze cause, effect, sequence, and correlation in historical events, including multiple causation and long- and short-term causal relations.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.4",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Age Of Enlightenment (1600-1800)",
+   "text": "The Scientific Revolution impacted religious, political, and cultural institutions by challenging how people viewed the world.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.5",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Age Of Enlightenment (1600-1800)",
+   "text": "Enlightenment ideas regarding human nature and society 39 challenged religious authority, absolute rule and mercantilism.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.6",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Age Of Enlightenment (1600-1800)",
+   "text": "Enlightenment ideas on the relationship of the individual and the government influenced the American and French Revolutions.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.7",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Age Of Revolutions (1750-1914)",
+   "text": "The American and French Revolutions influenced Latin American revolutions for independence.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.8",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Age Of Revolutions (1750-1914)",
+   "text": "Industrialization had social, political and economic effects on Western Europe and the world.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.9",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Imperialism (1800-1914)",
+   "text": "Imperial expansion had political, economic and social roots.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.10",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Imperialism (1800-1914)",
+   "text": "Imperialism involved land acquisition, extraction of raw materials, spread of Western values and direct political control.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.11",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Imperialism (1800-1914)",
+   "text": "The consequences of imperialism were viewed differently by the colonizers and the colonized.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.12",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Achievements And Crises (1900-1945)",
+   "text": "Advances in technology, communication and transportation improved lives, but also had negative consequences.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.13",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Achievements And Crises (1900-1945)",
+   "text": "The causes of World War I included militarism, imperialism, nationalism and alliances.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.14",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Achievements And Crises (1900-1945)",
+   "text": "The consequences of World War I and the worldwide depression set the stage for the Russian Revolution, the rise of totalitarianism, aggressive Axis expansion and the policy of appeasement which in turn led to World War II.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.15",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Achievements And Crises (1900-1945)",
+   "text": "Oppression and discrimination resulted in the Armenian Genocide during World War I and the Holocaust during World War II.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.16",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Achievements And Crises (1900-1945)",
+   "text": "World War II devastated most of Europe and Asia, led to the occupation of Eastern Europe and Japan, and began the atomic age.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.17",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "The Cold War (1945-1991)",
+   "text": "The United States and the Soviet Union became superpowers and competed for global influence.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.18",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "The Cold War (1945-1991)",
+   "text": "Treaties and agreements at the end of World War II changed national boundaries and created multinational organizations.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.19",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "The Cold War (1945-1991)",
+   "text": "Religious diversity, the end of colonial rule and rising nationalism have led to regional conflicts in the Middle East.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.20",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "The Cold War (1945-1991)",
+   "text": "Postwar global politics led to the rise of nationalist movements in Africa and Southeast Asia.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.21",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "The Cold War (1945-1991)",
+   "text": "Political and social struggles have resulted in expanded rights and freedoms for women and indigenous peoples. 40",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.22",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Globalization (1991-Present)",
+   "text": "The break-up of the Soviet Union ended the Cold War and created challenges for its former allies, the former Soviet republics, Europe, the United States and the non-aligned world.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.23",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Globalization (1991-Present)",
+   "text": "Regional and ethnic conflicts in the post-Cold War era have resulted in acts of terrorism, genocide and ethnic cleansing.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.24",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Globalization (1991-Present)",
+   "text": "Political and cultural groups have struggled to achieve self- governance and self-determination.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.25",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Globalization (1991-Present)",
+   "text": "Emerging economic powers and improvements in technology have created a more interdependent global economy.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.26",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Globalization (1991-Present)",
+   "text": "Proliferation of nuclear weapons has created a challenge to world peace.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.27",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Globalization (1991-Present)",
+   "text": "The rapid increase of global population, coupled with an increase in life expectancy and mass migrations have created societal and governmental challenges.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.MWH.28",
+   "grade": "HS",
+   "strand": "Modern World History",
+   "topic": "Globalization (1991-Present)",
+   "text": "Environmental concerns, impacted by population growth and heightened by international competition for the world's energy supplies, have resulted in a new environmental consciousness and a movement for the sustainability of the world's resources.",
+   "courses": [
+    "Modern World History"
+   ]
+  },
+  {
+   "code": "SS.EFL.1",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Economic Decision Making And Skills",
+   "text": "Economists analyze multiple sources of data to predict trends, make inferences and arrive at conclusions.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.2",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Economic Decision Making And Skills",
+   "text": "Reading financial reports (bank statements, stock market reports, mutual fund statements) enables individuals to make and analyze decisions about personal finances.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.3",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Fundamentals Of Economics",
+   "text": "People cannot have all the goods and services they want and, as a result, must choose some things and give up others.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.4",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Fundamentals Of Economics",
+   "text": "Different economic systems (traditional, market, command, and mixed) utilize different methods to allocate limited resources.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.5",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Fundamentals Of Economics",
+   "text": "Markets exist when consumers and producers interact. When supply or demand changes, market prices adjust. Those adjustments send signals and provide incentives to consumers and producers to change their own decisions. 41",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.6",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Fundamentals Of Economics",
+   "text": "Competition among sellers lowers costs and prices, and encourages producers to produce more of what consumers are willing and able to buy. Competition among buyers increases prices and allocates goods and services to those people who are willing and able to pay the most for them.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.7",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Government And The Economy",
+   "text": "A nation's overall level of economic well-being is determined by the interaction of spending and production decisions made by all households, firms, government agencies and others in the economy. Economic well-being can be assessed by analyzing economic indicators gathered by the government.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.8",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Government And The Economy",
+   "text": "Economic policy decisions made by governments result in both intended and unintended consequences.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.9",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Global Economy",
+   "text": "When regions and nations use comparative advantage to produce at the lowest cost and then trade with others, production, consumption and interdependence increase.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.10",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Global Economy",
+   "text": "Government actions, such as tariffs, quotas, subsidies, trade agreements and membership in multinational economic organizations, significantly impact international trade.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.11",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Working And Earning",
+   "text": "Income is determined by many factors including individual skills and abilities, work ethic and market conditions.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.12",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Working And Earning",
+   "text": "Employee earning statements include information about gross wages, benefits, taxes and other deductions.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.13",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Financial Responsibility And Money",
+   "text": "Financial decision-making involves considering alternatives by examining costs and benefits.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.14",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Financial Responsibility And Money",
+   "text": "A personal financial plan includes financial goals and a budget, including spending on goods and services, savings and investments, insurance and philanthropy.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.15",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Financial Responsibility And Money",
+   "text": "Different payment methods have advantages and disadvantages.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.16",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Saving And Investing",
+   "text": "Saving and investing help to build wealth.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.17",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Saving And Investing",
+   "text": "Savings can serve as a buffer against economic hardship.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.18",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Saving And Investing",
+   "text": "Different costs and benefits are associated with saving and investing alternatives.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.19",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Saving And Investing",
+   "text": "Banks, brokerages and insurance companies provide access to investments such as certificates of deposit, stocks, bonds and mutual funds. 42",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.20",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Credit And Debt",
+   "text": "There are costs and benefits associated with various sources of credit available from different types of financial institutions.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.21",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Credit And Debt",
+   "text": "Credit and debt can be managed to maintain credit worthiness.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.22",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Credit And Debt",
+   "text": "Consumer protection laws provide financial safeguards.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.23",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Risk Management",
+   "text": "Property and liability insurance protect against risks associated with use of property.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.24",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Risk Management",
+   "text": "Health, disability and life insurance protect against risks associated with increased expenses and loss of income.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.EFL.25",
+   "grade": "HS",
+   "strand": "Economics and Financial Literacy",
+   "topic": "Risk Management",
+   "text": "Steps can be taken to safeguard one's personal financial information and reduce the risk of loss.",
+   "courses": [
+    "Economics and Financial Literacy"
+   ]
+  },
+  {
+   "code": "SS.CWI.1",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Global Connections",
+   "text": "Trade, alliances, treaties and international organizations contribute to the increasing interconnectedness of nations and peoples in the 21st century.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.2",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Global Connections",
+   "text": "Advances in communications technology have profound effects on the ability of governments, interest groups, individuals and the media to share information across national and cultural borders.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.3",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Civic Participation And Skills",
+   "text": "Individuals can evaluate media messages that are constructed using particular tools, characteristics and conventions for unique purposes. Different communication methods affect how people define and act on issues. 43",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.4",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Civic Participation And Skills",
+   "text": "Individuals can assess how effective communicators address diverse audiences.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.5",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Civic Participation And Skills",
+   "text": "Individuals can identify, assess and evaluate world events, engage in deliberative civil debate and influence public processes to address global issues.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.6",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Civic Participation And Skills",
+   "text": "Effective civic participation involves identifying problems or dilemmas, proposing appropriate solutions, formulating action plans, and assessing the positive and negative results of actions taken.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.7",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Civic Participation And Skills",
+   "text": "Individuals can participate through non-governmental organizations to help address humanitarian needs.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.8",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Civil And Human Rights",
+   "text": "Beliefs about civil and human rights vary among social and governmental systems.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.9",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Civil And Human Rights",
+   "text": "Nations and international organizations pursue their own interests on issues related to civil and human rights, resulting in both conflict and cooperation particularly as it relates to injustices against minority groups.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.10",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Civil And Human Rights",
+   "text": "Modern instances of genocide and ethnic cleansing present individual, organizational and national issues related to the responsibilities of participants and non-participants.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.11",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Sustainability",
+   "text": "Decisions about human activities made by individuals and societies have implications for both current and future generations, including intended and unintended consequences.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.12",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Sustainability",
+   "text": "Sustainability issues are interpreted and treated differently by people viewing them from various political, economic and cultural perspectives.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.13",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Sustainability",
+   "text": "International associations and nongovernmental organizations offer means of collaboration to address sustainability issues on local, national and international levels.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.14",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Technology",
+   "text": "The development and use of technology influences economic, political, ethical and social issues.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.15",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "Technology",
+   "text": "Technologies inevitably involve trade-offs between costs and benefits. Decisions about the use of products and systems can result in intended and unintended consequences.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.16",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "National Security And International",
+   "text": "Nations seek to ensure the security of their geographic territories, political institutions, economic systems and ways of life. Maintaining security has political, social and economic costs.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.17",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "National Security And International",
+   "text": "Economic, political and social differences between global entities can lead to conflict unless mitigated through diplomacy or cooperative efforts. 44",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.18",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "National Security And International",
+   "text": "Individuals and organizations work within, or outside of, established systems of power, authority and governance to influence their own security and the security of others.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.19",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "The Global Economy",
+   "text": "The global economy creates advantages and disadvantages for different segments of the world's population.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.20",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "The Global Economy",
+   "text": "Trade agreements, multinational organizations, embargoes and protectionism impact markets.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.21",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "The Global Economy",
+   "text": "The distribution of wealth and economic power among countries changes over time.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.CWI.22",
+   "grade": "HS",
+   "strand": "Contemporary World Issues",
+   "topic": "The Global Economy",
+   "text": "The global economy creates interdependence so that economic circumstances in one country impact events in other countries.",
+   "courses": [
+    "Contemporary World Issues"
+   ]
+  },
+  {
+   "code": "SS.WG.1",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Spatial Thinking And Skills",
+   "text": "Properties and functions of geographic representations (e.g., maps, globes, graphs, diagrams, Internet-based mapping applications, geographic information systems, global positioning systems, remote sensing, and geographic visualizations) affect how they can be used to represent, analyze and interpret geographic patterns and processes.",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.2",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Spatial Thinking And Skills",
+   "text": "Geographic representations and geospatial technologies are used to investigate, analyze and communicate the results of geographic problem solving.",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.3",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Environment And Society",
+   "text": "Human modifications of the physical environment in one place often lead to changes in other places (e.g., construction of a dam provides downstream flood control, construction of a city by-pass reduces commercial activity in the city center, 45 implementation of dry farming techniques in a region leads to new transportation links and hubs).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.4",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Environment And Society",
+   "text": "Human societies use a variety of strategies to adapt to the opportunities and constraints presented by the physical environment (e.g., farming in flood plains and terraced farming, building hydroelectric plants by waterfalls and constructing hydroelectric dams, using solar panels as heat source and using extra insulation to retain heat).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.5",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Environment And Society",
+   "text": "Physical processes influence the formation and distribution of renewable, nonrenewable, and flow resources (e.g., tectonic activity plays a role in the formation and location of fossil fuels, erosion plays a role in the formation of sedimentary rocks, rainfall patterns affect regional drainage patterns).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.6",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Environment And Society",
+   "text": "There are costs and benefits of using renewable, nonrenewable, and flow resources (e.g., availability, sustainability, environmental impact, expense).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.7",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Environment And Society",
+   "text": "Human interaction with the environment is affected by cultural characteristics (e.g., plowing with oxen or with tractors, development of water resources for industry or recreation, resource conservation or development)",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.8",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Movement",
+   "text": "Physical, cultural, economic, and political factors contribute to human migrations (e.g., drought, religious conflicts, job opportunities, immigration laws).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.9",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Movement",
+   "text": "Human migrations impact physical and human systems (e.g., stress on food supplies in refugee camps, removal of natural obstacles to movement, harvest productivity and migrant labor, calls for an official language in countries with high immigration, reduction in city tax revenues due to urban emigration).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.10",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Movement",
+   "text": "Activities and patterns of trade and communication create interdependence among countries in different regions (e.g., seed corn grown in Iowa and planted in South America, high- definition televisions manufactured in Japan and viewed in the United States, news outlets from many countries available around the world via the Internet, instant access to data affects stock markets in different countries).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.11",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Region",
+   "text": "Criteria are used to organize regions and as the criteria change, the identified regions change (e.g., types of economic activities, ethnic groups, natural vegetation).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.12",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Region",
+   "text": "The characteristics of regions change over time and there are consequences related to those changes (e.g., industrial belt to rust belt, pristine locations to tourist attractions, colony to independent state). 46",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.13",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Region",
+   "text": "There are interconnections within and among physical and human regions (e.g., river systems, transportation linkages, common currency).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.14",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Region",
+   "text": "Regions are used as a basis to analyze global geographic issues (e.g., desertification, political disputes, economic unions).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.15",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Human Settlement",
+   "text": "Patterns of settlement change over time in terms of functions, sizes, and spatial patterns (e.g., a canal town becomes an industrial city, a rural area becomes a transportation hub, cities merge into a megalopolis).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.16",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Human Settlement",
+   "text": "Urbanization provides opportunities and challenges for physical and human systems in cities and their surrounding regions (e.g., development of suburbs, loss of habitat, central markets, squatter settlements on city outskirts, regional specialization in services or products, creation of ethnic enclaves).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.17",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Globalization",
+   "text": "Globalization has shaped new cultural, economic, and political ideas and entities (e.g., universal human rights, European Union, terrorist networks).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.18",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Globalization",
+   "text": "Globalization has cultural, economic, physical and political consequences (e.g., Internet access increases availability of information, outsourcing leads to regional unemployment, development of infrastructure impacts local ecosystems and economies, computer hacking into sensitive data bases leads to insecurity).",
+   "courses": [
+    "World Geography"
+   ]
+  },
+  {
+   "code": "SS.WG.19",
+   "grade": "HS",
+   "strand": "World Geography",
+   "topic": "Globalization",
+   "text": "Global trade and communication systems reduce the effect of time on the distribution of goods, services, and information (e.g., reliance on local foods versus global trade in perishable foods, online brokering versus personal brokers, Internet access versus library access). 47",
+   "courses": [
+    "World Geography"
+   ]
+  }
+ ]
+}
