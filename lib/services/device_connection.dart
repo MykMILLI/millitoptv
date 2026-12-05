@@ -907,7 +907,7 @@ class DeviceConnection {
         '/api/device/mavae/speech',
         {'text': text.length > 600 ? text.substring(0, 600) : text},
         token: saved['deviceToken'] as String,
-        requestTimeout: const Duration(seconds: 30),
+        requestTimeout: const Duration(seconds: 60),
       );
       final path = '${data['url'] ?? ''}';
       if (!RegExp(r'^/api/mavae/voice/[A-Za-z0-9_-]{24}\.mp3$').hasMatch(path)) {

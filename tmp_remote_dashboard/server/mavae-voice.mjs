@@ -274,7 +274,7 @@ export function registerMavaeVoiceRoutes(app, { pool, limiter, bridgeKey, voice 
         // She always speaks in her expressive voice. A story line may wait for the GPU; a chat
         // reply falls back to her usual voice rather than keep someone waiting.
         expressive: true,
-        expressiveTimeout: req.body?.style === 'story' ? 120000 : 20000
+        expressiveTimeout: req.body?.style === 'story' ? 120000 : 45000
       });
     } catch (error) {
       log.warn?.(`Mavae voice unavailable: ${error?.message ?? error}`);

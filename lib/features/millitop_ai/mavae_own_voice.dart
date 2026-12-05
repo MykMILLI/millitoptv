@@ -66,7 +66,9 @@ List<String> mavaeSentences(String text) {
       .where((p) => p.isNotEmpty);
   final out = <String>[];
   for (final p in raw) {
-    if (out.isNotEmpty && (out.last.length < 18 || out.length >= 6)) {
+    // Every sentence is its own clip: her expressive voice makes speech a bit
+    // slower than it plays, so one long lumped clip would keep people waiting.
+    if (out.isNotEmpty && out.last.length < 18) {
       out[out.length - 1] = '${out.last} $p';
     } else {
       out.add(p);

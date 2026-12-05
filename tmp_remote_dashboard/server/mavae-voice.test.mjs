@@ -134,7 +134,7 @@ test('chat replies from the TV and Home Hub are spoken in her expressive voice t
     await post('/api/device/mavae/speech', { text: 'Sure, added milk.' }, { authorization: `Bearer ${goodToken}` });
     await post('/api/hub/mavae/speech', { text: 'Once upon a time.', style: 'story' }, { 'x-hub-key': 'hub-key' });
   });
-  assert.deepEqual(seen.map(o => [o.expressive, o.expressiveTimeout]), [[true, 20000], [true, 120000]]);
+  assert.deepEqual(seen.map(o => [o.expressive, o.expressiveTimeout]), [[true, 45000], [true, 120000]]);
 });
 
 test('if the expressive voice is down she still reads in her usual voice, never another', async () => {

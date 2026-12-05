@@ -125,6 +125,7 @@ void main() {
   test('long replies are spoken a sentence at a time, next one fetched while the first plays', () async {
     expect(mavaeSentences('Ok! Rachel is reading tonight. Avery picks the movie. Want a reminder?'),
         ['Ok! Rachel is reading tonight.', 'Avery picks the movie.', 'Want a reminder?']);
+    expect(mavaeSentences(List.generate(8, (i) => 'This is sentence number $i.').join(' ')), hasLength(8));
     final asked = <String>[];
     final player = _Player();
     final synth = MavaeOwnVoiceSynthesizer(
