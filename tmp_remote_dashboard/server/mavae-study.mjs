@@ -18,8 +18,8 @@ import {
   teachLesson, tutor, updateMastery, levelOf
 } from './mavae-teacher.mjs';
 import {
-  FRAMEWORK_QUESTION, LESSON_MINUTES, bookSpans, collegeLessons, frameworkDetails, frameworkFor, frameworkText, gradeOf, lessonPlanText,
-  planFrame, planUnit, subjectOf, unitsOfSpans, writeLessonPlan
+  FRAMEWORK_QUESTION, LESSON_MINUTES, bookSpans, coachLab, collegeLessons, frameworkDetails, frameworkFor, frameworkText, gradeOf, lessonPlanText,
+  meetingOn, nextMeeting, planFrame, planUnit, slideForStudent, subjectOf, unitsOfSpans, writeLessonPlan, writeSlides
 } from './mavae-curriculum.mjs';
 import { OhioStandards } from './ohio-standards.mjs';
 import { inBackground } from './model-priority.mjs';
@@ -65,6 +65,11 @@ export class MemoryStudyStore {
   async enrol(courseId, email, name) { if (!this.enrolments.some(e => e.course_id === courseId && e.student_email === email)) this.enrolments.push({ course_id: courseId, student_email: email, student_name: name }); }
   async setLessonContent(lessonId, content) { const l = this.lessons.get(lessonId); l.content = { ...(l.content ?? {}), ...content }; }
   async setLessonPlan(lessonId, plan) { const l = this.lessons.get(lessonId); l.content = { ...(l.content ?? {}), plan }; }
+  async setLessonSlides(lessonId, slides) { const l = this.lessons.get(lessonId); l.content = { ...(l.content ?? {}), slides }; }
+  async addSession(s) { (this.sessions ??= new Map()).set(s.id, { status: 'in_class', state: {}, ended_at: null, ...s, started_at: s.started_at ?? new Date() }); }
+  async getSession(sessionId) { return this.sessions?.get(sessionId) ?? null; }
+  async updateSession(sessionId, patch) { Object.assign(this.sessions.get(sessionId), patch); }
+  async listSessions(courseId, email) { return [...(this.sessions?.values() ?? [])].filter(s => s.course_id === courseId && (!email || s.student_email === email)).sort((a, b) => b.started_at - a.started_at); }
   async addLessons(courseId, lessons) { for (const l of lessons) this.lessons.set(l.id, { ...l, course_id: courseId, content: l.content ?? null }); }
   async updateSyllabus(courseId, syllabus) { const c = this.courses.get(courseId); c.syllabus = syllabus; c.updated_at = new Date(); }
   async updateCourseMeta(courseId, { title, description }) { Object.assign(this.courses.get(courseId), { title, description, updated_at: new Date() }); }
@@ -163,6 +168,24 @@ export class PgStudyStore {
   }
   async setLessonPlan(lessonId, plan) {
     await this.q("UPDATE millitop_tv.study_lessons SET content=jsonb_set(COALESCE(content, '{}'::jsonb), '{plan}', $2::jsonb) WHERE id=$1", [lessonId, JSON.stringify(plan)]);
+  }
+  async setLessonSlides(lessonId, slides) {
+    await this.q("UPDATE millitop_tv.study_lessons SET content=jsonb_set(COALESCE(content, '{}'::jsonb), '{slides}', $2::jsonb) WHERE id=$1", [lessonId, JSON.stringify(slides)]);
+  }
+  async addSession(s) {
+    await this.q(`INSERT INTO millitop_tv.study_sessions (id, course_id, lesson_id, student_email, scheduled_for, late_minutes, state)
+      VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)`, [s.id, s.course_id, s.lesson_id, s.student_email, s.scheduled_for, s.late_minutes, JSON.stringify(s.state ?? {})]);
+  }
+  async getSession(sessionId) { return (await this.q('SELECT * FROM millitop_tv.study_sessions WHERE id=$1', [sessionId]))[0] ?? null; }
+  async updateSession(sessionId, patch) {
+    const cols = Object.keys(patch).filter(k => ['state', 'status', 'ended_at'].includes(k));
+    if (!cols.length) return;
+    const sets = cols.map((k, i) => `${k}=$${i + 2}${k === 'state' ? '::jsonb' : ''}`).join(', ');
+    await this.q(`UPDATE millitop_tv.study_sessions SET ${sets} WHERE id=$1`, [sessionId, ...cols.map(k => (k === 'state' ? JSON.stringify(patch[k]) : patch[k]))]);
+  }
+  async listSessions(courseId, email) {
+    return this.q(`SELECT id, lesson_id, student_email, scheduled_for, started_at, ended_at, late_minutes, status, state FROM millitop_tv.study_sessions
+      WHERE course_id=$1 AND ($2::text IS NULL OR student_email=$2) ORDER BY started_at DESC LIMIT 500`, [courseId, email ?? null]);
   }
   async addLessons(courseId, lessons) {
     for (const l of lessons) {
@@ -271,7 +294,8 @@ const VOICE_RATE = Math.min(4, Math.max(0.2, Number(process.env.MAVAE_VOICE_RATE
 const PART_SECONDS = 220;
 
 export class StudyService {
-  constructor({ store, model, voice = null, voiceRate = VOICE_RATE, standards = new OhioStandards(), search = null, log = console }) {
+  constructor({ store, model, voice = null, voiceRate = VOICE_RATE, standards = new OhioStandards(), search = null, now = () => new Date(), log = console }) {
+    this.now = now;
     this.store = store; this.model = model; this.voice = voice; this.voiceRate = voiceRate; this.log = log;
     this.standards = standards; this.search = search;
     this.making = new Map();
@@ -428,6 +452,13 @@ export class StudyService {
       if (lesson.content?.plan) continue;
       await this.ensurePlan(course, lesson, material);
     }
+    // Then each lesson's live-class slides, so any lesson can start straight away.
+    course = await this.store.getCourse(householdId, courseId);
+    for (const lesson of course.lessons) {
+      if (lesson.content?.slides) continue;
+      // Slides can also be written when the class starts, so one failure doesn't fail the course.
+      await this.ensureSlides(course, lesson, material).catch(error => this.log.warn?.(`Slides failed (${lesson.id}): ${error?.message ?? error}`));
+    }
     course = await this.store.getCourse(householdId, courseId);
     await this.store.updateSyllabus(courseId, { ...course.syllabus, build: { ...course.syllabus.build, state: 'done' } });
   }
@@ -448,6 +479,70 @@ export class StudyService {
       this.planning.set(lesson.id, job);
     }
     return this.planning.get(lesson.id);
+  }
+
+  /** Attendance for a student, when the class takes it (null otherwise). */
+  async attendanceFor(course, email) {
+    const schedule = course.syllabus?.schedule;
+    if (!schedule?.days?.length || schedule.attendance === false) return null;
+    const sessions = (await this.store.listSessions(course.id, email)).filter(s => s.scheduled_for);
+    const titles = new Map(course.lessons.map(l => [l.id, l.title]));
+    return {
+      classes: sessions.length, on_time: sessions.filter(s => (s.late_minutes ?? 0) <= 5).length, late: sessions.filter(s => (s.late_minutes ?? 0) > 5).length,
+      minutes_late: sessions.reduce((n, s) => n + (s.late_minutes ?? 0), 0),
+      sessions: sessions.slice(0, 100).map(s => ({ lesson: titles.get(s.lesson_id) ?? '', scheduled_for: s.scheduled_for, started_at: s.started_at, late_minutes: s.late_minutes, status: s.status }))
+    };
+  }
+
+  /** A class session this person is in, with its course, lesson and slides. */
+  async inClass(who, sessionId) {
+    const session = await this.store.getSession(id(sessionId, 'Class'));
+    if (!session || session.student_email !== who.email) throw new StudyError(404, 'I couldn\'t find that class.');
+    const { course, lesson } = await this.lessonIn(who, session.lesson_id);
+    const slides = lesson.content?.slides;
+    if (!slides) throw new StudyError(409, 'This lesson\'s slides aren\'t ready yet.');
+    return { session, course, lesson, slides };
+  }
+
+  /** Marks a check of understanding, updates mastery and decides: on to the next lesson, or re-teach this one. */
+  async checkUnderstanding(who, course, lesson, questions, answers, startAction) {
+    const graded = await gradeQuiz(this.model, { course, questions, answers });
+    const quizId = randomUUID();
+    await this.store.addQuiz({ id: quizId, course_id: course.id, lesson_id: lesson.id, kind: 'check', title: `Check: ${lesson.title}`.slice(0, 200), questions });
+    await this.store.addAttempt({ id: randomUUID(), quiz_id: quizId, student_email: who.email, answers: answers ?? {}, score: graded.score, feedback: graded.results });
+    const mastery = await applyMastery.call(this, course.id, who.email, graded.results);
+    const next = nextPace(lesson.objectives.map(o => mastery.get(o)));
+    const status = next === 'gentle' ? 'reteach' : 'done';
+    const progress = await this.store.getProgress(lesson.id, who.email);
+    await this.store.setProgress(lesson.id, who.email, { status, pace: next, questions: progress?.questions ?? 0 });
+    const following = course.lessons.find(l => l.position === lesson.position + 1);
+    return {
+      score: graded.score, results: graded.results.map(r => ({ ...r, answer: questions.find(q => q.id === r.id)?.answer })),
+      status, pace: next,
+      next: status === 'reteach'
+        ? { action: startAction, lessonId: lesson.id, say: 'Let\'s go over this one again a different way.' }
+        : following ? { action: startAction, lessonId: following.id, title: following.title, say: `Great work! Next up: ${following.title}.` }
+          : { action: 'final', say: 'That was the last lesson. You\'re ready for the final exam!' }
+    };
+  }
+
+  /** D: the live-class slides for a lesson (written once; needs its plan). */
+  async ensureSlides(course, lesson, material = undefined) {
+    if (lesson.content?.slides) return lesson.content.slides;
+    const key = `slides|${lesson.id}`;
+    if (!this.planning.has(key)) {
+      const job = (async () => {
+        const plan = lesson.content?.plan ?? await this.ensurePlan(course, lesson, material);
+        const technical = subjectOf(`${course.subject} ${course.title}`) === 'cs' || /\b(python|javascript|programming|coding|sql|html|css)\b/i.test(`${course.subject} ${course.title}`);
+        const slides = await writeSlides(this.model, { course, lesson, plan, technical });
+        await this.store.setLessonSlides(lesson.id, slides);
+        // Her voice for the first slides is prepared ahead, so the class starts talking at once.
+        this.voice?.prepare?.(slides.slides.slice(0, 4).map(s => ({ text: s.say, mood: 'warm' })))?.catch?.(() => {});
+        return slides;
+      })().finally(() => this.planning.delete(key));
+      this.planning.set(key, job);
+    }
+    return this.planning.get(key);
   }
 
   /** Starts writing a lesson's plan now (ahead of the background queue) and says to check back. */
@@ -635,6 +730,43 @@ const quizForStudent = quiz => ({
   questions: quiz.questions.map(({ id: qid, type, prompt, choices }) => ({ id: qid, type, prompt, choices }))
 });
 
+const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const WEEKDAY = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+/** Today's scheduled class time, if the class meets today and it is within three hours of it. */
+export function meetingNow(schedule, now = new Date()) {
+  if (!schedule?.days?.length || !schedule.time) return null;
+  const tz = schedule.tz || 'America/New_York';
+  const slot = meetingOn(now, schedule.time, tz);
+  const day = WEEKDAY[new Date(slot.toLocaleString('en-US', { timeZone: tz })).getDay()];
+  return schedule.days.includes(day) && Math.abs(now - slot) <= 3 * 3600000 ? slot : null;
+}
+
+/** The next class: when it meets (if it has class times) and which lesson is next for this student. */
+function nextClass(course, status, now) {
+  const lesson = course.lessons.find(l => status.get(l.id)?.status !== 'done');
+  const schedule = course.syllabus?.schedule;
+  const at = nextMeeting(schedule, now);
+  return {
+    lesson: lesson ? { id: lesson.id, position: lesson.position, title: lesson.title } : null,
+    at: at ? at.toISOString() : null, schedule: schedule ?? null, complete: !lesson && course.lessons.length > 0
+  };
+}
+const clock = (date, tz) => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || 'America/New_York' });
+
+/** How Mavae opens class: she knows when it was meant to start. */
+export function classGreeting({ who, lesson, slides, schedule, slot, now, resumed, attendance }) {
+  const name = String(who.name || '').split(' ')[0] || 'there';
+  const intro = `Today is lesson ${lesson.position + 1}: ${lesson.title}. We'll take about ${slides.minutes} minutes.`;
+  if (resumed) return `Welcome back, ${name}! Let's pick up right where we left off. ${intro}`;
+  if (!slot) return `Hi ${name}, welcome to class! ${intro}`;
+  const late = Math.round((now - slot) / 60000);
+  const at = clock(slot, schedule?.tz);
+  if (late < -5) return `Hi ${name}, you're early: class is at ${at}, but we can start now. ${intro}`;
+  if (late <= 5) return `Hi ${name}, right on time for our ${at} class! ${intro}`;
+  return `Hi ${name}! Class started at ${at}, so you're ${late} minutes late${attendance ? ' (I\'ll note it on the attendance)' : ''}. No worries, let's jump in. ${intro}`;
+}
+
 // ==================================================================== actions
 const ACTIONS = {
   /** Everything this person can open: courses, books and stories. */
@@ -724,8 +856,9 @@ const ACTIONS = {
         ...(build.error ? { error: build.error } : {})
       } : { state: 'done', lessons_planned: course.lessons.length, lessons_written: course.lessons.length, plans_ready: plansReady },
       syllabus_text: syllabusText(plan, { studentNames: course.students.map(s => s.student_name || s.student_email), frameworkLines: frameworkText(plan.framework) }),
+      next_class: nextClass(course, status, this.now()),
       lessons: course.lessons.map(l => ({ id: l.id, position: l.position, unit: l.unit, title: l.title, objectives: l.objectives, chapter: l.chapter,
-        standards: l.content?.meta?.standards ?? [], has_plan: Boolean(l.content?.plan),
+        standards: l.content?.meta?.standards ?? [], has_plan: Boolean(l.content?.plan), has_slides: Boolean(l.content?.slides),
         status: status.get(l.id)?.status ?? 'not started', pace: status.get(l.id)?.pace ?? 'steady' })),
       assignments: assignments.map(a => ({ id: a.id, title: a.title, instructions: a.instructions, rubric: a.rubric, points: a.points, due_at: a.due_at, lesson_id: a.lesson_id })),
       quizzes: quizzes.map(q => ({ id: q.id, title: q.title, kind: q.kind, lesson_id: q.lesson_id }))
@@ -806,26 +939,113 @@ const ACTIONS = {
   async 'lesson.check'(who, args) {
     const { course, lesson } = await this.lessonIn(who, args.lessonId);
     const progress = await this.store.getProgress(lesson.id, who.email);
-    const pace = progress?.pace ?? 'steady';
-    const content = lesson.content?.[pace];
+    const content = lesson.content?.[progress?.pace ?? 'steady'];
     if (!content) throw new StudyError(409, 'Start the lesson first.');
-    const graded = await gradeQuiz(this.model, { course, questions: content.check, answers: args.answers });
-    const quizId = randomUUID();
-    await this.store.addQuiz({ id: quizId, course_id: course.id, lesson_id: lesson.id, kind: 'check', title: `Check: ${lesson.title}`.slice(0, 200), questions: content.check });
-    await this.store.addAttempt({ id: randomUUID(), quiz_id: quizId, student_email: who.email, answers: args.answers ?? {}, score: graded.score, feedback: graded.results });
-    const mastery = await applyMastery.call(this, course.id, who.email, graded.results);
-    const lessonScores = lesson.objectives.map(o => mastery.get(o));
-    const next = nextPace(lessonScores);
-    const status = next === 'gentle' ? 'reteach' : 'done';
-    await this.store.setProgress(lesson.id, who.email, { status, pace: next, questions: progress?.questions ?? 0 });
-    const following = course.lessons.find(l => l.position === lesson.position + 1);
+    return this.checkUnderstanding(who, course, lesson, content.check, args.answers, 'lesson.start');
+  },
+
+  /** Class times (days and a time) and whether attendance is taken. Grown-ups set them. */
+  async 'course.schedule'(who, args) {
+    if (who.kind === 'child') throw new StudyError(403, 'Ask a grown-up to change class times.');
+    const { course } = await this.course(who, args.courseId);
+    const days = [...new Set((Array.isArray(args.days) ? args.days : []).map(d => String(d).slice(0, 3).toLowerCase()).filter(d => DAYS.includes(d)))];
+    const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(args.time ?? '')) ? args.time : null;
+    const tz = typeof args.tz === 'string' && args.tz.length < 60 ? args.tz : course.syllabus?.schedule?.tz ?? 'America/New_York';
+    try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch { throw new StudyError(400, 'That time zone isn\'t one I know.'); }
+    if ((days.length && !time) || (!days.length && time)) throw new StudyError(400, 'Pick the days and a time for the class (or neither).');
+    const schedule = { days: DAYS.filter(d => days.includes(d)), time, tz, attendance: args.attendance !== false };
+    await this.store.updateSyllabus(course.id, { ...course.syllabus, schedule });
+    return ACTIONS['course.get'].call(this, who, { courseId: course.id });
+  },
+
+  /**
+   * Starts (or picks back up) a live class for a lesson: Mavae greets the student knowing the time
+   * (early, on time, or late for the scheduled class), then teaches from her slides.
+   */
+  async 'class.start'(who, args) {
+    const { course, lesson } = await this.lessonIn(who, args.lessonId);
+    if (!course.syllabus?.framework) throw new StudyError(409, 'This class was planned before live lessons existed. Plan it again to take it live.');
+    let slides = lesson.content?.slides;
+    if (!slides) {
+      if (args.v === 2) {
+        inBackground(() => this.ensureSlides(course, lesson)).catch(error => this.log.warn?.(`Slides failed (${lesson.id}): ${error?.message ?? error}`));
+        return { preparing: true, retry_after: 15, lesson: { id: lesson.id, position: lesson.position, title: lesson.title },
+          message: 'Mavae is getting the whiteboard and slides ready for this lesson. It takes a minute or two.' };
+      }
+      slides = await this.ensureSlides(course, lesson);
+    }
+    const now = this.now();
+    const schedule = course.syllabus?.schedule;
+    const attendance = Boolean(schedule?.days?.length) && schedule.attendance !== false;
+    const sessions = await this.store.listSessions(course.id, who.email);
+    let session = sessions.find(s => s.lesson_id === lesson.id && s.status === 'in_class' && now - new Date(s.started_at) < 6 * 3600000);
+    const resumed = Boolean(session);
+    if (!session) {
+      const slot = meetingNow(schedule, now);
+      session = {
+        id: randomUUID(), course_id: course.id, lesson_id: lesson.id, student_email: who.email, scheduled_for: slot ? slot.toISOString() : null,
+        late_minutes: attendance && slot ? Math.max(0, Math.round((now - slot) / 60000)) : null, state: { slide: 0, questions: 0, labs: {} }, started_at: now
+      };
+      await this.store.addSession(session);
+    }
+    if (!(await this.store.getProgress(lesson.id, who.email))) await this.store.setProgress(lesson.id, who.email, { status: 'started', pace: 'steady', questions: 0 });
     return {
-      score: graded.score, results: graded.results.map(r => ({ ...r, answer: content.check.find(q => q.id === r.id)?.answer })),
-      status, pace: next,
-      next: status === 'reteach'
-        ? { action: 'lesson.start', lessonId: lesson.id, say: 'Let\'s go over this one again a different way.' }
-        : following ? { action: 'lesson.start', lessonId: following.id, say: `Great work! Next up: ${following.title}.` } : { say: 'That was the last lesson. Ready for the final test?' }
+      session: { id: session.id, scheduled_for: session.scheduled_for, late_minutes: session.late_minutes, attendance, resumed, started_at: session.started_at },
+      greeting: classGreeting({ who, lesson, slides, schedule, slot: session.scheduled_for ? new Date(session.scheduled_for) : null, now, resumed, attendance }),
+      course: { id: course.id, title: course.title },
+      lesson: { id: lesson.id, position: lesson.position, title: lesson.title, objectives: lesson.objectives,
+        standards: (lesson.content?.meta?.standards ?? []).map(code => this.standards.get(code)).filter(Boolean).map(s => ({ code: s.code, text: s.text })) },
+      minutes: slides.minutes, technical: slides.technical === true,
+      slides: slides.slides.map(slideForStudent),
+      exit_ticket: slides.exit_ticket.map(({ id: qid, type, prompt, choices }) => ({ id: qid, type, prompt, choices })),
+      position: Math.min(Number(session.state?.slide) || 0, slides.slides.length - 1),
+      lessons_total: course.lessons.length
     };
+  },
+
+  /** A raised hand: Mavae answers about what is on the board, then the class carries on. */
+  async 'class.ask'(who, args) {
+    const { session, course, lesson, slides } = await this.inClass(who, args.sessionId);
+    const slide = slides.slides[Math.max(0, Math.min(slides.slides.length - 1, Number(args.slide) || 0))];
+    const answer = await tutor(this.model, {
+      course, lesson, content: { summary: `On the board now, "${slide.title}":\n${slide.board}\n(What you just said: ${slide.say})` },
+      question: text(args.question, 4000, 'A question'), student: who.name,
+      history: Array.isArray(args.history) ? args.history.filter(m => m && typeof m.text === 'string').slice(-6) : [],
+      excerpt: await this.courseExcerpt(course, lesson.chapter, 5000)
+    });
+    await this.store.updateSession(session.id, { state: { ...session.state, questions: (session.state?.questions ?? 0) + 1 } });
+    return { answer };
+  },
+
+  /** A lab attempt: the student's code (and what it printed in their browser) or written answer. */
+  async 'class.lab'(who, args) {
+    const { session, course, lesson, slides } = await this.inClass(who, args.sessionId);
+    const index = Number(args.slide);
+    const slide = slides.slides[index];
+    if (!slide || slide.kind !== 'lab') throw new StudyError(400, 'That slide isn\'t a lab.');
+    const labs = { ...(session.state?.labs ?? {}) };
+    const attempt = (labs[slide.id]?.attempts ?? 0) + 1;
+    const coached = await coachLab(this.model, { course, lesson, slide, attempt,
+      code: text(args.code, 20000, 'Your work'), output: String(args.output ?? '').slice(0, 8000), error: String(args.error ?? '').slice(0, 4000) });
+    labs[slide.id] = { attempts: attempt, passed: coached.passed || labs[slide.id]?.passed === true };
+    await this.store.updateSession(session.id, { state: { ...session.state, labs } });
+    return { ...coached, attempt, show_hint: attempt >= 2 ? slide.lab?.hints?.[Math.min(attempt - 2, (slide.lab?.hints?.length ?? 1) - 1)] ?? null : null };
+  },
+
+  /** Where the class is (so it can be picked back up). */
+  async 'class.progress'(who, args) {
+    const { session, slides } = await this.inClass(who, args.sessionId);
+    const slide = Math.max(0, Math.min(slides.slides.length - 1, Number(args.slide) || 0));
+    await this.store.updateSession(session.id, { state: { ...session.state, slide } });
+    return { slide };
+  },
+
+  /** The exit ticket at the end of class: marked, mastery updated, then the next lesson (or a gentler re-teach). */
+  async 'class.check'(who, args) {
+    const { session, course, lesson, slides } = await this.inClass(who, args.sessionId);
+    const result = await this.checkUnderstanding(who, course, lesson, slides.exit_ticket, args.answers, 'class.start');
+    await this.store.updateSession(session.id, { status: 'done', ended_at: this.now(), state: { ...session.state, score: result.score } });
+    return result;
   },
 
   async 'quiz.create'(who, args) {
@@ -891,7 +1111,8 @@ const ACTIONS = {
       this.store.listAttempts(course.id, student.email), this.store.listSubmissions(course.id, student.email),
       this.store.getMastery(course.id, student.email), this.store.listReportCards(course.id, student.email)
     ]);
-    return { student, attempts: attempts.map(({ answers, ...a }) => a), submissions, mastery, report_cards: cards };
+    return { student, attempts: attempts.map(({ answers, ...a }) => a), submissions, mastery, report_cards: cards,
+      attendance: await this.attendanceFor(course, student.email) };
   },
 
   async 'report.card'(who, args) {
@@ -906,6 +1127,8 @@ const ACTIONS = {
       attempts: attempts.filter(a => a.kind !== 'check'), mastery,
       submissions: submissions.map(s => ({ status: s.status, score: s.score, max: s.feedback?.max ?? 100 }))
     });
+    const attendance = await this.attendanceFor(course, student.email);
+    if (attendance) body.attendance = { classes: attendance.classes, on_time: attendance.on_time, late: attendance.late, minutes_late: attendance.minutes_late };
     const card = { id: randomUUID(), course_id: course.id, student_email: student.email, body };
     await this.store.addReportCard(card);
     return { report_card: { id: card.id, ...body } };

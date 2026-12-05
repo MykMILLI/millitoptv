@@ -1,4 +1,4 @@
-import { registerMavaeStudyRoutes } from './mavae-study-routes.mjs';
+import { readDriveKey, registerMavaeStudyRoutes } from './mavae-study-routes.mjs';
 import { PgStudyStore, StudyService } from './mavae-study.mjs';
 import { createStudyModel } from './mavae-study-model.mjs';
 import { searchEnabled as studySearchEnabled, webSearch as studyWebSearch } from './mavae-search.mjs';
@@ -419,7 +419,7 @@ registerEarsRoutes(app, {
   householdProblem: query => mavaeLessonStore.householdProblem(query)
 });
 const mavaeVoice = new MavaeVoice();
-registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey, voice: mavaeVoice });
+registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey, driveKey: () => readDriveKey(), voice: mavaeVoice });
 // Mavae the teacher and storyteller (Home Hub, TV app and Drive's Study section). Stories are
 // voiced ahead by her expressive voice (mavae-voice-expressive on the AI server) when it is set up.
 // Classes follow Ohio / HLC standards; without a book she researches the web for sources to cite.

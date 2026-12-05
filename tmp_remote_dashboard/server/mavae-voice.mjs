@@ -235,7 +235,7 @@ function sameKey(a, b) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export function registerMavaeVoiceRoutes(app, { pool, limiter, bridgeKey, voice = new MavaeVoice(), log = console } = {}) {
+export function registerMavaeVoiceRoutes(app, { pool, limiter, bridgeKey, driveKey = null, voice = new MavaeVoice(), log = console } = {}) {
   const limit = limiter({ windowMs: 60000, limit: 90, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Mavae needs a moment to catch her breath.' } });
 
   async function device(req, res, next) {
@@ -294,6 +294,21 @@ export function registerMavaeVoiceRoutes(app, { pool, limiter, bridgeKey, voice 
     if (clip === undefined) return;
     if (!clip) return res.status(204).end();
     res.json({ url: `/api/mavae/voice/${clip.id}.mp3`, voice: voice.voice });
+  });
+
+  // Drive's Study classroom (Drive's server calls with the shared drive key).
+  function drive(req, res, next) {
+    const key = driveKey?.();
+    if (!key) return res.status(503).json({ error: 'Study for Drive is not set up yet.' });
+    if (!sameKey(req.get('x-drive-key') ?? '', key)) return res.status(401).json({ error: 'Not allowed.' });
+    next();
+  }
+  app.post('/api/drive/mavae/speech', limit, drive, async (req, res) => {
+    const clip = await make(req, res);
+    if (clip === undefined) return;
+    if (!clip) return res.status(204).end();
+    res.set({ 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store', 'Content-Length': String(clip.audio.length) });
+    res.end(clip.audio);
   });
 
   app.post('/api/hub/mavae/speech', limit, hub, async (req, res) => {

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scriptedModel } from './mavae-study-model.mjs';
 import { MemoryStudyStore, StudyService } from './mavae-study.mjs';
-import { bookSpans, collegeLessons, frameworkFor, normalizePlan, planUnit } from './mavae-curriculum.mjs';
+import { bookSpans, collegeLessons, frameworkFor, meetingOn, nextMeeting, normalizePlan, planUnit } from './mavae-curriculum.mjs';
 import { OhioStandards, gradeOf, subjectOf } from './ohio-standards.mjs';
 
 const HOUSE = '11111111-1111-4111-8111-111111111111';
@@ -17,13 +17,24 @@ const MATH = {
   ]
 };
 
+const SLIDES = {
+  slides: [
+    { kind: 'teach', title: 'What is a fraction?', board: '1/2 = one of two equal parts', say: 'A fraction names equal parts.', minutes: 10 },
+    { kind: 'lab', title: 'Lab: halves', board: 'print(...)', say: 'Your turn.', minutes: 20, lab: { instructions: 'Print one half as a decimal.', starter: 'print()', expected: '0.5', hints: ['Use /', 'print(1 / 2)'] } },
+    { kind: 'check', title: 'Quick check', board: '1/4?', say: 'Quick question.', minutes: 5, check: { question: 'How many quarters make a whole?', answer: '4' } },
+    { kind: 'summary', title: 'Summary', board: 'Equal parts', say: 'Great work today.', minutes: 10 }
+  ],
+  exit_ticket: [{ type: 'choice', prompt: 'Which is one half?', choices: ['1/2', '2/1'], answer: '1/2', objective: 'Partition a whole' },
+    { type: 'truefalse', prompt: 'Parts of a fraction are equal.', answer: 'true', objective: 'Name the fraction' },
+    { type: 'choice', prompt: 'Which is one quarter?', choices: ['1/4', '4/1'], answer: '1/4', objective: 'Name the fraction' }]
+};
 const plan = { materials: ['Fraction strips'], sequence: [{ phase: 'Opening', minutes: 20, activity: 'Warm-up' }, { phase: 'Practice', minutes: 20, activity: 'Strips' }, { phase: 'Closure', minutes: 20, activity: 'Exit ticket' }],
   differentiation: { iep: ['Manipulatives'], ell: ['Sentence frames'], extension: ['Number line challenge'] }, formative: [{ check: 'Exit ticket', when: 'End' }],
   summative: { task: 'Partition shapes', rubric: [{ criterion: 'Accuracy', exemplary: 'a', proficient: 'b', developing: 'c', beginning: 'd' }, { criterion: 'Reasoning', exemplary: 'a', proficient: 'b', developing: 'c', beginning: 'd' }] },
   evidence: [{ objective: 'Name the fraction', evidence: 'Labels each part' }], teaching_notes: 'A fraction names equal parts [O1] [W1] [X7].' };
 
 function model({ units }) {
-  return scriptedModel(({ prompt, schema }) => {
+  return scriptedModel(({ kind, prompt, schema }) => {
     const need = schema?.required ?? [];
     if (need.includes('assessment_plan')) {
       return { title: 'Course', description: 'A course.', outcomes: ['Analyze', 'Apply', 'Evaluate'], grading: [{ part: 'Tests', percent: 100 }], assessment_plan: 'Tests.',
@@ -35,6 +46,9 @@ function model({ units }) {
       return { unit_title: 'Unit', lessons: Array.from({ length: n }, (_, i) => ({ title: `Lesson ${i + 1}`, objectives: ['Partition a whole', 'Name the fraction'], standards: ['3.NF.1'] })) };
     }
     if (need.includes('teaching_notes')) return { ...plan, sources_used: schema.properties.sources_used.items.enum ?? [] };
+    if (need.includes('exit_ticket')) return SLIDES;
+    if (need.includes('passed')) return { passed: /print\(1 \/ 2\)/.test(prompt), feedback: 'Nice try.', hint: 'Divide one by two.' };
+    if (kind === 'text') return 'A fraction is a part of a whole. Does that make sense?';
     throw new Error(`unexpected: ${prompt.slice(0, 60)}`);
   });
 }
@@ -155,4 +169,54 @@ test('the model\'s own lesson numbering is dropped from titles (the course numbe
   const m = scriptedModel(() => ({ unit_title: 'Data types', lessons: [{ title: 'Lesson 2.1: Lists and Tuples', objectives: ['Use a list', 'Use a tuple'] }, { title: 'Unit 3 - Lesson 1: Dictionaries', objectives: ['Use a dict', 'Loop over it'] }] }));
   const unit = await planUnit(m, { course: { title: 'Python', level: 'adult learner', description: '' }, framework: 'professional', unit: { title: 'Unit 4' }, count: 2 });
   assert.deepEqual(unit.lessons.map(l => l.title), ['Lists and Tuples', 'Dictionaries']);
+});
+
+test('a live class: Mavae knows the class time, teaches from slides, takes questions, coaches labs, then gives the exit ticket', async () => {
+  // Wednesday Dec 2 2026, 7:32 PM in Columbus: the 7:00 PM class started 32 minutes ago.
+  let now = new Date('2026-12-03T00:32:00Z');
+  const study = service(model({ units: [{ title: 'Fractions', topics: ['unit fractions'], lessons: 2, standards: ['3.NF.1'] }] }), { now: () => now });
+  const made = await study.run(adult, 'course.create', { subject: 'Fractions', level: '3rd grade' });
+  await study.building;
+  const scheduled = await study.run(adult, 'course.schedule', { courseId: made.course.id, days: ['mon', 'wed'], time: '19:00', tz: 'America/New_York' });
+  assert.equal(scheduled.next_class.lesson.position, 0);
+  assert.ok(scheduled.lessons.every(l => l.has_slides), 'slides are written in the background with the plans');
+
+  const cls = await study.run(adult, 'class.start', { lessonId: scheduled.lessons[0].id, v: 2 });
+  assert.match(cls.greeting, /Class started at 7:00 PM, so you're 32 minutes late/);
+  assert.equal(cls.session.late_minutes, 32);
+  assert.equal(cls.slides[1].lab.expected, undefined, 'the student never sees the expected result');
+  assert.equal(cls.slides[2].check.answer, undefined);
+  assert.equal(cls.exit_ticket[0].answer, undefined);
+
+  const asked = await study.run(adult, 'class.ask', { sessionId: cls.session.id, slide: 0, question: 'Why equal parts?' });
+  assert.match(asked.answer, /part of a whole/);
+  const first = await study.run(adult, 'class.lab', { sessionId: cls.session.id, slide: 1, code: 'print(2)', output: '2\n' });
+  assert.equal(first.passed, false);
+  const second = await study.run(adult, 'class.lab', { sessionId: cls.session.id, slide: 1, code: 'print(2 / 1)', output: '2.0\n' });
+  assert.equal(second.show_hint, 'Use /', 'after a second try she shows the first hint');
+  assert.equal((await study.run(adult, 'class.lab', { sessionId: cls.session.id, slide: 1, code: 'print(1 / 2)', output: '0.5\n' })).passed, true);
+  await study.run(adult, 'class.progress', { sessionId: cls.session.id, slide: 3 });
+
+  now = new Date('2026-12-03T00:50:00Z');
+  const back = await study.run(adult, 'class.start', { lessonId: scheduled.lessons[0].id, v: 2 });
+  assert.equal(back.session.id, cls.session.id, 'leaving and coming back resumes the same class');
+  assert.equal(back.position, 3);
+  assert.match(back.greeting, /Welcome back/);
+
+  const checked = await study.run(adult, 'class.check', { sessionId: cls.session.id, answers: { q1: '1/2', q2: 'true', q3: '1/4' } });
+  assert.equal(checked.score, 100);
+  assert.equal(checked.next.action, 'class.start');
+  assert.equal(checked.next.lessonId, scheduled.lessons[1].id);
+  const grades = await study.run(adult, 'grades', { courseId: made.course.id });
+  assert.deepEqual([grades.attendance.classes, grades.attendance.late, grades.attendance.minutes_late], [1, 1, 32]);
+
+  await study.run(adult, 'course.schedule', { courseId: made.course.id, days: ['mon', 'wed'], time: '19:00', tz: 'America/New_York', attendance: false });
+  assert.equal((await study.run(adult, 'grades', { courseId: made.course.id })).attendance, null, 'attendance can be turned off');
+});
+
+test('class times: the next meeting is found in the class time zone', () => {
+  const schedule = { days: ['wed'], time: '19:00', tz: 'America/New_York' };
+  assert.equal(nextMeeting(schedule, new Date('2026-12-02T22:00:00Z')).toISOString(), '2026-12-03T00:00:00.000Z');
+  assert.equal(nextMeeting(schedule, new Date('2026-12-03T03:00:00Z')).toISOString(), '2026-12-10T00:00:00.000Z');
+  assert.equal(meetingOn(new Date('2026-07-01T16:00:00Z'), '19:00', 'America/New_York').toISOString(), '2026-07-01T23:00:00.000Z', 'summer time');
 });

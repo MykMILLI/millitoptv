@@ -128,7 +128,7 @@ export function syllabusText(course, { studentNames = [], frameworkLines = [] } 
   return lines.join('\n');
 }
 
-const questionSchema = {
+export const questionSchema = {
   type: 'object',
   required: ['type', 'prompt', 'answer', 'objective'],
   properties: {

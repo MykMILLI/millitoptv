@@ -179,12 +179,27 @@ CREATE TABLE IF NOT EXISTS millitop_tv.mavae_reading_positions (
   PRIMARY KEY (household_id, email, story_id)
 );
 
+-- Live classes: one row each time a student attends a lesson (attendance, lateness, where they are).
+CREATE TABLE IF NOT EXISTS millitop_tv.study_sessions (
+  id uuid PRIMARY KEY,
+  course_id uuid NOT NULL REFERENCES millitop_tv.study_courses(id) ON DELETE CASCADE,
+  lesson_id uuid NOT NULL REFERENCES millitop_tv.study_lessons(id) ON DELETE CASCADE,
+  student_email text NOT NULL CHECK (student_email = lower(student_email) AND length(student_email) BETWEEN 3 AND 320),
+  scheduled_for timestamptz,
+  started_at timestamptz NOT NULL DEFAULT now(),
+  ended_at timestamptz,
+  late_minutes integer CHECK (late_minutes IS NULL OR late_minutes >= 0),
+  status text NOT NULL DEFAULT 'in_class' CHECK (status IN ('in_class', 'done')),
+  state jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS study_sessions_student ON millitop_tv.study_sessions(course_id, student_email, started_at DESC);
+
 DO $$
 DECLARE t text; r text;
 BEGIN
   FOREACH t IN ARRAY ARRAY['study_schema', 'study_materials', 'study_courses', 'study_enrolments', 'study_lessons',
     'study_lesson_progress', 'study_quizzes', 'study_attempts', 'study_assignments', 'study_submissions',
-    'study_mastery', 'study_report_cards', 'mavae_stories', 'mavae_story_parts', 'mavae_reading_positions'] LOOP
+    'study_mastery', 'study_report_cards', 'mavae_stories', 'mavae_story_parts', 'mavae_reading_positions', 'study_sessions'] LOOP
     EXECUTE format('ALTER TABLE millitop_tv.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('REVOKE ALL ON millitop_tv.%I FROM PUBLIC', t);
     FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
