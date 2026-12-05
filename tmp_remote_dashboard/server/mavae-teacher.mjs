@@ -68,15 +68,16 @@ export async function planCourse(model, { subject, level, goals = '', weeks = 6,
   const book = material
     ? `\nThe course is built around the book "${material.title}"${material.author ? ` by ${material.author}` : ''}. Its chapters (index: title):\n` +
       material.chapters.slice(0, 80).map((c, i) => `${i}: ${c.title}`).join('\n') +
-      `\nCover the book in order; give each lesson the "chapter" index it teaches from.`
+      `\nCover the book in order in exactly ${lessonCount} lessons: group neighbouring chapters into one lesson where needed, and give each lesson the "chapter" index it starts from.`
     : '';
   const plan = await model.json(TEACHER,
     `Plan a ${lvl} course on: ${String(subject).slice(0, 600)}.` +
     (goals ? ` The learner's goals: ${String(goals).slice(0, 1500)}.` : '') +
-    ` About ${weeks} weeks, ${lessonCount} lessons in total, grouped into units. Each lesson has 2 to 4 measurable objectives ("Explain...", "Solve...", "Name...").` +
+    ` About ${weeks} weeks, exactly ${lessonCount} lessons in total, grouped into units. Each lesson has 2 to 4 measurable objectives ("Explain...", "Solve...", "Name...").` +
     ` Give a short course description, 3 to 5 course goals, and a grading breakdown (parts and percents adding to 100, e.g. quizzes, assignments, participation, final test).` +
     book,
-    courseSchema, { words: 120 + lessonCount * 45 });
+    // JSON with objectives runs ~100 tokens a lesson; leave room so it is never cut off.
+    courseSchema, { words: 300 + lessonCount * 75 });
   const units = [];
   let position = 0;
   for (const unit of plan.units) {

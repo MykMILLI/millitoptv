@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scriptedModel } from './mavae-study-model.mjs';
+import { createStudyModel, scriptedModel } from './mavae-study-model.mjs';
 import {
   gradeQuiz, gradeSubmission, letterGrade, levelOf, makeAssignment, makeQuiz, nextPace, normalizeQuestions,
   planCourse, reportCard, syllabusText, teachLesson, tutor, updateMastery
@@ -109,4 +109,18 @@ test('report cards compute the grade and let the model write only the comments',
   const tutorModel = scriptedModel(['Think of a pizza cut into 4. What is one slice called?']);
   await tutor(tutorModel, { course, lesson, question: 'just tell me the homework answer' });
   assert.match(tutorModel.calls[0].prompt, /hints instead of just giving it/);
+});
+
+test('a plan cut off by the length limit is asked again with twice the room', async () => {
+  const budgets = [];
+  const fetchImpl = async (_url, init) => {
+    const { options } = JSON.parse(init.body);
+    budgets.push(options.num_predict);
+    const cut = budgets.length === 1;
+    return new Response(JSON.stringify({ done_reason: cut ? 'length' : 'stop', message: { content: cut ? '{"title": "Pyth' : '{"title": "Python"}' } }));
+  };
+  const model = createStudyModel({ fetchImpl, baseUrl: 'http://ollama:11434' });
+  const value = await model.json('sys', 'plan', { type: 'object', required: ['title'], properties: { title: { type: 'string' } } }, { words: 1000 });
+  assert.equal(value.title, 'Python');
+  assert.equal(budgets[1], Math.min(6000, budgets[0] * 2 - 200));
 });

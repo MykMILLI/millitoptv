@@ -74,7 +74,10 @@ export function createStudyModel({
       throw new ModelError('Mavae\'s model did not answer.');
     }
     const body = await response.json();
-    return clean(body?.message?.content);
+    const content = clean(body?.message?.content);
+    // Ran out of room mid-answer: for JSON that means it can't be read at all.
+    if (format && body?.done_reason === 'length') throw new TruncatedError(content.length);
+    return content;
   }
 
   return {
@@ -85,19 +88,28 @@ export function createStudyModel({
     },
     async json(system, prompt, schema, options = {}) {
       let lastError;
+      let words = options.words ?? 400;
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          const raw = await chat(system, prompt, { ...options, format: schema, temperature: options.temperature ?? 0.4 });
+          const raw = await chat(system, prompt, { ...options, words, format: schema, temperature: options.temperature ?? 0.4 });
           const value = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, ''));
           checkSchema(value, schema);
           return value;
         } catch (error) {
           lastError = error;
+          // Cut off: try again with twice the room rather than the same limit.
+          if (error instanceof TruncatedError) words *= 2;
         }
       }
-      throw lastError instanceof ModelError ? lastError : new ModelError('Mavae\'s model gave an answer she could not use. Please try again.');
+      throw lastError instanceof ModelError && !(lastError instanceof TruncatedError)
+        ? lastError
+        : new ModelError('Mavae\'s model gave an answer she could not use. Please try again.');
     }
   };
+}
+
+class TruncatedError extends Error {
+  constructor(length) { super(`Answer cut off after ${length} characters`); }
 }
 
 /** A fake model for tests: answers come from a queue (or a function). */
