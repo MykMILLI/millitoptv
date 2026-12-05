@@ -54,6 +54,7 @@ $dest = Join-Path $root 'tmp_remote_dashboard\web-app'
 Get-ChildItem -Path $dest -Exclude 'README.md' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 Copy-Item -Recurse -Force (Join-Path $root 'build\web\*') $dest
 Write-Host 'OK: copied' -ForegroundColor Green
+& (Join-Path $PSScriptRoot 'stamp-web-build.ps1') -Dir $dest
 
 Invoke-Step 'deploy' "powershell -NoProfile -ExecutionPolicy Bypass -File tools\web-deploy\deploy-web-app.ps1 -ServerAlias $ServerAlias"
 Get-Content (Join-Path $logs "deploy-$stamp.txt") -Tail 5
