@@ -179,6 +179,7 @@ test('a live class: Mavae knows the class time, teaches from slides, takes quest
   await study.building;
   const scheduled = await study.run(adult, 'course.schedule', { courseId: made.course.id, days: ['mon', 'wed'], time: '19:00', tz: 'America/New_York' });
   assert.equal(scheduled.next_class.lesson.position, 0);
+  assert.equal(scheduled.next_class.started, '2026-12-03T00:00:00.000Z', 'class is on now (it began at 7:00 PM)');
   assert.ok(scheduled.lessons.every(l => l.has_slides), 'slides are written in the background with the plans');
 
   const cls = await study.run(adult, 'class.start', { lessonId: scheduled.lessons[0].id, v: 2 });

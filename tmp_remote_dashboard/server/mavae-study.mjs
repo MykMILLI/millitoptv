@@ -747,9 +747,12 @@ function nextClass(course, status, now) {
   const lesson = course.lessons.find(l => status.get(l.id)?.status !== 'done');
   const schedule = course.syllabus?.schedule;
   const at = nextMeeting(schedule, now);
+  // A class that began within the last 3 hours is still on: join now (late, if attendance is taken).
+  const slot = meetingNow(schedule, now);
+  const started = slot && slot <= now ? slot.toISOString() : null;
   return {
     lesson: lesson ? { id: lesson.id, position: lesson.position, title: lesson.title } : null,
-    at: at ? at.toISOString() : null, schedule: schedule ?? null, complete: !lesson && course.lessons.length > 0
+    at: at ? at.toISOString() : null, started, schedule: schedule ?? null, complete: !lesson && course.lessons.length > 0
   };
 }
 const clock = (date, tz) => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || 'America/New_York' });
@@ -1008,7 +1011,8 @@ const ACTIONS = {
     const { session, course, lesson, slides } = await this.inClass(who, args.sessionId);
     const slide = slides.slides[Math.max(0, Math.min(slides.slides.length - 1, Number(args.slide) || 0))];
     const answer = await tutor(this.model, {
-      course, lesson, content: { summary: `On the board now, "${slide.title}":\n${slide.board}\n(What you just said: ${slide.say})` },
+      course, lesson, content: { summary: `On the board now, "${slide.title}":\n${slide.board}\n(What you just said: ${slide.say})`
+        + (slide.check ? `\n(Quick check on the board: ${slide.check.question} The answer: ${slide.check.answer}. If they answered it, tell them kindly whether they are right and why.)` : '') },
       question: text(args.question, 4000, 'A question'), student: who.name,
       history: Array.isArray(args.history) ? args.history.filter(m => m && typeof m.text === 'string').slice(-6) : [],
       excerpt: await this.courseExcerpt(course, lesson.chapter, 5000)
