@@ -2320,8 +2320,9 @@ class _LauncherState extends State<Launcher>
                             ? const Icon(Icons.album, color: Colors.white70)
                             : Image.network(
                                 cover,
+                                key: ValueKey(cover),
                                 fit: BoxFit.cover,
-                                gaplessPlayback: true,
+                                gaplessPlayback: false,
                                 errorBuilder: (_, __, ___) => const Icon(
                                   Icons.album,
                                   color: Colors.white70,
@@ -2504,8 +2505,9 @@ class _LauncherState extends State<Launcher>
                                     )
                                   : Image.network(
                                       cover,
+                                      key: ValueKey(cover),
                                       fit: BoxFit.cover,
-                                      gaplessPlayback: true,
+                                      gaplessPlayback: false,
                                       errorBuilder: (_, __, ___) => const Icon(
                                         Icons.album,
                                         color: Colors.white70,

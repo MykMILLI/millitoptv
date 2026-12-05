@@ -704,6 +704,15 @@ class _MusicScreenState extends State<MusicScreen>
   /// Bumped by every play request. Only the newest request may change what
   /// is shown or touch the player once its stream has opened.
   int _playGeneration = 0;
+
+  /// The queue entry that is playing (or was asked for last). The screen
+  /// always follows this entry, wherever queue edits, shuffle changes or a
+  /// shared queue move it, so the title can't drift onto a neighbour.
+  static String? _playingEntryId;
+
+  /// Media URI opened in the player -> the queue entry it plays. The player
+  /// is the truth: whatever it really has loaded is what the screen shows.
+  static final Map<String, String> _entryByUri = <String, String>{};
   bool _feedingRecommendations = false;
 
   /// The player this screen's listeners are attached to. The player outlives
@@ -750,6 +759,123 @@ class _MusicScreenState extends State<MusicScreen>
       return null;
     }
     return activeQueue[activeQueueIndex].track;
+  }
+
+  /// Points [activeQueueIndex] at the entry that is really playing: the one
+  /// the player has loaded (once it has opened), otherwise the one asked for
+  /// last. Returns true when it had to move (caller repaints).
+  bool _anchorToPlayer() {
+    var entryId = _playingEntryId;
+    final active = player;
+    if (active != null && !trackLoading) {
+      final playlist = active.state.playlist;
+      final i = playlist.index;
+      if (i >= 0 && i < playlist.medias.length) {
+        entryId = _entryByUri[playlist.medias[i].uri] ?? entryId;
+      }
+    }
+    if (entryId == null || activeQueue.isEmpty) {
+      return false;
+    }
+    if (activeQueueIndex >= 0 &&
+        activeQueueIndex < activeQueue.length &&
+        activeQueue[activeQueueIndex].entryId == entryId) {
+      return false;
+    }
+    final at = activeQueue.indexWhere((entry) => entry.entryId == entryId);
+    if (at < 0) {
+      return false;
+    }
+    _logPlaybackAnalytics(
+      'music.queue.reanchored',
+      details: {'from': activeQueueIndex, 'to': at},
+    );
+    activeQueueIndex = at;
+    _playingEntryId = entryId;
+    return true;
+  }
+
+  /// The shuffle order re-pointed at the same songs after the queue changed
+  /// (positions shift when songs are removed or moved).
+  List<int> _remapShuffleOrder(List<_QueueEntry> before, List<_QueueEntry> after) {
+    final at = <String, int>{
+      for (var i = 0; i < after.length; i++) after[i].entryId: i,
+    };
+    return [
+      for (final i in stableShuffleOrder)
+        if (i >= 0 && i < before.length && at[before[i].entryId] != null)
+          at[before[i].entryId]!,
+    ];
+  }
+
+  /// Queue positions in the order they will play (shuffle order when
+  /// shuffle is on). Next, previous, auto-advance, Up next and the mini
+  /// player all use this, so what comes next is what the screen says.
+  List<int> get _playOrder {
+    if (shuffleEnabled && stableShuffleOrder.length == activeQueue.length) {
+      return stableShuffleOrder;
+    }
+    return List<int>.generate(activeQueue.length, (i) => i);
+  }
+
+  /// The queue position [step] songs away in play order (repeat-all wraps).
+  int? _neighbourIndex(int step) {
+    if (activeQueue.isEmpty) {
+      return null;
+    }
+    final order = _playOrder;
+    final at = order.indexOf(activeQueueIndex);
+    if (at < 0) {
+      return null;
+    }
+    final next = at + step;
+    if (next >= 0 && next < order.length) {
+      return order[next];
+    }
+    if (repeatMode == _RepeatMode.all) {
+      return order[step > 0 ? 0 : order.length - 1];
+    }
+    return null;
+  }
+
+  /// What plays after the current song, in order.
+  List<_QueueEntry> get _upcomingEntries {
+    final order = _playOrder;
+    final at = order.indexOf(activeQueueIndex);
+    if (at < 0) {
+      return const <_QueueEntry>[];
+    }
+    return [for (final i in order.skip(at + 1)) activeQueue[i]];
+  }
+
+  /// Moves an Up next item; with shuffle on it reorders the shuffle order.
+  Future<void> _reorderUpcoming(int oldIndex, int newIndex) async {
+    if (!shuffleEnabled || stableShuffleOrder.length != activeQueue.length) {
+      return _reorderQueueEntry(
+        oldIndex + activeQueueIndex + 1,
+        newIndex + activeQueueIndex + 1,
+      );
+    }
+    if (!_canManageSharedQueue()) {
+      setState(
+        () => status = 'Only host/moderators can reorder this shared queue.',
+      );
+      return;
+    }
+    final at = stableShuffleOrder.indexOf(activeQueueIndex);
+    if (at < 0) {
+      return;
+    }
+    final head = stableShuffleOrder.take(at + 1).toList();
+    final tail = stableShuffleOrder.skip(at + 1).toList();
+    if (oldIndex < 0 || oldIndex >= tail.length) {
+      return;
+    }
+    final moved = tail.removeAt(oldIndex);
+    final target = (newIndex > oldIndex ? newIndex - 1 : newIndex).clamp(0, tail.length);
+    tail.insert(target, moved);
+    setState(() => stableShuffleOrder = [...head, ...tail]);
+    unawaited(_savePlaybackSession());
   }
 
   String get _currentUserId => 'profile-${widget.profileId}';
@@ -971,6 +1097,9 @@ class _MusicScreenState extends State<MusicScreen>
       });
     }
     miniSyncTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _anchorToPlayer()) {
+        setState(() {});
+      }
       _syncMiniPlayerFromState();
       _logPlaybackHealthIfNeeded();
       // Keep the saved position fresh so "Continue Listening" resumes close
@@ -1020,18 +1149,27 @@ class _MusicScreenState extends State<MusicScreen>
 
   void _syncMiniPlayerFromState({bool showMini = false}) {
     // Pushing the whole queue to Android every second made the app stutter;
-    // it is only sent when the queue, its position or the library changes.
-    final queueSignature = Object.hashAll(
-      activeQueue.map((item) => item.track.id),
+    // it is only sent when the queue, its order or the library changes.
+    // Everything outside this screen (mini player, notification, car) gets
+    // the queue in PLAY order, so it advances to the same song this screen
+    // shows as Up next, also with shuffle on.
+    final order = _playOrder;
+    final queueSignature = Object.hash(
+      Object.hashAll(activeQueue.map((item) => item.track.id)),
+      Object.hashAll(order),
     );
     if (queueSignature != _syncedQueueSignature ||
         _syncedQueueTracks.length != activeQueue.length) {
       _syncedQueueSignature = queueSignature;
-      _syncedQueueTracks = [for (final item in activeQueue) item.track];
+      _syncedQueueTracks = [for (final i in order) activeQueue[i].track];
     }
+    final playPosition = order.indexOf(activeQueueIndex).clamp(
+      0,
+      order.isEmpty ? 0 : order.length - 1,
+    );
     final catalogSignature = Object.hash(
       queueSignature,
-      activeQueueIndex,
+      playPosition,
       Object.hashAll(librarySongs.take(250).map((track) => track.id)),
     );
     if (catalogSignature != _syncedCatalogSignature) {
@@ -1039,7 +1177,7 @@ class _MusicScreenState extends State<MusicScreen>
       AudioBackgroundService.instance.updateBrowseCatalog(
         queueItems: _syncedQueueTracks.map(_mediaItemForTrack).toList(),
         libraryItems: librarySongs.take(250).map(_mediaItemForTrack).toList(),
-        queueIndex: activeQueueIndex,
+        queueIndex: playPosition,
       );
     }
 
@@ -1050,7 +1188,7 @@ class _MusicScreenState extends State<MusicScreen>
     MusicMiniPlayerService.instance.syncFromMusicScreen(
       player: activePlayer,
       queue: _syncedQueueTracks,
-      queueIndex: activeQueueIndex,
+      queueIndex: playPosition,
       librarySongs: librarySongs,
       playing: playing,
       position: position,
@@ -1301,6 +1439,15 @@ class _MusicScreenState extends State<MusicScreen>
       }),
     );
     subs.add(
+      created.stream.playlist.listen((_) {
+        // A new track in the player: make sure the title and queue follow it.
+        if (mounted && _anchorToPlayer()) {
+          setState(() {});
+          _syncMiniPlayerFromState();
+        }
+      }),
+    );
+    subs.add(
       created.stream.volume.listen((value) {
         if (mounted) {
           setState(() => volume = value.clamp(0, 100).toDouble());
@@ -1433,10 +1580,17 @@ class _MusicScreenState extends State<MusicScreen>
     }
     stableShuffleOrder = stableShuffleOrder
         .where((item) => item >= 0 && item < activeQueue.length)
+        .toSet()
         .toList();
     if (shuffleEnabled && stableShuffleOrder.length != activeQueue.length) {
-      stableShuffleOrder = List<int>.generate(activeQueue.length, (i) => i)
-        ..shuffle(math.Random(activeQueue.length + 31));
+      // Keep the order people already see; new songs join at the end in a
+      // random order (re-shuffling everything made Up next jump around).
+      final present = stableShuffleOrder.toSet();
+      final missing = [
+        for (var i = 0; i < activeQueue.length; i++)
+          if (!present.contains(i)) i,
+      ]..shuffle(math.Random(activeQueue.length + 31));
+      stableShuffleOrder = [...stableShuffleOrder, ...missing];
     }
   }
 
@@ -2316,20 +2470,26 @@ class _MusicScreenState extends State<MusicScreen>
       return false;
     }
     final liveQueue = shared.queue;
-    var sameQueue = activeQueue.length == liveQueue.length;
+    // The mini player holds the queue in play order (see _syncMiniPlayerFromState).
+    final order = _playOrder;
+    var sameQueue = order.length == liveQueue.length;
     for (var i = 0; sameQueue && i < liveQueue.length; i++) {
-      sameQueue = activeQueue[i].track.id == liveQueue[i].id;
+      sameQueue = activeQueue[order[i]].track.id == liveQueue[i].id;
     }
     final savedIndex = activeQueueIndex;
+    final livePosition = shared.queueIndex.clamp(0, liveQueue.length - 1);
     setState(() {
       if (!sameQueue) {
         activeQueue = _entriesFromTracks(
           liveQueue,
           type: _QueueEntryType.context,
         );
-        stableShuffleOrder = [];
+        stableShuffleOrder = List<int>.generate(liveQueue.length, (i) => i);
+        activeQueueIndex = livePosition;
+      } else {
+        activeQueueIndex = order[livePosition];
       }
-      activeQueueIndex = shared.queueIndex;
+      _playingEntryId = activeQueue[activeQueueIndex].entryId;
       loadedTrackId = liveTrack.id;
       resumePosition = Duration.zero;
       status = 'Now playing ${liveTrack.title}';
@@ -2524,6 +2684,10 @@ class _MusicScreenState extends State<MusicScreen>
       }
       activeQueue = nextQueue;
       activeQueueIndex = resolvedQueueIndex < 0 ? 0 : resolvedQueueIndex;
+      _playingEntryId = activeQueue.isEmpty
+          ? null
+          : activeQueue[activeQueueIndex.clamp(0, activeQueue.length - 1)]
+                .entryId;
       if (shuffleEnabled && stableShuffleOrder.isEmpty) {
         stableShuffleOrder = List<int>.generate(nextQueue.length, (i) => i)
           ..shuffle(math.Random(nextQueue.length));
@@ -2603,7 +2767,15 @@ class _MusicScreenState extends State<MusicScreen>
       return;
     }
     try {
-      await activePlayer.open(Media(mediaSource, start: resumeAt));
+      final media = Media(mediaSource, start: resumeAt);
+      final playingEntry = _playingEntryId;
+      if (playingEntry != null) {
+        if (_entryByUri.length > 400) {
+          _entryByUri.remove(_entryByUri.keys.first);
+        }
+        _entryByUri[media.uri] = playingEntry;
+      }
+      await activePlayer.open(media);
       if (generation != _playGeneration) {
         _logSupersededPlay(track, generation, 'after_open');
         return;
@@ -2850,8 +3022,9 @@ class _MusicScreenState extends State<MusicScreen>
     if (activeQueue.isEmpty) {
       return;
     }
-    final nextIndex = activeQueueIndex + 1;
-    if (nextIndex >= activeQueue.length) {
+    _anchorToPlayer();
+    final nextIndex = _neighbourIndex(1);
+    if (nextIndex == null) {
       return;
     }
     await _playTrack(
@@ -2866,15 +3039,9 @@ class _MusicScreenState extends State<MusicScreen>
     if (activeQueue.isEmpty) {
       return;
     }
-    final prevIndex = activeQueueIndex - 1;
-    if (prevIndex < 0) {
-      if (repeatMode == _RepeatMode.all && activeQueue.isNotEmpty) {
-        await _playTrack(
-          activeQueue.last.track,
-          queue: activeQueue,
-          queueIndex: activeQueue.length - 1,
-        );
-      }
+    _anchorToPlayer();
+    final prevIndex = _neighbourIndex(-1);
+    if (prevIndex == null) {
       return;
     }
     await _playTrack(
@@ -2889,6 +3056,7 @@ class _MusicScreenState extends State<MusicScreen>
     if (activeQueue.isEmpty) {
       return;
     }
+    _anchorToPlayer();
     if (repeatMode == _RepeatMode.one) {
       await _playTrack(
         activeQueue[activeQueueIndex].track,
@@ -2897,41 +3065,12 @@ class _MusicScreenState extends State<MusicScreen>
       );
       return;
     }
-    if (shuffleEnabled && stableShuffleOrder.isNotEmpty) {
-      final orderPos = stableShuffleOrder.indexOf(activeQueueIndex);
-      if (orderPos >= 0 && orderPos + 1 < stableShuffleOrder.length) {
-        final nextIndex = stableShuffleOrder[orderPos + 1];
-        await _playTrack(
-          activeQueue[nextIndex].track,
-          queue: activeQueue,
-          queueIndex: nextIndex,
-        );
-        return;
-      }
-      if (repeatMode == _RepeatMode.all) {
-        final first = stableShuffleOrder.first;
-        await _playTrack(
-          activeQueue[first].track,
-          queue: activeQueue,
-          queueIndex: first,
-        );
-      }
-      return;
-    }
-    final nextIndex = activeQueueIndex + 1;
-    if (nextIndex < activeQueue.length) {
+    final nextIndex = _neighbourIndex(1);
+    if (nextIndex != null) {
       await _playTrack(
         activeQueue[nextIndex].track,
         queue: activeQueue,
         queueIndex: nextIndex,
-      );
-      return;
-    }
-    if (repeatMode == _RepeatMode.all) {
-      await _playTrack(
-        activeQueue.first.track,
-        queue: activeQueue,
-        queueIndex: 0,
       );
     }
   }
@@ -3126,6 +3265,7 @@ class _MusicScreenState extends State<MusicScreen>
     final moved = next.removeAt(oldIndex);
     next.insert(target, moved);
     setState(() {
+      stableShuffleOrder = _remapShuffleOrder(activeQueue, next);
       activeQueue = next;
       if (activeQueueIndex == oldIndex) {
         activeQueueIndex = target;
@@ -3155,6 +3295,7 @@ class _MusicScreenState extends State<MusicScreen>
     final next = [...activeQueue]..removeAt(index);
     setState(() {
       removedQueueUndo = [removed, ...removedQueueUndo].take(12).toList();
+      stableShuffleOrder = _remapShuffleOrder(activeQueue, next);
       activeQueue = next;
       if (index < activeQueueIndex) {
         activeQueueIndex -= 1;
@@ -3191,16 +3332,27 @@ class _MusicScreenState extends State<MusicScreen>
       );
       return;
     }
-    if (activeQueue.isEmpty || activeQueueIndex >= activeQueue.length - 1) {
+    if (activeQueue.isEmpty) {
       return;
     }
-    final removed = activeQueue.skip(activeQueueIndex + 1).toList();
+    final removed = _upcomingEntries;
+    if (removed.isEmpty) {
+      return;
+    }
+    // Keep what already played and the current song, in the order they played.
+    final order = _playOrder;
+    final kept = [
+      for (final i in order.take(order.indexOf(activeQueueIndex) + 1))
+        activeQueue[i],
+    ];
     setState(() {
       removedQueueUndo = [
         ...removed.reversed,
         ...removedQueueUndo,
       ].take(20).toList();
-      activeQueue = activeQueue.take(activeQueueIndex + 1).toList();
+      activeQueue = kept;
+      activeQueueIndex = kept.length - 1;
+      stableShuffleOrder = List<int>.generate(kept.length, (i) => i);
       _normalizeQueueState();
       status = 'Cleared upcoming queue items.';
     });
@@ -6016,11 +6168,7 @@ class _MusicScreenState extends State<MusicScreen>
     if (track == null || !mounted) {
       return;
     }
-    final upNext = activeQueue.isEmpty
-        ? const <_QueueEntry>[]
-        : activeQueue
-              .skip((activeQueueIndex + 1).clamp(0, activeQueue.length))
-              .toList();
+    final upNext = _upcomingEntries;
     await showDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -6743,9 +6891,19 @@ class _MusicScreenState extends State<MusicScreen>
       borderRadius: BorderRadius.circular(radius),
       child: Image.network(
         url,
+        // Keyed by the art itself and never "gapless": the previous song's
+        // cover must not stay up while the new one loads.
+        key: ValueKey(url),
         fit: BoxFit.cover,
-        gaplessPlayback: true,
+        gaplessPlayback: false,
         filterQuality: FilterQuality.medium,
+        frameBuilder: (context, child, frame, synchronous) => synchronous
+            ? child
+            : AnimatedOpacity(
+                opacity: frame == null ? 0 : 1,
+                duration: const Duration(milliseconds: 180),
+                child: child,
+              ),
       ),
     );
   }
@@ -7273,11 +7431,7 @@ class _MusicScreenState extends State<MusicScreen>
 
   Widget _nowPlayingPanel() {
     final track = activeTrack;
-    final upNext = activeQueue.isEmpty
-        ? const <_QueueEntry>[]
-        : activeQueue
-              .skip((activeQueueIndex + 1).clamp(0, activeQueue.length))
-              .toList();
+    final upNext = _upcomingEntries;
     final played = playedQueueHistory.reversed.take(8).toList();
     final panelGradient = track == null
         ? <Color>[
@@ -7770,16 +7924,12 @@ class _MusicScreenState extends State<MusicScreen>
                                 padding: const EdgeInsets.only(right: 28),
                                 itemCount: upNext.length,
                                 onReorderItem: (oldIndex, newIndex) =>
-                                    unawaited(
-                                      _reorderQueueEntry(
-                                        oldIndex + activeQueueIndex + 1,
-                                        newIndex + activeQueueIndex + 1,
-                                      ),
-                                    ),
+                                    unawaited(_reorderUpcoming(oldIndex, newIndex)),
                                 itemBuilder: (context, index) {
                                   final item = upNext[index];
-                                  final globalIndex =
-                                      index + activeQueueIndex + 1;
+                                  final globalIndex = activeQueue.indexWhere(
+                                    (entry) => entry.entryId == item.entryId,
+                                  );
                                   final shared = sharedQueues.firstWhere(
                                     (entry) =>
                                         entry['id']?.toString() ==
