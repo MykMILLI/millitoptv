@@ -465,3 +465,14 @@ Status:
   - Live check on the owner's Python course (`db662fde-...`, 19 lessons, built before slides existed so slides are made per lesson on first start, ~60-75 s): greeting, 12 slides with real checks and a lab, exit ticket, lab coaching ~4-5 s, voice OK.
   - Deploy tip: from an agent shell run `cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\web-deploy\deploy-web-app.ps1 > %TEMP%\deploy.log 2>&1"` (Windows PowerShell 5.1 treats the remote ssh WARN on stderr as fatal otherwise). Same pattern for `scripts\deploy-drive.ps1 -Message "..."`.
   - Not done / ideas: classroom in the TV app and Home Hub (owner chose Drive first); no TV change, so no paired release was needed. Slides for old courses are made lesson by lesson (not backfilled).
+## 13. Dec 5 morning: talk back to Mavae in class, no waiting on her voice, Rachel's Live TV (plan; status at the bottom)
+Owner asked (Dec 5, 8:17 AM):
+- In the classroom she talks, so the student must be able to TALK back (not only type): answers, questions, quick checks, written labs.
+- Pre-load lessons so there is no wait while she gets ready to speak on a slide. Make the virtual classroom as realistic as possible.
+- Rachel's Live TV is still not as smooth as Mykal's. Owner: NOT the source (stop checking it); something in how the app treats streams (feels like one long download, like Mykal's did before an earlier change). Check the admin dashboard logs.
+
+Plan:
+- L1 Live TV: read dashboard logs + app_telemetry for profile 1 (Rachel) vs 4 (Mykal); compare how each stream URL is built/played (HLS m3u8 vs MPEG-TS .ts, proxy vs direct, per-profile settings). Fix so every user gets the same path as Mykal.
+- V1 Talk back: mic button in StudyClassroom (raise hand by voice, answer checks, dictate written labs) using browser speech recognition where available; fallback: record audio -> dashboard transcription (Whisper/faster-whisper if present) via Drive proxy. Hands-free "Mavae is listening" after she asks a check question.
+- V2 Pre-voice: when slides are written, voice ALL slide lines in the background (audio.prepare cache), and the classroom fetches every slide's clip on class start, not just the next 2; start class only once the first slides' voice is ready.
+- V3 Realism: she pauses for the student after questions, reacts to answers, transitions between slides out loud.
