@@ -1,6 +1,29 @@
 {
   "downloads": [
     {
+      "id": "android-development-2-1-0-build-81",
+      "platform": "android-universal",
+      "version": "2.1.0+81",
+      "title": "MILLITOP TV Android universal development build",
+      "downloadLabel": "Download Android APK (Development key-signed)",
+      "url": "/downloads/Millitop-TV-2.1.0-build-81-universal-22964e0a372f.apk",
+      "sha256": "22964e0a372fdb8b6d3510b6bb9839da17ea66fda5f6ccd7a682a0272dc8d1d8",
+      "sizeBytes": 187238423,
+      "hint": "Development-key-signed sideload/testing package. Keep using the same signing key for upgrade compatibility; this is not production/store signing."
+    },
+    {
+      "id": "source-release-2-1-0-build-81",
+      "platform": "source",
+      "category": "source",
+      "version": "2.1.0+81",
+      "title": "MILLITOP TV GPLv3 corresponding source",
+      "downloadLabel": "Download corresponding source ZIP",
+      "url": "/downloads/Millitop-TV-2.1.0-build-81-source.zip",
+      "sha256": "1af0f1f331adf325df7dd96267c2bd4b26a8ace2d906d6852d90573f31afa4dc",
+      "sizeBytes": 8368942,
+      "hint": "Full application source/build inputs, GPLv3 license, README build instructions, and SOURCE-MANIFEST hashes."
+    },
+    {
       "id": "android-development-2-1-0-build-80",
       "platform": "android-universal",
       "version": "2.1.0+80",
