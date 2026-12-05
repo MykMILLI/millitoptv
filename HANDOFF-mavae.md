@@ -448,9 +448,20 @@ Design:
 - C6 Tests, deploy dashboard + schema, Drive deploy; handoff. TV/Hub classroom later (owner chose Drive first).
 
 Checklist:
-- [ ] C1 schedule + attendance + sessions table
-- [ ] C2 slides
-- [ ] C3 class actions
-- [ ] C4 voice in Drive
-- [ ] C5 Drive classroom UI (+ Pyodide labs)
-- [ ] C6 tests + deploys
+- [x] C1 schedule + attendance + sessions table
+- [x] C2 slides
+- [x] C3 class actions
+- [x] C4 voice in Drive
+- [x] C5 Drive classroom UI (+ Pyodide labs)
+- [x] C6 tests + deploys
+
+Status:
+- Dec 5: **Section 12 done and deployed.** MILLITOP `cbe063c`, `fceca0a`, `9b3d34f`, `fc57eb2` (dashboard deployed; `study_sessions` applied on supabase-db). Drive `9990239` deployed with `deploy-drive.ps1`.
+  - Server (`mavae-study.mjs`, `mavae-curriculum.mjs`): `course.schedule`; `course.get` returns `next_class` {lesson, at, started (class on now), schedule, complete} and `has_slides` per lesson; `class.start/ask/lab/progress/check`; attendance in `grades` and report cards (only when on). Slides are written after the plans in a build, on demand at `class.start` (v:2 "preparing"), and the NEXT lesson's slides are prepared in the background when a class starts. A slide failure never fails the course build.
+  - Slide schema is FLAT and all-required (`question, answer, instructions, starter, expected, hints` on every slide, empty when unused): qwen3:8b skipped optional nested `lab`/`check` objects. `repairSlide` turns "Q: ... A: ..." boards into hidden checks, gives labs missing details their board as instructions, and strips a check's answer from what she says. `class.ask` on a check slide is told the hidden answer so she can say if the student is right.
+  - Voice: dashboard `POST /api/drive/mavae/speech` (x-drive-key) -> Drive `POST /api/study/speech` (90 s timeout, returns MP3). First clip can take ~15 s (expressive voice); the classroom prefetches the next 2 slides.
+  - Drive UI: `frontend/src/components/study/StudyClassroom.vue` (whiteboard, her words + voice, "Keep going" auto-advance after teach/example slides, Back/Next, clock vs planned minutes, late/on-time badge, raise hand, quick checks, labs, exit ticket -> next lesson / re-teach / final exam), `python.ts` + `python.worker.ts` (Pyodide 0.29.5 self-hosted at `static/pyodide/`, copied by the `copy-pyodide` Vite plugin; one run at a time, input() lines, 10 s run limit, tidy tracebacks). Study.vue: Next class card (Join class while it's on), Class times editor, Start lesson on every lesson row, attendance in Grades.
+  - Drive server: CSP now `script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; media-src 'self' blob:` (note: the index page itself never had the CSP header, the mux middleware only covers matched routes like /static and /api); `http/static.go` serves a plain `.js` when no `.gz` twin exists. Verified Pyodide under that exact CSP in a browser (input/print/traceback OK, ~1.3 s load locally).
+  - Live check on the owner's Python course (`db662fde-...`, 19 lessons, built before slides existed so slides are made per lesson on first start, ~60-75 s): greeting, 12 slides with real checks and a lab, exit ticket, lab coaching ~4-5 s, voice OK.
+  - Deploy tip: from an agent shell run `cmd /c "powershell -NoProfile -ExecutionPolicy Bypass -File tools\web-deploy\deploy-web-app.ps1 > %TEMP%\deploy.log 2>&1"` (Windows PowerShell 5.1 treats the remote ssh WARN on stderr as fatal otherwise). Same pattern for `scripts\deploy-drive.ps1 -Message "..."`.
+  - Not done / ideas: classroom in the TV app and Home Hub (owner chose Drive first); no TV change, so no paired release was needed. Slides for old courses are made lesson by lesson (not backfilled).
