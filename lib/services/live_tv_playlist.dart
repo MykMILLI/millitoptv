@@ -304,7 +304,102 @@ List<LiveTvMediaItem> _m3uMediaFromBodies(_M3uParseArgs args) =>
 class LiveTvPlaylistService {
   static final Map<String, _TmdbSearchResult?> _tmdbCache = {};
   static final Map<String, Map<String, dynamic>?> _tmdbDetailCache = {};
+  static final Map<String, Future<String?>> _xtreamHosts = {};
   const LiveTvPlaylistService();
+
+  /// Xtream providers often answer their API on a different host from the one
+  /// people type (e.g. "l7i.org" refuses with 403 while "cf.l7i.org" works, and
+  /// the provider's own EPG link uses the working host). Returns [source] with
+  /// the server that accepts these credentials: the typed one if it works,
+  /// otherwise the EPG link's host, then the "cf." host. Checked once per
+  /// session; the typed address is kept when nothing better answers.
+  Future<LiveTvSource> resolveXtreamSource(LiveTvSource source) async {
+    final typed = source.serverUrl?.trim() ?? '';
+    final username = source.username?.trim() ?? '';
+    final password = source.password?.trim() ?? '';
+    if (!source.isXtream || typed.isEmpty || username.isEmpty) {
+      return source;
+    }
+    final key = '$typed|$username';
+    final working = await (_xtreamHosts[key] ??= _findXtreamHost(
+      typed,
+      source.epgUrl,
+      username,
+      password,
+    ));
+    if (working == null) {
+      _xtreamHosts.remove(key); // try again next time (it may have been the network)
+      return source;
+    }
+    if (working == typed) {
+      return source;
+    }
+    return source.copyWith(serverUrl: working);
+  }
+
+  /// Hosts worth trying for an Xtream login, the typed one first.
+  static List<String> xtreamHostCandidates(String typed, String? epgUrl) {
+    final out = <String>[];
+    void add(Uri? uri) {
+      if (uri == null || !uri.hasAuthority) return;
+      final value = uri
+          .replace(path: uri.path.replaceAll(RegExp(r'/+$'), ''), query: null)
+          .toString()
+          .replaceAll(RegExp(r'\?$'), '');
+      if (!out.contains(value)) out.add(value);
+    }
+
+    final base = Uri.tryParse(typed);
+    add(base);
+    final epg = Uri.tryParse(epgUrl?.trim() ?? '');
+    if (base != null && epg != null && epg.hasAuthority) {
+      add(base.replace(scheme: epg.scheme, host: epg.host, port: epg.hasPort ? epg.port : null));
+    }
+    if (base != null && base.host.isNotEmpty && !base.host.startsWith('cf.')) {
+      add(base.replace(host: 'cf.${base.host}'));
+    }
+    return out;
+  }
+
+  Future<String?> _findXtreamHost(
+    String typed,
+    String? epgUrl,
+    String username,
+    String password,
+  ) async {
+    final client = HttpClient();
+    try {
+      for (final candidate in xtreamHostCandidates(typed, epgUrl)) {
+        final base = Uri.parse(candidate);
+        final uri = base.replace(
+          path: '${base.path}/player_api.php',
+          queryParameters: {'username': username, 'password': password},
+        );
+        try {
+          final data = await _getJson(client, uri);
+          final info = data is Map ? data['user_info'] : null;
+          if (info is Map && '${info['auth']}' == '1') {
+            if (candidate != typed) {
+              AppLog.warn(
+                LogCategory.catalog,
+                'Xtream server refused the typed address; using the provider host that accepts the login.',
+                details: {
+                  'typedHost': Uri.tryParse(typed)?.host,
+                  'workingHost': base.host,
+                },
+              );
+            }
+            return candidate;
+          }
+        } catch (_) {
+          // Try the next host.
+        }
+      }
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
 
   Future<LiveTvPlaylist> loadFromSource(LiveTvSource source) async {
     if (source.isM3u) {
@@ -355,6 +450,7 @@ class LiveTvPlaylistService {
   }
 
   Future<LiveTvPlaylist> _loadFromXtream(LiveTvSource source) async {
+    source = await resolveXtreamSource(source);
     final server = Uri.parse(source.serverUrl!.trim());
     if (!server.isAbsolute ||
         server.userInfo.isNotEmpty ||
@@ -471,6 +567,7 @@ class LiveTvPlaylistService {
     if (!source.isXtream) {
       return const [];
     }
+    source = await resolveXtreamSource(source);
     final server = Uri.parse(source.serverUrl!.trim());
     final base = server.replace(
       path: server.path.replaceAll(RegExp(r'/+$'), ''),
@@ -738,6 +835,7 @@ class LiveTvPlaylistService {
     if (!source.isXtream) {
       return null;
     }
+    source = await resolveXtreamSource(source);
     final server = Uri.parse(source.serverUrl!.trim());
     final base = server.replace(
       path: server.path.replaceAll(RegExp(r'/+$'), ''),
@@ -853,6 +951,7 @@ class LiveTvPlaylistService {
   }
 
   Future<List<LiveTvMediaItem>> _loadXtreamVod(LiveTvSource source) async {
+    source = await resolveXtreamSource(source);
     final server = Uri.parse(source.serverUrl!.trim());
     final base = server.replace(
       path: server.path.replaceAll(RegExp(r'/+$'), ''),
@@ -944,6 +1043,7 @@ class LiveTvPlaylistService {
   }
 
   Future<List<LiveTvMediaItem>> _loadXtreamSeries(LiveTvSource source) async {
+    source = await resolveXtreamSource(source);
     final server = Uri.parse(source.serverUrl!.trim());
     final base = server.replace(
       path: server.path.replaceAll(RegExp(r'/+$'), ''),
