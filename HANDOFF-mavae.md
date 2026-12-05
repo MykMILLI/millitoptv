@@ -433,3 +433,24 @@ Checklist:
 - Checked OK: think:false everywhere, keep_alive -1 + warmer (model never unloads), one model pass per answer, streaming. Remaining delay before she SPEAKS is the expressive voice the owner chose (~2-3 s for the first sentence on the A2000).
 - Hub: 3 failing tests in tests/test_mavae_home_actions.py are pre-existing (someone else's uncommitted test edits), not from this work.
 - Dec 5 02:30: **Paired release 2.1.0+81** shipped with .\ship.cmd (Android APK + source + Windows installer, registered PAUSED, no devices assigned; web app + dashboard rebuilt; Quick downloads verified; public SHA-256 of APK, source ZIP and installer re-verified). Contains: Live TV reconnect fix, standards-aligned classes UI (framework choice, build progress, lesson plan screen). Nothing TV-side is pending release now.
+
+## 12. Dec 5: Mavae's live virtual classroom in Drive Study (plan; tick as done, status at the bottom)
+
+Owner's words: there is no "Start lesson" button. Pressing it, Mavae should know the time (class starts on time), conduct a virtual lesson from a digital whiteboard / slides, answer questions then continue, run labs and examples (interactive, especially for Python), then test the material like a real class, lesson after lesson until the course is complete.
+Owner's decisions (ask_user): surface **Drive → Study** first; **scheduled meeting days/times** but flexible (start early/late any time) and **attendance can be turned off** per class; **labs run Python in the browser** (sandboxed, on the student's device, nothing on our servers); **Mavae speaks the lesson aloud** (expressive voice), slides advance as she talks.
+
+Design:
+- C1 Schedule + attendance (dashboard): `course.schedule` {days:['mon','wed'], time:'19:00', tz:'America/New_York', attendance:true}; stored in syllabus.schedule. `next_meeting` computed in course.get. Sessions table `millitop_tv.study_sessions` (id, course_id, lesson_id, student_email, scheduled_for, started_at, ended_at, late_minutes, status, state jsonb) in mavae-study-schema.sql (apply by hand on supabase-db, see section 8 notes). Attendance only recorded when on; shown in grades and report cards.
+- C2 Slides (dashboard): `writeSlides` from the lesson plan (timed sequence + teaching notes + sources): slides [{kind: teach|example|lab|check|summary, title, board (whiteboard text/code), say (what she says), minutes, lab?{language, instructions, starter, expected, hints}, check?{question}}] + exit_ticket questions. Stored in study_lessons.content.slides; written in the background after each plan (priority rules apply) and on demand ("preparing" reply).
+- C3 Class actions: class.start {lessonId} -> session (greeting knows the time: early/on time/late vs schedule), slides (or preparing), resume position; class.ask {sessionId, slide, question} -> answer, then continue; class.lab {sessionId, slide, code, output, error} -> {passed, feedback, hint}; class.progress {sessionId, slide}; class.check {sessionId, answers} -> exit ticket graded with mastery + next lesson/reteach (like lesson.check); class.end. After the last lesson: final exam (existing quiz.create kind 'test').
+- C4 Voice in Drive: dashboard `/api/drive/mavae/speech` (drive key) + Drive `/api/study/speech` proxy returning audio; slides prepared ahead with audio.prepare.
+- C5 Drive UI: "Start lesson" on each lesson and a "Next class" card (join button, starts-in countdown, late notice), schedule + attendance settings, Classroom view (slide/whiteboard, her words, voice, pause/back/next, lesson clock vs plan, raise hand -> answer -> continue, lab editor with Run (Pyodide in a Web Worker, time limit, self-hosted assets) + "Check with Mavae", inline checks, exit ticket, next lesson), final exam when all lessons are done.
+- C6 Tests, deploy dashboard + schema, Drive deploy; handoff. TV/Hub classroom later (owner chose Drive first).
+
+Checklist:
+- [ ] C1 schedule + attendance + sessions table
+- [ ] C2 slides
+- [ ] C3 class actions
+- [ ] C4 voice in Drive
+- [ ] C5 Drive classroom UI (+ Pyodide labs)
+- [ ] C6 tests + deploys
