@@ -365,10 +365,18 @@ voice = Voice()
 app = FastAPI(title='Mavae expressive voice', docs_url=None, redoc_url=None)
 
 
+def _ears_after_voice():
+    while voice.model is None:
+        time.sleep(2)
+    ears.load()
+
+
 @app.on_event('startup')
 def _warm():
     threading.Thread(target=voice.load, daemon=True).start()
     threading.Thread(target=voice.preparer, daemon=True).start()
+    # Listening starts once her voice has loaded: starting both together crashed the service on Windows.
+    threading.Thread(target=_ears_after_voice, daemon=True).start()
     # Prepared lines are kept for replays; old ones go after four months.
     cutoff = time.time() - 120 * 86400
     for f in CACHE.glob('*'):
@@ -386,7 +394,8 @@ def _voices() -> list[str]:
 @app.get('/health')
 def health():
     return {'ok': True, 'model': LIVE, 'steps': STEPS, 'loaded': voice.model is not None, 'device': voice.device,
-            'voices': _voices(), 'bank': voice.bank, 'preparing': len(voice.queue), 'keyed': bool(_key())}
+            'voices': _voices(), 'bank': voice.bank, 'preparing': len(voice.queue), 'keyed': bool(_key()),
+            'listening': ears.model is not None, 'listening_error': ears.error}
 
 
 @app.get('/v1/audio/voices')
@@ -416,6 +425,93 @@ async def speech(request: Request, x_voice_key: str | None = Header(default=None
         return Response(_wav_bytes(audio, sr), media_type='audio/wav')
     mp3, seconds = await anyio.to_thread.run_sync(voice.render, *item)
     return Response(mp3, media_type='audio/mpeg', headers={'X-Audio-Seconds': f'{seconds:.2f}'})
+
+
+# ------------------------------------------------------------------ listening (speech to text)
+# Whisper on the CPU (int8): the GPU is busy with her voice and the language model. small.en is
+# accurate for children's voices and takes about a second for a short answer.
+STT_MODEL = os.environ.get('MAVAE_STT_MODEL', 'small.en')
+STT_MAX_BYTES = 12 * 1024 * 1024
+
+
+class Ears:
+    """Whisper runs in ears_worker.py, a separate process (it crashes next to PyTorch on Windows)."""
+
+    def __init__(self):
+        self.proc = None
+        self.error = None
+        self.lock = threading.Lock()
+
+    @property
+    def model(self):
+        return self.proc if self.proc is not None and self.proc.poll() is None else None
+
+    def load(self):
+        with self.lock:
+            return self._start()
+
+    def _start(self):
+        if self.model is not None:
+            return self.proc
+        import subprocess
+        import sys
+        try:
+            # Its own environment (MAVAE_EARS_PYTHON): faster-whisper's FFmpeg/CTranslate2 libraries crash PyTorch on Windows.
+            python = os.environ.get('MAVAE_EARS_PYTHON') or sys.executable
+            proc = subprocess.Popen([python, str(Path(__file__).with_name('ears_worker.py'))],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    env={**os.environ, 'MAVAE_STT_MODEL': STT_MODEL})
+            hello = json.loads(proc.stdout.readline() or b'{"error": "the listening process stopped"}')
+            if not hello.get('ready'):
+                proc.kill()
+                raise RuntimeError(hello.get('error') or 'could not load')
+            self.proc, self.error = proc, None
+            log.info('listening with whisper %s (pid %s)', STT_MODEL, proc.pid)
+        except Exception as e:  # noqa: BLE001 - reported on /health and to callers
+            self.proc, self.error = None, str(e)
+            log.warning('whisper unavailable: %s', e)
+        return self.proc
+
+    def transcribe(self, audio: bytes, prompt: str) -> dict:
+        with self.lock:
+            proc = self._start()
+            if proc is None:
+                raise RuntimeError(self.error or 'not loaded')
+            try:
+                proc.stdin.write((json.dumps({'n': len(audio), 'prompt': prompt}) + '\n').encode())
+                proc.stdin.write(audio)
+                proc.stdin.flush()
+                reply = json.loads(proc.stdout.readline() or b'{"error": "the listening process stopped"}')
+            except (OSError, ValueError) as e:
+                proc.kill()
+                self.proc = None
+                raise RuntimeError(f'listening restarted ({e})')
+        if 'error' in reply:
+            raise ValueError(reply['error'])
+        return reply
+
+ears = Ears()
+
+
+@app.post('/v1/audio/transcriptions')
+async def transcriptions(request: Request, x_voice_key: str | None = Header(default=None)):
+    """What someone said (raw audio in the body: webm/ogg/wav/mp4). Optional ?prompt= helps with names and terms."""
+    if not _allowed(x_voice_key):
+        raise HTTPException(401, 'Not allowed.')
+    audio = await request.body()
+    if not audio:
+        raise HTTPException(400, 'No audio.')
+    if len(audio) > STT_MAX_BYTES:
+        raise HTTPException(413, 'That recording is too long.')
+    prompt = vc.clean(str(request.query_params.get('prompt') or ''))[:400]
+    import anyio
+    try:
+        return await anyio.to_thread.run_sync(ears.transcribe, audio, prompt)
+    except RuntimeError as e:
+        raise HTTPException(503, f'Listening is not available: {e}')
+    except ValueError as e:  # undecodable audio
+        log.warning('transcription failed: %s', e)
+        raise HTTPException(400, 'I could not make out that recording.')
 
 
 @app.post('/v1/audio/prepare')

@@ -1,3 +1,4 @@
+import express from 'express';
 // Mavae's voice: one voice for MILLITOP TV (Android, Windows, web) and Home Hub.
 //
 // Speech is made by a local Kokoro TTS server (container `mavae-voice`, set up by
@@ -152,6 +153,23 @@ export class MavaeVoice {
     }
   }
 
+  /**
+   * What someone said, from a short recording (webm/ogg/wav/mp4), via Whisper on the AI server.
+   * Null when listening isn't set up; throws when the recording can't be understood.
+   */
+  async listen(audio, { prompt = '', contentType = 'application/octet-stream' } = {}) {
+    const remote = this.expressive();
+    if (!remote) return null;
+    const q = prompt ? `?prompt=${encodeURIComponent(String(prompt).slice(0, 400))}` : '';
+    const response = await this.fetch(`${remote.url}/v1/audio/transcriptions${q}`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
+      headers: { 'Content-Type': contentType, 'x-voice-key': remote.key }, body: audio,
+    });
+    if (response.status === 503 || response.status === 404) return null;
+    if (!response.ok) throw new Error(`Listening answered ${response.status}`);
+    const reply = await response.json();
+    return { text: String(reply.text ?? '').trim(), seconds: Number(reply.seconds) || 0 };
+  }
   /** For each line: voiced already, and how long it is. Null when there is no expressive voice. */
   async ready(segments) {
     const items = segments.map(s => this.expressiveLine(s.text, s) ?? { input: '.', voice: DEFAULT_VOICE, mood: 'warm' });
@@ -311,6 +329,19 @@ export function registerMavaeVoiceRoutes(app, { pool, limiter, bridgeKey, driveK
     res.end(clip.audio);
   });
 
+  // What the student said in Drive's classroom (raw audio from the browser's microphone).
+  app.post('/api/drive/mavae/listen', limit, drive, express.raw({ type: () => true, limit: '12mb' }), async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'No recording was sent.' });
+    try {
+      const heard = await voice.listen(req.body, { prompt: String(req.query.prompt ?? ''), contentType: req.get('content-type') || 'application/octet-stream' });
+      if (!heard) return res.status(503).json({ error: 'Listening isn\'t set up yet.', fallback: 'browser' });
+      res.json(heard);
+    } catch (error) {
+      log.warn?.(`Mavae couldn't listen: ${error?.message ?? error}`);
+      res.status(422).json({ error: 'I couldn\'t quite hear that. Try again?' });
+    }
+  });
   app.post('/api/hub/mavae/speech', limit, hub, async (req, res) => {
     const clip = await make(req, res);
     if (clip === undefined) return;

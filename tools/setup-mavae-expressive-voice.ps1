@@ -104,6 +104,12 @@ $ErrorActionPreference = 'Continue'
 if ($LASTEXITCODE -ne 0) { Write-Output 'Installing the requirements failed.'; exit 4 }
 & $venv -m pip install -q --no-deps 'chatterbox-tts @ https://github.com/resemble-ai/chatterbox/archive/ab55923c27757c90cfcc407baa57dc25a7d25217.zip' 2>&1 | Select-Object -Last 5
 if ($LASTEXITCODE -ne 0) { Write-Output 'Installing Chatterbox failed.'; exit 4 }
+# Listening (Whisper) gets its own environment: its FFmpeg/CTranslate2 libraries crash PyTorch in one process on Windows.
+$ears = "$r\ears-venv\Scripts\python.exe"
+if (-not (Test-Path $ears)) { & $py -m venv "$r\ears-venv" }
+& $ears -m pip install -q --upgrade pip 2>&1 | Out-Null
+& $ears -m pip install -q faster-whisper==1.1.1 requests 2>&1 | Select-Object -Last 3
+& $venv -m pip uninstall -y -q faster-whisper ctranslate2 av 2>&1 | Out-Null
 Push-Location "$r\app"; & $venv -m pytest -q test_voice_core.py -p no:cacheprovider --rootdir . 2>&1 | Select-Object -Last 1; Pop-Location
 & $venv -c "import torch; print('CUDA:', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else '')"
 $ErrorActionPreference = 'Stop'
@@ -113,7 +119,7 @@ $keyFile = "$r\data\secrets\voice_key"
 [IO.File]::WriteAllText($keyFile, $key)
 icacls "$r\data\secrets" /inheritance:r /grant:r 'SYSTEM:(OI)(CI)F' 'Administrators:(OI)(CI)F' | Out-Null
 
-$run = "@echo off`r`nset MAVAE_VOICE_HOME=$r\data`r`nset MAVAE_VOICE_MODEL=__MODEL__`r`nset MAVAE_VOICE_STEPS=__STEPS__`r`nset HF_HOME=$r\hf`r`nset TEMP=$r\tmp`r`nset TMP=$r\tmp`r`ncd /d $r\app`r`n`"$r\venv\Scripts\python.exe`" -m uvicorn app:app --host 0.0.0.0 --port __PORT__ >> `"$r\data\voice.log`" 2>&1`r`n"
+$run = "@echo off`r`nset MAVAE_VOICE_HOME=$r\data`r`nset MAVAE_VOICE_MODEL=__MODEL__`r`nset MAVAE_VOICE_STEPS=__STEPS__`r`nset MAVAE_EARS_PYTHON=$r\ears-venv\Scripts\python.exe`r`nset HF_HOME=$r\hf`r`nset TEMP=$r\tmp`r`nset TMP=$r\tmp`r`ncd /d $r\app`r`n`"$r\venv\Scripts\python.exe`" -m uvicorn app:app --host 0.0.0.0 --port __PORT__ >> `"$r\data\voice.log`" 2>&1`r`n"
 [IO.File]::WriteAllText("$r\run.cmd", $run)
 $task = 'Mavae expressive voice'
 Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue

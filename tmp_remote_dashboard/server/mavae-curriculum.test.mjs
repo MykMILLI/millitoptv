@@ -226,3 +226,20 @@ test('class times: the next meeting is found in the class time zone', () => {
   assert.equal(nextMeeting(schedule, new Date('2026-12-03T03:00:00Z')).toISOString(), '2026-12-10T00:00:00.000Z');
   assert.equal(meetingOn(new Date('2026-07-01T16:00:00Z'), '19:00', 'America/New_York').toISOString(), '2026-07-01T23:00:00.000Z', 'summer time');
 });
+
+test('her voice for a whole class is prepared ahead, and class.prepare says how ready a lesson is', async () => {
+  const queued = new Set();
+  const voice = {
+    async prepare(lines) { for (const l of lines) queued.add(l.text); },
+    async ready(lines) { return lines.map(l => ({ ready: queued.has(l.text), seconds: 3 })); }
+  };
+  const study = service(model({ units: [{ title: 'Fractions', topics: ['unit fractions'], lessons: 1, standards: ['3.NF.1'] }] }), { voice });
+  const made = await study.run(adult, 'course.create', { subject: 'Fractions', level: '3rd grade' });
+  await study.building;
+  const lessonId = (await study.run(adult, 'course.get', { courseId: made.course.id })).lessons[0].id;
+  assert.ok(SLIDES.slides.every(s => queued.has(s.say) || /answer/i.test(s.title)), 'every slide line is voiced as soon as the slides are written');
+  const prep = await study.run(adult, 'class.prepare', { lessonId });
+  assert.deepEqual([prep.ready, prep.slides, prep.voiced, prep.lines], [true, true, prep.lines, prep.lines]);
+  const cls = await study.run(adult, 'class.start', { lessonId, v: 2 });
+  assert.ok(queued.has(cls.greeting), 'her greeting is voiced as the class opens');
+});

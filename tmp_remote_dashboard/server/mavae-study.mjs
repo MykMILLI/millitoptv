@@ -481,6 +481,12 @@ export class StudyService {
     return this.planning.get(lesson.id);
   }
 
+  /** Queues her voice for everything she says in a class (in slide order), on the AI server. */
+  prepareClassVoice(slides, extra = []) {
+    const lines = [...extra, ...(slides?.slides ?? []).map(s => s.say), ...CLASS_LINES].filter(Boolean).map(text => ({ text, mood: 'warm' }));
+    if (lines.length) this.voice?.prepare?.(lines)?.catch?.(() => {});
+  }
+
   /** Attendance for a student, when the class takes it (null otherwise). */
   async attendanceFor(course, email) {
     const schedule = course.syllabus?.schedule;
@@ -536,8 +542,8 @@ export class StudyService {
         const technical = subjectOf(`${course.subject} ${course.title}`) === 'cs' || /\b(python|javascript|programming|coding|sql|html|css)\b/i.test(`${course.subject} ${course.title}`);
         const slides = await writeSlides(this.model, { course, lesson, plan, technical });
         await this.store.setLessonSlides(lesson.id, slides);
-        // Her voice for the first slides is prepared ahead, so the class starts talking at once.
-        this.voice?.prepare?.(slides.slides.slice(0, 4).map(s => ({ text: s.say, mood: 'warm' })))?.catch?.(() => {});
+        // Her voice for every slide is prepared now, so no slide waits for her to get ready to speak.
+        this.prepareClassVoice(slides);
         return slides;
       })().finally(() => this.planning.delete(key));
       this.planning.set(key, job);
@@ -758,6 +764,14 @@ function nextClass(course, status, now) {
 const clock = (date, tz) => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz || 'America/New_York' });
 
 /** How Mavae opens class: she knows when it was meant to start. */
+/** Things she says in every class (the classroom asks for exactly these, so they're voiced once and reused). */
+export const CLASS_LINES = [
+  'Time for your exit ticket. Answer these on your own, then hand it in.',
+  'Yes? Go ahead, I\'m listening.',
+  'Take your time. Tell me your answer when you\'re ready.',
+  'Alright, let\'s keep going.'
+];
+
 export function classGreeting({ who, lesson, slides, schedule, slot, now, resumed, attendance }) {
   // Drive sends the email's first part ("mykal.mills"): greet them as "Mykal".
   const first = String(who.name || '').split(/[\s._@-]+/).find(Boolean) ?? '';
@@ -1000,9 +1014,11 @@ const ACTIONS = {
     if (following && !following.content?.slides) {
       inBackground(() => this.ensureSlides(course, following)).catch(error => this.log.warn?.(`Slides failed (${following.id}): ${error?.message ?? error}`));
     }
+    const greeting = classGreeting({ who, lesson, slides, schedule, slot: session.scheduled_for ? new Date(session.scheduled_for) : null, now, resumed, attendance });
+    this.prepareClassVoice(slides, [greeting]);
     return {
       session: { id: session.id, scheduled_for: session.scheduled_for, late_minutes: session.late_minutes, attendance, resumed, started_at: session.started_at },
-      greeting: classGreeting({ who, lesson, slides, schedule, slot: session.scheduled_for ? new Date(session.scheduled_for) : null, now, resumed, attendance }),
+      greeting,
       course: { id: course.id, title: course.title },
       lesson: { id: lesson.id, position: lesson.position, title: lesson.title, objectives: lesson.objectives,
         standards: (lesson.content?.meta?.standards ?? []).map(code => this.standards.get(code)).filter(Boolean).map(s => ({ code: s.code, text: s.text })) },
@@ -1012,6 +1028,24 @@ const ACTIONS = {
       position: Math.min(Number(session.state?.slide) || 0, slides.slides.length - 1),
       lessons_total: course.lessons.length
     };
+  },
+
+  /**
+   * Gets a lesson ready before anyone presses Start (opening the class page calls this for the next
+   * lesson): slides written and every line voiced. Says how ready it is.
+   */
+  async 'class.prepare'(who, args) {
+    const { course, lesson } = await this.lessonIn(who, args.lessonId);
+    if (!course.syllabus?.framework) return { ready: false, slides: false };
+    const slides = lesson.content?.slides;
+    if (!slides) {
+      inBackground(() => this.ensureSlides(course, lesson)).catch(error => this.log.warn?.(`Slides failed (${lesson.id}): ${error?.message ?? error}`));
+      return { ready: false, slides: false, voiced: 0, lines: 0 };
+    }
+    this.prepareClassVoice(slides);
+    const states = this.voice?.ready ? await this.voice.ready(slides.slides.map(s => ({ text: s.say, mood: 'warm' }))) : null;
+    const voiced = states ? states.filter(s => s?.ready).length : slides.slides.length;
+    return { ready: voiced >= Math.min(3, slides.slides.length), slides: true, voiced, lines: slides.slides.length };
   },
 
   /** A raised hand: Mavae answers about what is on the board, then the class carries on. */
