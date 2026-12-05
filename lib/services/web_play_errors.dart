@@ -27,6 +27,8 @@ WebPlayError classifyWebPlayError(String message) {
       text.contains('interrupted by a call to pause') ||
       text.contains('interrupted by a new load request') ||
       text.contains('interrupted because the media was removed') ||
+      // Reported when a player is closed or its source is being swapped.
+      text.contains('empty src attribute') ||
       text.contains(
         'the fetching process for the media resource was aborted',
       )) {

@@ -19,9 +19,12 @@ void main() {
       'The play() request was interrupted by a new load request. https://goo.gl/LdLk22',
       'The play() request was interrupted by a call to pause().',
       'AbortError: The operation was aborted.',
+      'The play() request was interrupted because the media was removed from the document. https://goo.gl/LdLk22',
+      'MEDIA_ELEMENT_ERROR: Empty src attribute',
     ]) {
       expect(classifyWebPlayError(message), WebPlayError.interrupted);
     }
+    expect(classifyWebPlayError('PipelineStatus::DEMUXER_ERROR_COULD_NOT_PARSE'), WebPlayError.failure);
   });
 
   test('real stream failures still recover', () {

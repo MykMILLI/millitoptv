@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import '../services/watch_party/watch_party_service.dart';
+import '../services/web_play_errors.dart';
+import '../services/native_play_errors.dart';
 import '../services/app_log.dart';
 import '../services/device_connection.dart';
 import '../services/home_preferences.dart';
@@ -1899,7 +1901,33 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       }),
     );
     subscriptions.add(
-      created.stream.error.listen((_) {
+      created.stream.error.listen((message) {
+        // Same rules as the movie player: only a real failure reconnects.
+        // Reconnecting on the browser's "play() was interrupted" notice (which
+        // our own reload causes) made every reconnect trigger the next one.
+        if (kIsWeb) {
+          switch (classifyWebPlayError(message)) {
+            case WebPlayError.interrupted:
+              return;
+            case WebPlayError.needsUserGesture:
+              _setState(() {
+                status = 'Press play to start.';
+                error = '';
+              });
+              return;
+            case WebPlayError.failure:
+              break;
+          }
+        } else {
+          switch (classifyNativePlayError(message)) {
+            case NativePlayError.harmless:
+            // The stall watchdog reconnects if playback really stops.
+            case NativePlayError.transient:
+              return;
+            case NativePlayError.fatal:
+              break;
+          }
+        }
         _setState(() {
           status = 'Stream interrupted. Recovering...';
           error = '';
