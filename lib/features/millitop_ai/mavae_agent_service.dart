@@ -730,6 +730,12 @@ class MavaeAgentService implements AiService {
       return AiReply(text: plan['message'] as String);
     }
     if (plan['kind'] == 'chat') {
+      // The planner already wrote her answer as Mavae: using it saves a second full model call
+      // (about 1.5 s) before she can speak.
+      final said = (plan['message'] as String)
+          .replaceFirst(RegExp(r'^\s*Mavae\s*:\s*', caseSensitive: false), '')
+          .trim();
+      if (said.isNotEmpty) return AiReply(text: said);
       return _chat.reply(request);
     }
     final args = plan['arguments'] as Map<String, dynamic>;

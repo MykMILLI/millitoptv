@@ -98,6 +98,33 @@ void main() {
     await controller.send('Set timer');
     expect(controller.messages.last.proposal?.tool, 'preview_sleep_timer');
   });
+  test('a chat plan is answered with the planner\'s own words, in one model call', () async {
+    var calls = 0;
+    final service = MavaeAgentService(
+      profileId: 1,
+      planSend: (_) async {
+        calls++;
+        return {
+          'mode': 'local_plan',
+          'actionsEnabled': false,
+          'plan': {
+            'kind': 'chat',
+            'message': 'Mavae: Owls can turn their heads almost all the way around!',
+            'tool': 'none',
+            'arguments': {},
+          },
+        };
+      },
+    );
+    final reply = await service.reply(
+      AiRequest(
+        profileId: '1',
+        messages: [const AiMessage(role: AiRole.user, text: 'Fun fact about owls?')],
+      ),
+    );
+    expect(reply.text, 'Owls can turn their heads almost all the way around!');
+    expect(calls, 1);
+  });
   test('planner falls back to plain answer when plan is omitted', () async {
     final service = MavaeAgentService(
       profileId: 1,
