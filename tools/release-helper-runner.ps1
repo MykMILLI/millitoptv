@@ -2,7 +2,7 @@ param([Parameter(Mandatory=$true)][string]$RequestPath)
 $ErrorActionPreference='Stop'
 $transcribing=$false
 try{
- $r=Get-Content -LiteralPath $RequestPath -Raw|ConvertFrom-Json
+ $r=Get-Content -LiteralPath $RequestPath -Raw -Encoding UTF8|ConvertFrom-Json
  Set-Location -LiteralPath $r.project
  Start-Transcript -Path $r.log -Append|Out-Null
  $transcribing=$true

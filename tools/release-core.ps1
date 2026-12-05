@@ -36,7 +36,7 @@ function Save-ReleaseJson([string]$Path,$Value){
   }
  }
 }
-function Read-ReleaseJson([string]$Path){return (Get-Content -LiteralPath $Path -Raw|ConvertFrom-Json)}
+function Read-ReleaseJson([string]$Path){return (Get-Content -LiteralPath $Path -Raw -Encoding UTF8|ConvertFrom-Json)}
 function Get-TextHash([string]$Text){
  $sha=[Security.Cryptography.SHA256]::Create()
  try{return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Text)))).Replace('-','').ToLowerInvariant()}
