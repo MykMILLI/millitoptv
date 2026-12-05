@@ -145,6 +145,29 @@ test('with her storytelling voice, parts are voiced ahead and the story waits un
   assert.equal(lesson.can_start, false);
 });
 
+test('a story asked for ahead of bedtime is written and voiced to the end, and shows how ready it is', async () => {
+  const store = new MemoryStudyStore();
+  const queued = [];
+  const voice = {
+    async prepare(segments) { queued.push(...segments.map(s => s.text)); },
+    async ready(segments) { return segments.map(s => ({ ready: s.text.startsWith('Part 1') || s.text === 'Look!', seconds: 10 })); }
+  };
+  const study = new StudyService({ store, model: fakeModel(), voice, voiceRate: 0.95, log: { warn() {} } });
+  const now = await study.run(kid, 'story.start', { prompt: 'a fox', minutes: 20 });
+  await settle();
+  const total = now.story.parts_total;
+  assert.ok(total > 3);
+  assert.ok(queued.filter(t => /^Part \d/.test(t)).length < total, 'a story told now is only prepared a little ahead');
+  queued.length = 0;
+  const later = await study.run(kid, 'story.start', { prompt: 'a bear', minutes: 20, later: true });
+  assert.equal(later.later, true);
+  await settle();
+  assert.equal(new Set(queued.filter(t => /^Part \d/.test(t))).size, total, 'every part is voiced ahead (the voice service skips repeats)');
+  const { stories } = await study.run(kid, 'story.list', { voice: true });
+  const badge = stories.find(s => s.id === later.story.id).voice;
+  assert.ok(badge.percent > 0 && badge.percent < 100 && badge.ready === false);
+});
+
 test('books are read aloud word for word from where the listener left off', async () => {
   const { study } = setup();
   const book = await study.run(mom, 'book.add_text', { title: 'Owl', text: '"Hoo," said Owl.\n\nThe night was long.', audience: 'kids' });

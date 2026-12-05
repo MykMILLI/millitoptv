@@ -249,9 +249,10 @@ export class StudyService {
     return Math.min(story.parts_total, Math.max(2, Math.ceil(behind / PART_SECONDS) + 1));
   }
 
-  /** Writes the next parts and queues their lines for her voice, in order, in the background. */
-  prepareAhead(who, story, position) {
-    const last = Math.min(story.parts_total - 1, position + this.partsAhead(story));
+  /** Writes the next parts and queues their lines for her voice, in order, in the background
+   *  (`all`: the whole story, for one asked for ahead of bedtime). */
+  prepareAhead(who, story, position, { all = false } = {}) {
+    const last = all ? story.parts_total - 1 : Math.min(story.parts_total - 1, position + this.partsAhead(story));
     const job = (async () => {
       for (let p = position; p <= last; p++) {
         const part = await this.ensurePart(who, story, p);
@@ -616,7 +617,10 @@ const ACTIONS = {
       prompt, audience, minutes, bible, material_id: null, parts_total: bible.beats.length
     };
     await this.store.addStory(story);
-    return ACTIONS['story.next'].call(this, who, { storyId: story.id, part: 0 }, story);
+    const first = await ACTIONS['story.next'].call(this, who, { storyId: story.id, part: 0 }, story);
+    // Asked for ahead of time ("get it ready for bedtime"): write and voice it all now.
+    if (args.later === true && this.voice) this.prepareAhead(who, story, 0, { all: true });
+    return { ...first, later: args.later === true };
   },
 
   /** Reads a book from the library aloud, chapter by chapter. */
@@ -707,9 +711,23 @@ const ACTIONS = {
       position: await this.store.getPosition(who.householdId, who.email, story.id) };
   },
 
-  async 'story.list'(who) {
-    const stories = await this.store.listStories(who.householdId);
-    return { stories: stories.filter(s => who.kind !== 'child' || s.audience === 'kids' || s.owner_email === who.email) };
+  async 'story.list'(who, args = {}) {
+    const stories = (await this.store.listStories(who.householdId))
+      .filter(s => who.kind !== 'child' || s.audience === 'kids' || s.owner_email === who.email);
+    if (args.voice !== true || !this.voice?.ready) return { stories };
+    // How ready her voice is for the most recent stories: 'Ready to play' or a percentage.
+    const recent = stories.filter(s => s.kind !== 'book').slice(0, 12);
+    const states = await Promise.all(recent.map(async s => {
+      const parts = await this.store.listParts(s.id);
+      const lines = parts.flatMap(p => p.segments);
+      const ready = lines.length ? await this.voice.ready(lines) : [];
+      if (!ready) return null;
+      const voiced = ready.filter(r => r?.ready).length;
+      const percent = Math.floor(100 * (lines.length ? voiced / lines.length : 0) * (parts.length / Math.max(1, s.parts_total)));
+      return [s.id, { percent, ready: percent >= 100 }];
+    }));
+    const voice = Object.fromEntries(states.filter(Boolean));
+    return { stories: stories.map(s => (voice[s.id] ? { ...s, voice: voice[s.id] } : s)) };
   },
 
   /** Lines read aloud outside a story (a lesson): voice them ahead, then check they're ready. */
