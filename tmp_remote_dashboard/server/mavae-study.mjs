@@ -769,7 +769,9 @@ export const CLASS_LINES = [
   'Time for your exit ticket. Answer these on your own, then hand it in.',
   'Yes? Go ahead, I\'m listening.',
   'Take your time. Tell me your answer when you\'re ready.',
-  'Alright, let\'s keep going.'
+  'Alright, let\'s keep going.',
+  'Good question. Let me think about that.',
+  'Let me take a look at your work.'
 ];
 
 export function classGreeting({ who, lesson, slides, schedule, slot, now, resumed, attendance }) {
