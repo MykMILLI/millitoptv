@@ -8,6 +8,7 @@
 // callers; each call here is one piece. JSON replies use Ollama's structured
 // output and are checked against the schema; a bad reply is retried once.
 import { KEEP_ALIVE, NUM_CTX } from './ai-provider.mjs';
+import { modelCall } from './model-priority.mjs';
 
 export class ModelError extends Error {
   constructor(message) { super(message); this.status = 502; }
@@ -52,10 +53,11 @@ export function createStudyModel({
     if (!baseUrl) throw new ModelError('Mavae\'s model is not set up on this server (MILLITOP_AI_OLLAMA_URL).');
     const base = new URL(baseUrl);
     if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) throw new ModelError('Invalid local AI URL');
-    const response = await fetchImpl(new URL('/api/chat', base).href, {
+    // Background writing (lesson plans, stories ahead) gives way to people talking to Mavae.
+    const response = await modelCall(signal => fetchImpl(new URL('/api/chat', base).href, {
       method: 'POST',
       redirect: 'error',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model, stream: false, think: false, keep_alive: KEEP_ALIVE,
@@ -68,12 +70,14 @@ export function createStudyModel({
           temperature
         }
       })
-    });
-    if (!response.ok) {
-      await response.body?.cancel?.();
-      throw new ModelError('Mavae\'s model did not answer.');
-    }
-    const body = await response.json();
+    }).then(async response => {
+      if (!response.ok) {
+        await response.body?.cancel?.();
+        throw new ModelError('Mavae\'s model did not answer.');
+      }
+      return response.json();
+    }));
+    const body = response;
     const content = clean(body?.message?.content);
     // Ran out of room mid-answer: for JSON that means it can't be read at all.
     if (format && body?.done_reason === 'length') throw new TruncatedError(content.length);

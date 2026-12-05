@@ -22,6 +22,7 @@ import {
   planFrame, planUnit, subjectOf, unitsOfSpans, writeLessonPlan
 } from './mavae-curriculum.mjs';
 import { OhioStandards } from './ohio-standards.mjs';
+import { inBackground } from './model-priority.mjs';
 
 export class StudyError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -289,7 +290,8 @@ export class StudyService {
   queueBuild(courseId, householdId) {
     if (!this.buildQueue.some(j => j.courseId === courseId)) this.buildQueue.push({ courseId, householdId });
     if (!this.building) {
-      this.building = (async () => {
+      // Background work: it waits whenever someone is talking to Mavae.
+      this.building = inBackground(async () => {
         while (this.buildQueue.length) {
           const job = this.buildQueue.shift();
           try { await this.build(job); } catch (error) {
@@ -297,7 +299,7 @@ export class StudyService {
             await this.markBuild(job, { state: 'failed', error: String(error?.message ?? error).slice(0, 300) }).catch(() => {});
           }
         }
-      })().finally(() => { this.building = null; });
+      }).finally(() => { this.building = null; });
     }
     return this.building;
   }
@@ -450,7 +452,7 @@ export class StudyService {
 
   /** Starts writing a lesson's plan now (ahead of the background queue) and says to check back. */
   preparing(course, lesson) {
-    this.ensurePlan(course, lesson).catch(error => this.log.warn?.(`Lesson plan failed (${lesson.id}): ${error?.message ?? error}`));
+    inBackground(() => this.ensurePlan(course, lesson)).catch(error => this.log.warn?.(`Lesson plan failed (${lesson.id}): ${error?.message ?? error}`));
     return { preparing: true, retry_after: 15, lesson: { id: lesson.id, position: lesson.position, title: lesson.title },
       message: 'Mavae is writing this lesson plan first (standards, activities, assessment). It takes a minute or two.' };
   }
@@ -503,12 +505,12 @@ export class StudyService {
    *  (`all`: the whole story, for one asked for ahead of bedtime). */
   prepareAhead(who, story, position, { all = false } = {}) {
     const last = all ? story.parts_total - 1 : Math.min(story.parts_total - 1, position + this.partsAhead(story));
-    const job = (async () => {
+    const job = inBackground(async () => {
       for (let p = position; p <= last; p++) {
         const part = await this.ensurePart(who, story, p);
         await this.voice?.prepare?.(part.segments);
       }
-    })();
+    });
     job.catch(error => this.log.warn?.(`Story preparation stopped: ${error?.message ?? error}`));
     return job;
   }
@@ -612,7 +614,7 @@ export class StudyService {
   /** Writes the next part in the background so "keep going" is instant. */
   prefetch(who, story, position) {
     if (position >= story.parts_total) return;
-    this.ensurePart(who, story, position).catch(error => this.log.warn?.(`Story part prefetch failed: ${error?.message ?? error}`));
+    inBackground(() => this.ensurePart(who, story, position)).catch(error => this.log.warn?.(`Story part prefetch failed: ${error?.message ?? error}`));
   }
 
   storyDto(story) {

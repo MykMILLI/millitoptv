@@ -148,6 +148,12 @@ function cleanList(value, limit = 12) {
   return Array.isArray(value) ? value.filter(v => typeof v === 'string' && v.trim()).map(v => v.trim().slice(0, 60)).slice(0, limit) : [];
 }
 
+// Home Hub sends the house's own weather (from its Weather page) with every chat. Searching the
+// web for "the weather" instead is slower and finds somewhere else's forecast.
+const WEATHER_TALK = /\b(weather|forecast|temperature|degrees|rain|raining|snow|snowing|sunny|cloudy|windy|cold|hot|umbrella|jacket|coat)\b/i;
+export function answeredAtHome(message, home) {
+  return WEATHER_TALK.test(String(message ?? '')) && (home?.today ?? []).some(t => /^Weather now in /.test(t));
+}
 export function homeContext(raw) {
   const home = raw && typeof raw === 'object' ? raw : {};
   return {
@@ -288,7 +294,7 @@ async function askModel(message, history, member, home, lessons = '', {
   ];
   let sources = [];
   // Obviously about "now" (news, weather, scores...): look it up first.
-  if (canSearch && wantsSearch(message)) {
+  if (canSearch && wantsSearch(message) && !answeredAtHome(message, home)) {
     const results = await lookUp(message);
     if (results.length) {
       sources = sourcesFrom(results);
@@ -403,7 +409,7 @@ export async function* streamModel(message, history, member, home, lessons = '',
     { role: 'user', content: message },
   ];
   let sources = [];
-  if (canSearch && wantsSearch(message)) {
+  if (canSearch && wantsSearch(message) && !answeredAtHome(message, home)) {
     let results = [];
     try { results = await search(message); } catch { results = []; }
     if (results.length) {

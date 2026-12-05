@@ -2,6 +2,7 @@ import { registerMavaeStudyRoutes } from './mavae-study-routes.mjs';
 import { PgStudyStore, StudyService } from './mavae-study.mjs';
 import { createStudyModel } from './mavae-study-model.mjs';
 import { searchEnabled as studySearchEnabled, webSearch as studyWebSearch } from './mavae-search.mjs';
+import { interactiveRequests } from './model-priority.mjs';
 import { registerWatchPartyRoutes } from './watch-party-routes.mjs';
 import {registerProfileSyncRoutes} from './profile-sync-routes.mjs';
 import {TmdbDiscovery,registerTmdbDiscoveryRoutes} from './tmdb-discovery.mjs';
@@ -117,6 +118,13 @@ app.use(['/api/hub/mavae/study', '/api/device/mavae/study', '/api/drive/mavae/st
 // Long messages to Mavae (up to 12,000 characters plus the conversation).
 app.use(['/api/hub/mavae', '/api/device/ai'], express.json({ limit: '256kb' }));
 app.use(express.json({ limit: '32kb' }));
+// Chat with Mavae comes first on the AI server: background writing (lesson plans, stories ahead)
+// pauses while any of these is being answered (model-priority.mjs).
+const MAVAE_CHAT_PATHS = new Set([
+  '/api/hub/mavae', '/api/hub/mavae/stream', '/api/hub/mavae/drive', '/api/hub/mavae/teach',
+  '/api/device/ai/chat', '/api/device/ai/sports', '/api/device/mavae/drive', '/api/device/mavae/teach'
+]);
+app.use((req, res, next) => (req.method === 'POST' && MAVAE_CHAT_PATHS.has(req.path) ? interactiveRequests(req, res, next) : next()));
 
 app.use('/api', (req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
