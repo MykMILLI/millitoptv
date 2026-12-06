@@ -1776,4 +1776,4 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
 }
 
 // For Home Hub's TV pop-up (hub-tv-routes.mjs).
-export { configPrefix, loadChannelsForSource, parseSources };
+export { configPrefix, fetchJson, fetchText, loadChannelsForSource, normalizeUrl, parseM3uChannels, parseSources };
