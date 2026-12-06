@@ -58,6 +58,8 @@ $added = @(
   'server/mavae-study.mjs', 'server/mavae-study-routes.mjs', 'server/mavae-study-model.mjs', 'server/mavae-study.test.mjs',
   'server/mavae-books.mjs', 'server/mavae-books.test.mjs', 'server/mavae-stories.mjs', 'server/mavae-stories.test.mjs',
   'server/mavae-teacher.mjs', 'server/mavae-teacher.test.mjs', 'server/mavae-study-schema.sql', 'server/verify-mavae-study-schema.mjs',
+  # Coach Mavae (Home Hub Fitness page).
+  'server/mavae-coach.mjs', 'server/mavae-coach.test.mjs',
   # Standards-aligned classes (Ohio K-12 / HLC college / professional) and the verified Ohio standards catalog.
   'server/mavae-curriculum.mjs', 'server/mavae-curriculum.test.mjs', 'server/ohio-standards.mjs',
   'server/model-priority.mjs', 'server/model-priority.test.mjs', 'server/app-access.mjs', 'server/app-access.test.mjs', 'server/drive-calendar-routes.mjs', 'server/drive-calendar-routes.test.mjs', 'web/AppAccessPanel.jsx',

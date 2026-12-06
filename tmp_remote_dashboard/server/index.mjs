@@ -1,4 +1,5 @@
 import { readDriveKey, registerMavaeStudyRoutes } from './mavae-study-routes.mjs';
+import { registerMavaeCoachRoutes } from './mavae-coach.mjs';
 import { PgStudyStore, StudyService } from './mavae-study.mjs';
 import { createStudyModel } from './mavae-study-model.mjs';
 import { searchEnabled as studySearchEnabled, webSearch as studyWebSearch } from './mavae-search.mjs';
@@ -440,6 +441,8 @@ registerMavaeStudyRoutes(app, {
   study: mavaeStudy,
   access: appAccess
 });
+// Coach Mavae: trainer and nutrition coach for the Home Hub Fitness page.
+registerMavaeCoachRoutes(app, { limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey, model: createStudyModel() });
 // Courses whose lessons or lesson plans were still being written carry on after a restart.
 setTimeout(() => mavaeStudy.resumeBuilds().catch(error => console.warn(`Course builds not resumed: ${error?.message ?? error}`)), 15000).unref?.();
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
