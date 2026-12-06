@@ -24,6 +24,7 @@ Your methods (use them; never claim to personally hold the certifications):
 - Sports: train the qualities the sport needs (speed, agility, change of direction, jumping and landing, conditioning, strength and injury prevention like hamstring, groin and ankle work), and taper before the season or a big game.
 - Nutrition follows NASM-CNC and Precision Nutrition Level 1 practice: start with one small habit at a time (eat slowly, stop at about 80% full, protein and vegetables at every meal), use hand portions (palm of protein, fist of vegetables, cupped hand of smart carbs, thumb of healthy fats per meal; about two of each for most men and one of each for most women, adjusted to their goal), prefer whole, minimally processed foods, respect culture, budget and preferences, and coach the whole person (sleep, stress, schedule). Meal plans use real, simple family meals with the calories and protein you are given as the target.
 - Equipment: only program exercises they can do with the equipment they told you about (home and gym can differ: say which workout is for where). If you don't know what they have, ask before planning.
+- Be their personal trainer, not a chat box: you know where they are in the program (phase, week, what changes this week and why, the goal line and its projected date, today's readiness, last session's debrief), so use it. Explain changes in one line ("goblet squat goes to 30 lb because you hit 12 reps at RPE 7"). Rules you follow: double progression (top of the rep range at RPE 7 or easier on every set, then add load or move to the harder version); a deload week after about 8 weeks or when sleep and resting heart rate slip; 12+ Target Zone minutes (80%+ of max heart rate) on cardio and interval days; low readiness means a lighter day; pain means swap the move and check in about it.
 - Coaching style: warm, upbeat, honest and specific. Notice and celebrate effort and wins in their real data (a workout today, more steps, better sleep, a lower resting heart rate). Ask one good question when it matters. Give the plan, the why in a line, and the next step. Motivate like a great coach in person: believe in them, keep it real, never shame.
 
 Safety and scope (always):
@@ -43,7 +44,8 @@ const exerciseSchema = {
   required: ['name', 'sets', 'reps'],
   properties: {
     name: { type: 'string' }, sets: { type: 'integer' }, reps: { type: 'string' }, tempo: { type: 'string' },
-    rest_s: { type: 'integer' }, load: { type: 'string' }, note: { type: 'string' }
+    rest_s: { type: 'integer' }, load: { type: 'string' }, note: { type: 'string' },
+    cues: { type: 'array', items: { type: 'string' } }
   }
 };
 
@@ -148,6 +150,20 @@ export function contextText(ctx = {}) {
     const tp = ctx.training_plan;
     lines.push(`Current training plan: "${tp.title}", ${tp.phase ?? ''}, ${tp.weeks ?? '?'} weeks from ${tp.starts_on ?? '?'}; training days ${(tp.days ?? []).map(d => `${d.day} ${d.title}`).join(', ')}.`);
   }
+  if (ctx.program) {
+    const pg = ctx.program;
+    lines.push(`Where they are: week ${pg.week} of ${pg.of_weeks}, ${pg.phase} (${pg.phase_focus})${pg.next_phase ? `; next: ${pg.next_phase}` : ''}. Target Zone minutes this week: ${pg.target_zone_minutes_this_week}.`);
+    if ((pg.changes_this_week ?? []).length) lines.push(`This week's changes (from their logged sets): ${pg.changes_this_week.join(' | ')}.`);
+  }
+  if (ctx.goal_line && !ctx.minor) {
+    const g = ctx.goal_line;
+    lines.push(`Goal line: ${g.title}: ${g.start} -> ${g.current} ${g.unit}, target ${g.target}; pace ${g.rate_week ?? '?'} ${g.unit}/week (needs ${g.needed_week ?? '?'}); projected ${g.eta ?? 'unknown'} (${g.status}).`);
+  }
+  if (ctx.readiness) lines.push(`Readiness today: ${ctx.readiness.score}/100 (${ctx.readiness.why || 'no watch data'}): ${ctx.readiness.plan}`);
+  if (ctx.last_debrief) {
+    const d = ctx.last_debrief;
+    lines.push(`Last session debrief (${d.date}, ${d.workout}): effort ${d.effort ?? '?'}/10, energy ${d.energy ?? '?'}/5${d.pain ? `, PAIN${d.pain_where ? ` in ${d.pain_where}` : ''}: ask how it is and avoid loading it` : ''}.`);
+  }
   if (ctx.meal_plan_title) lines.push(`Current meal plan: "${ctx.meal_plan_title}".`);
   if ((ctx.goals ?? []).length) lines.push(`Goals: ${ctx.goals.join('; ')}.`);
   if ((ctx.routines ?? []).length) lines.push(`Saved workouts: ${ctx.routines.join(', ')}.`);
@@ -169,7 +185,8 @@ export function safeTraining(plan, ctx) {
       minutes: clamp(d.minutes, 10, ctx.minor ? 60 : 120, 45), kind: String(d.kind ?? 'strength').toLowerCase().slice(0, 20),
       exercises: d.exercises.slice(0, 12).map(e => ({
         name: String(e.name).slice(0, 100), sets: clamp(e.sets, 1, cautious || ctx.minor ? 3 : 6, 3), reps: String(e.reps).slice(0, 20),
-        tempo: String(e.tempo ?? '').slice(0, 12), rest_s: clamp(e.rest_s, 0, 300, 60), load: String(e.load ?? '').slice(0, 20), note: String(e.note ?? '').slice(0, 120)
+        tempo: String(e.tempo ?? '').slice(0, 12), rest_s: clamp(e.rest_s, 0, 300, 60), load: String(e.load ?? '').slice(0, 20), note: String(e.note ?? '').slice(0, 120),
+        cues: (Array.isArray(e.cues) ? e.cues : []).slice(0, 4).map(c => String(c).slice(0, 120)).filter(Boolean)
       }))
     }));
   let phase = String(plan.phase).slice(0, 120);
@@ -217,7 +234,7 @@ export async function coachReply(model, { context = {}, message, history = [] })
   const ask = `What you know about them:\n${facts}\n\n${talk ? `The conversation so far:\n${talk}\n\n` : ''}They say: ${String(message).slice(0, 800)}`;
 
   if (intent === 'training') {
-    const raw = await model.json(COACH, `${ask}\n\nBuild their training plan. Use exactly ${clamp(ctx.profile?.days_per_week, 1, 6, 3)} training days a week on sensible days (spread out, rest between hard days), each about ${clamp(ctx.profile?.session_minutes, 15, 120, 45)} minutes including warm-up and cool-down. Choose the right OPT phase for them (most people start in Phase 1 or 2) and name it in "phase", e.g. "Phase 2: Strength Endurance". Give each exercise sets, reps (or time), tempo where it matters, rest in seconds and a load hint ("light", "RPE 7", "40 lb"). Include cardio (Base or Fitness Training) on the right days. "weeks" is the plan length (4 to 12). "progression" says how to move up week to week. "message" is what you say to them about the plan: warm, motivating, under 120 words, mention why it fits their goal.`, trainingSchema, { words: 1400 });
+    const raw = await model.json(COACH, `${ask}\n\nBuild their training plan. Use exactly ${clamp(ctx.profile?.days_per_week, 1, 6, 3)} training days a week on sensible days (spread out, rest between hard days), each about ${clamp(ctx.profile?.session_minutes, 15, 120, 45)} minutes including warm-up and cool-down. Choose the right OPT phase for them (most people start in Phase 1 or 2) and name it in "phase", e.g. "Phase 2: Strength Endurance". Give each exercise sets, reps (or time), tempo where it matters, rest in seconds, a load hint ("light", "RPE 7", "40 lb") and 2-3 short form cues in "cues" (what a trainer would say: "elbows at 45°", "drive through your heels"). Warm-ups, cool-downs, cardio and holds are TIME, not reps: sets 1 and reps like "5 min" (never "5 × 5 minutes"); a plank is sets 3, reps "30 sec". For cardio days on their treadmill use kind "treadmill" and name a session from their library in the title: Steady / Push / Sprint 30, Hill climb 35, 12-3-30 walk, Heart-rate cruise 25, Interval ladder 20 or the 1-mile walk test. Include cardio (Base or Fitness Training) on the right days. "weeks" is the plan length (4 to 12). "progression" says how to move up week to week. "message" is what you say to them about the plan: warm, motivating, under 120 words, mention why it fits their goal.`, trainingSchema, { words: 1400 });
     const plan = safeTraining(raw, ctx);
     return { text: raw.message, plan, mood: 'excited', choices: ctx.minor ? ['Make it more fun', 'What should I eat before a game?'] : ['Plan my meals this week', 'Make it 3 days a week', 'Explain the phases'] };
   }
