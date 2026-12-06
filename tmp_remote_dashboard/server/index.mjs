@@ -446,7 +446,7 @@ registerMavaeStudyRoutes(app, {
   access: appAccess
 });
 // Coach Mavae: trainer and nutrition coach for the Home Hub Fitness page.
-registerMavaeCoachRoutes(app, { limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey, model: createStudyModel() });
+registerMavaeCoachRoutes(app, { limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey, model: createStudyModel({ timeoutMs: 300000 }) });
 // Mavae reads food ("2 eggs and toast", or a meal photo with MAVAE_VISION_MODEL) for Fitness food logging.
 registerMavaeFoodRoutes(app, { limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey, model: createStudyModel(), vision: createVisionModel() });
 // Courses whose lessons or lesson plans were still being written carry on after a restart.
