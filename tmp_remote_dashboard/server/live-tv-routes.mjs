@@ -115,6 +115,7 @@ function parseM3uChannels(text) {
       id: tvgId || `name:${title.toLowerCase()}`,
       title,
       group,
+      logo: pendingAttrs['tvg-logo']?.trim() || '',
       streamUrl: parsed.toString()
     });
     pendingTitle = null;
@@ -191,6 +192,7 @@ async function loadChannelsForSource(source) {
         id: streamId,
         title,
         group: String(item.category_name ?? '').trim() || categoryById[categoryId] || '',
+        logo: String(item.stream_icon ?? '').trim(),
         streamUrl: stream.toString()
       });
     }
@@ -1772,3 +1774,6 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
     }
   });
 }
+
+// For Home Hub's TV pop-up (hub-tv-routes.mjs).
+export { configPrefix, loadChannelsForSource, parseSources };

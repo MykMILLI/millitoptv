@@ -39,4 +39,5 @@ for port in $(docker ps --format '{{.Names}} {{.Ports}}' | grep -i wger | grep -
 done
 '@
 $remote = $remote -replace "`r", ''
-$remote | ssh $ServerAlias 'bash -s'
+$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($remote))
+ssh $ServerAlias "echo $b64 | base64 -d | bash"

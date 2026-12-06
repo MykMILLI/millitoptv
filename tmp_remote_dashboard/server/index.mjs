@@ -1,5 +1,7 @@
 import { readDriveKey, registerMavaeStudyRoutes } from './mavae-study-routes.mjs';
 import { registerMavaeCoachRoutes } from './mavae-coach.mjs';
+import { createVisionModel, registerMavaeFoodRoutes } from './mavae-food.mjs';
+import { registerHubTvRoutes } from './hub-tv-routes.mjs';
 import { PgStudyStore, StudyService } from './mavae-study.mjs';
 import { createStudyModel } from './mavae-study-model.mjs';
 import { searchEnabled as studySearchEnabled, webSearch as studyWebSearch } from './mavae-search.mjs';
@@ -117,6 +119,8 @@ app.use('/api/device/telemetry', express.json({ limit: '1mb' }));
 // Voice profiles carry a few short recordings.
 app.use('/api/hub/ears/enroll', express.json({ limit: '6mb' }));
 // Mavae's study and story requests carry pasted text and whole assignments.
+// Meal photos for Coach Mavae (Home Hub shrinks them first; this is the ceiling).
+app.use('/api/hub/mavae/food', express.json({ limit: '8mb' }));
 app.use(['/api/hub/mavae/study', '/api/device/mavae/study', '/api/drive/mavae/study'], express.json({ limit: '8mb' }));
 // Long messages to Mavae (up to 12,000 characters plus the conversation).
 app.use(['/api/hub/mavae', '/api/device/ai'], express.json({ limit: '256kb' }));
@@ -443,6 +447,8 @@ registerMavaeStudyRoutes(app, {
 });
 // Coach Mavae: trainer and nutrition coach for the Home Hub Fitness page.
 registerMavaeCoachRoutes(app, { limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey, model: createStudyModel() });
+// Mavae reads food ("2 eggs and toast", or a meal photo with MAVAE_VISION_MODEL) for Fitness food logging.
+registerMavaeFoodRoutes(app, { limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey, model: createStudyModel(), vision: createVisionModel() });
 // Courses whose lessons or lesson plans were still being written carry on after a restart.
 setTimeout(() => mavaeStudy.resumeBuilds().catch(error => console.warn(`Course builds not resumed: ${error?.message ?? error}`)), 15000).unref?.();
 app.use('/join', express.static(resolve('server/account-web'), { index: 'index.html', dotfiles: 'deny', maxAge: 0, setHeaders: noEdgeCache }));
@@ -452,6 +458,8 @@ const mavaeJournal = registerMavaeJournalRoutes(app, {
 });
 // Every "now playing / stopped" report from a TV also goes into Mavae's journal.
 app.post('/api/device/live-tv/playback', mavaeJournal.watchPlayback);
+// Home Hub's TV pop-up: the household's Live TV channels (stream addresses only go to the Hub server).
+registerHubTvRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey, householdFor: query => mavaeLessonStore.householdFor(query) });
 registerLiveTvRoutes(
   app,
   pool,

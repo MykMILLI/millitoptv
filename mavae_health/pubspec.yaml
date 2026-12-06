@@ -1,7 +1,7 @@
 name: mavae_health
-description: Sends Galaxy Watch / Samsung Health data (through Health Connect) to the family's Home Hub Fitness page.
+description: Mavae on Android - the family assistant on your phone (and Galaxy Watch health sync for Home Hub Fitness).
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.2.0+3
 
 environment:
   sdk: ^3.9.2
@@ -13,6 +13,8 @@ dependencies:
   workmanager: ^0.10.0
   http: ^1.2.2
   shared_preferences: ^2.3.0
+  webview_flutter: ^4.10.0
+  webview_flutter_android: ^4.3.0
 
 dev_dependencies:
   flutter_test:
