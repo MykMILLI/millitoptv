@@ -2,6 +2,7 @@ import { readDriveKey, registerMavaeStudyRoutes } from './mavae-study-routes.mjs
 import { registerMavaeCoachRoutes } from './mavae-coach.mjs';
 import { createVisionModel, registerMavaeFoodRoutes } from './mavae-food.mjs';
 import { registerHubTvRoutes } from './hub-tv-routes.mjs';
+import { registerHubSportsRoutes } from './hub-tv-routes-sports.mjs';
 import { PgStudyStore, StudyService } from './mavae-study.mjs';
 import { createStudyModel } from './mavae-study-model.mjs';
 import { searchEnabled as studySearchEnabled, webSearch as studyWebSearch } from './mavae-search.mjs';
@@ -460,6 +461,8 @@ const mavaeJournal = registerMavaeJournalRoutes(app, {
 app.post('/api/device/live-tv/playback', mavaeJournal.watchPlayback);
 // Home Hub's TV pop-up: the household's Live TV channels (stream addresses only go to the Hub server).
 registerHubTvRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey, householdFor: query => mavaeLessonStore.householdFor(query) });
+// Game Day scores for the TV home screen and Live TV's sports schedule (the teams followed in Home Hub Fitness).
+registerHubSportsRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeKey, hubUrl: process.env.HOMEHUB_PUBLIC_URL ?? 'https://hub.millitop.net' });
 registerLiveTvRoutes(
   app,
   pool,

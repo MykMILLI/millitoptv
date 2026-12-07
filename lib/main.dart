@@ -1,5 +1,8 @@
 import 'features/millitop_ai/mavae_host.dart';
-import 'screens/watch_party_panel.dart';
+import 'screens/watch_party_panel.dart';
+import 'screens/sports_schedule_screen.dart';
+import 'widgets/sports_scoreboards.dart';
+import 'services/sports_service.dart';
 import 'screens/overnight_window_guard.dart';
 import 'services/sleep_mode.dart';
 import 'services/web_proxy.dart';
@@ -2208,6 +2211,15 @@ class _LauncherState extends State<Launcher>
       ),
     );
 
+    // Game Day: scoreboards for the teams this person follows in Home Hub.
+    final sportsStrip = SportsScoreboardStrip(
+      key: ValueKey('home-sports-${widget.profileId}'),
+      profileId: widget.profileId,
+      compact: compact,
+      onWatch: _watchSportsGame,
+      onOpenSchedule: () => unawaited(_openSportsSchedule()),
+    );
+
     if (AndroidTvPlatform.instance.isTv) {
       return ExcludeFocus(
         excluding: serviceLocked,
@@ -2215,6 +2227,7 @@ class _LauncherState extends State<Launcher>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             searchHero,
+            sportsStrip,
             HomeAppTiles(profileId: widget.profileId),
             const SizedBox(height: 12),
             ExpansionTile(
@@ -2251,6 +2264,7 @@ class _LauncherState extends State<Launcher>
         ),
         SizedBox(height: compact ? 20 : 30),
         searchHero,
+        sportsStrip,
         HomeAppTiles(
           profileId: widget.profileId,
           afterContinue: mavae == null
@@ -2278,6 +2292,23 @@ class _LauncherState extends State<Launcher>
         ],
       ],
     );
+  }
+
+  void _watchSportsGame(SportsGame game) {
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => LiveTvScreen(profileId: widget.profileId, sportsGame: game),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openSportsSchedule() async {
+    final game = await Navigator.of(context).push<SportsGame>(
+      MaterialPageRoute<SportsGame>(builder: (_) => SportsScheduleScreen(profileId: widget.profileId)),
+    );
+    if (game != null && mounted) _watchSportsGame(game);
   }
 
   Widget _buildMusicMiniPlayerOverlay() {

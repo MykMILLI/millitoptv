@@ -75,6 +75,7 @@ class DeviceConnection {
     if (!const {
       '/api/device/ai/chat',
       '/api/device/ai/sports',
+      '/api/device/sports',
       '/api/device/mavae/lessons',
       '/api/device/mavae/teach',
       '/api/device/mavae/drive',

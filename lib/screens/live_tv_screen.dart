@@ -35,6 +35,8 @@ import '../theme/millitop_visual_theme.dart';
 import '../widgets/live_tv_osd.dart';
 import '../widgets/redesign/live_tv_browse.dart';
 import 'sleep_mode_panel.dart';
+import 'sports_schedule_screen.dart';
+import '../services/sports_service.dart';
 
 enum _ChannelFilterMode { all, us, favorites, recent }
 
@@ -59,6 +61,9 @@ class LiveTvScreen extends StatefulWidget {
   // From a link (e.g. Mavae's "your morning channel"): if the channel is gone,
   // just open the last channel instead of showing an error.
   final bool initialChannelOptional;
+  // From the home screen's Game Day scoreboards: find this game's channel once
+  // the channels load and offer the matches.
+  final SportsGame? sportsGame;
   const LiveTvScreen({
     super.key,
     required this.profileId,
@@ -66,6 +71,7 @@ class LiveTvScreen extends StatefulWidget {
     this.initialChannelId,
     this.openGuideOnStart = false,
     this.initialChannelOptional = false,
+    this.sportsGame,
   });
 
   @override
@@ -553,6 +559,56 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       channel.tvgId?.trim().isNotEmpty == true
       ? 'tvg:${channel.tvgId!.trim()}'
       : 'name:${channel.title.toLowerCase()}';
+
+  bool _sportsGameHandled = false;
+
+  /// Sports schedule button: pick a game, then its channel.
+  Future<void> _openSportsSchedule() async {
+    final game = await Navigator.of(context).push<SportsGame>(
+      MaterialPageRoute<SportsGame>(builder: (_) => SportsScheduleScreen(profileId: widget.profileId)),
+    );
+    if (game == null || !mounted) return;
+    final channel = await _channelForGame(game, autoOpenSingle: true);
+    if (channel != null && mounted) await _open(channel);
+  }
+
+  /// The channels carrying [game] (Cleveland, OH stations for over-the-air
+  /// networks). One match opens directly when [autoOpenSingle]; several are
+  /// listed so you can pick and come back to switch.
+  Future<LiveTvChannel?> _channelForGame(SportsGame game, {required bool autoOpenSingle}) async {
+    final matches = matchBroadcasts(channels, game.tv);
+    final title = game.teams.map((t) => t.abbr.isNotEmpty ? t.abbr : t.name).join(' at ');
+    if (matches.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(game.tv.isEmpty
+            ? '$title: no channel is listed for this game yet.'
+            : '$title is on ${game.tv.join(', ')}, which isn\'t in your channel list.')));
+      }
+      return null;
+    }
+    if (matches.length == 1 && autoOpenSingle) return matches.first.channel;
+    if (!mounted) return null;
+    return showDialog<LiveTvChannel>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Watch $title'),
+        content: SizedBox(
+          width: 480,
+          child: ListView(shrinkWrap: true, children: [
+            for (var i = 0; i < matches.length; i++)
+              ListTile(
+                autofocus: i == 0,
+                leading: const Icon(Icons.live_tv),
+                title: Text(matches[i].channel.title),
+                subtitle: Text([matches[i].network, if (matches[i].channel.sourceName != null) matches[i].channel.sourceName!].join(' · ')),
+                onTap: () => Navigator.of(context).pop(matches[i].channel),
+              ),
+          ]),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel'))],
+      ),
+    );
+  }
 
   String _channelKey(LiveTvChannel channel) {
     final sourceId = channel.sourceId ?? source?.id ?? 'unknown';
@@ -1662,6 +1718,12 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             'This saved channel is no longer available from its source.',
           );
         }
+      }
+      final game = widget.sportsGame;
+      if (game != null && !_sportsGameHandled) {
+        _sportsGameHandled = true;
+        final picked = await _channelForGame(game, autoOpenSingle: false);
+        if (picked != null) toOpen = picked;
       }
       toOpen ??= history.isNotEmpty ? _channelByKey(history.first) : null;
       toOpen ??= visibleChannels.isNotEmpty ? visibleChannels.first : null;
@@ -4058,6 +4120,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                 : _loadChannels,
                             child: const Text('Reload'),
                           ),
+                        IconButton(
+                          tooltip: 'Sports schedule',
+                          onPressed: loading || opening ? null : () => unawaited(_openSportsSchedule()),
+                          icon: const Icon(Icons.sports_score),
+                        ),
                         IconButton(
                           tooltip: 'Guide',
                           onPressed:
