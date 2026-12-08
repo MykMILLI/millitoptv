@@ -55,14 +55,15 @@ class SportsFollowItem {
 
 class SportsLeague {
   final String key, label, emoji;
-  final bool women;
-  const SportsLeague(this.key, this.label, this.emoji, this.women);
+  final bool women, players;   // players: tennis, where you follow people instead of teams
+  const SportsLeague(this.key, this.label, this.emoji, this.women, [this.players = false]);
 }
 
 class SportsPick {
   final String id, name, abbr, logo;
   final bool following;
-  const SportsPick(this.id, this.name, this.abbr, this.logo, this.following);
+  final String rank;   // tennis players: their ranking
+  const SportsPick(this.id, this.name, this.abbr, this.logo, this.following, [this.rank = '']);
 }
 
 class SportsBoard {
@@ -106,12 +107,12 @@ class SportsService {
 
   Future<List<SportsLeague>> leagues(int profileId) async {
     final r = await _post(profileId, {'action': 'leagues'});
-    return [for (final l in (r['leagues'] as List? ?? const [])) if (l is Map) SportsLeague('${l['key']}', '${l['label']}', '${l['emoji'] ?? ''}', l['women'] == true)];
+    return [for (final l in (r['leagues'] as List? ?? const [])) if (l is Map) SportsLeague('${l['key']}', '${l['label']}', '${l['emoji'] ?? ''}', l['women'] == true, l['players'] == true)];
   }
 
   Future<List<SportsPick>> teams(int profileId, String league, {String query = ''}) async {
     final r = await _post(profileId, {'action': 'teams', 'league': league, if (query.isNotEmpty) 'q': query});
-    return [for (final t in (r['teams'] as List? ?? const [])) if (t is Map) SportsPick('${t['id']}', '${t['name']}', '${t['abbr'] ?? ''}', '${t['logo'] ?? ''}', t['following'] == true)];
+    return [for (final t in (r['teams'] as List? ?? const [])) if (t is Map) SportsPick('${t['id']}', '${t['name']}', '${t['abbr'] ?? ''}', '${t['logo'] ?? ''}', t['following'] == true, '${t['rank'] ?? ''}')];
   }
 
   Future<void> follow(int profileId, String league, SportsPick team, bool follow) => _post(profileId, {

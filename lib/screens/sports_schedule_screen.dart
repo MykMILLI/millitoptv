@@ -63,7 +63,7 @@ class _SportsScheduleScreenState extends State<SportsScheduleScreen> {
       body = ListView(
         padding: const EdgeInsets.all(24),
         children: [
-          if (b.follows.isEmpty) const Text('You aren\'t following any teams yet. Choose "My teams" to pick some.'),
+          if (b.follows.isEmpty) const Text('You aren\'t following any teams or players yet. Choose "My teams" to pick some.'),
           if (b.follows.isNotEmpty && b.games.isEmpty) const Text('No games today for your teams.'),
           for (final (title, games) in groups) ...[
             Padding(padding: const EdgeInsets.only(top: 8, bottom: 12), child: Text(title, style: Theme.of(context).textTheme.titleLarge)),
@@ -136,7 +136,7 @@ class _TeamPickerState extends State<_TeamPicker> {
     if (l == null) return;
     await SportsService.instance.follow(widget.profileId, l.key, t, !t.following);
     if (mounted) {
-      setState(() => teams = [for (final x in teams ?? const <SportsPick>[]) x.id == t.id ? SportsPick(x.id, x.name, x.abbr, x.logo, !x.following) : x]);
+      setState(() => teams = [for (final x in teams ?? const <SportsPick>[]) x.id == t.id ? SportsPick(x.id, x.name, x.abbr, x.logo, !x.following, x.rank) : x]);
     }
   }
 
@@ -154,7 +154,7 @@ class _TeamPickerState extends State<_TeamPicker> {
                 ListTile(
                   leading: Text(x.emoji, style: const TextStyle(fontSize: 22)),
                   title: Text(x.label),
-                  subtitle: x.women ? const Text('Women\'s') : null,
+                  subtitle: x.women || x.players ? Text([if (x.women) 'Women\'s', if (x.players) 'Follow players'].join(' · ')) : null,
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => unawaited(_open(x)),
                 ),
@@ -168,6 +168,7 @@ class _TeamPickerState extends State<_TeamPicker> {
                   value: t.following,
                   onChanged: (_) => unawaited(_toggle(t)),
                   title: Text(t.name),
+                  subtitle: t.rank.isEmpty ? null : Text('Ranked #${t.rank}'),
                   secondary: t.logo.isEmpty ? null : SizedBox(width: 32, height: 32, child: NetImage(t.logo, errorBuilder: (_, _, _) => const SizedBox())),
                 ),
             ]);

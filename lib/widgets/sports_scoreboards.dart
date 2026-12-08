@@ -119,8 +119,9 @@ class SportsScoreboardTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(children: [
-            Text('${game.emoji} ${game.label}', style: muted),
-            const Spacer(),
+            // Long labels (a tennis tournament and round) shorten instead of overflowing.
+            Expanded(child: Text('${game.emoji} ${game.label}', style: muted, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            const SizedBox(width: 6),
             Text(game.status,
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: game.live ? Colors.red.shade400 : scheme.onSurfaceVariant)),
           ]),
