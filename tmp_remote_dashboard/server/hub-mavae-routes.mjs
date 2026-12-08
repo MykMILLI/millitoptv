@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { MAVAE_PERSONA } from './mavae-persona.mjs';
+import { slangGloss, streetSection } from './mavae-street.mjs';
 import { KEEP_ALIVE, NUM_CTX } from './ai-provider.mjs';
 import { looksLikeTeaching } from './mavae-lessons.mjs';
 import { DRIVE_TOOLS, isDriveTool } from './mavae-drive.mjs';
@@ -175,11 +176,11 @@ function timeOfDay(now = new Date()) {
   return hour < 5 ? 'late at night' : hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : hour < 21 ? 'evening' : 'night';
 }
 
-export function systemPrompt(member, home = homeContext(), lessons = '', { surface = 'voice', canSearch = false, work = false, math = '', skills = '' } = {}) {
+export function systemPrompt(member, home = homeContext(), lessons = '', { surface = 'voice', canSearch = false, work = false, math = '', skills = '', heard = '' } = {}) {
   const pages = HUB_PAGES.map(p => `- ${p.name} (${p.path}): ${p.help}`).join('\n');
   const tv = TV_TOPICS.map(t => `- ${t.help}`).join('\n');
   const first = String(member?.name || '').split(' ')[0] || 'a family member';
-  return `${MAVAE_PERSONA}
+  return `${MAVAE_PERSONA}${streetSection(home.speaker?.kind)}${slangGloss(heard)}
 
 Right now you're talking with ${first} in Home Hub. It's ${timeOfDay()}.
 ${home.speaker?.kind === 'child'
@@ -289,7 +290,7 @@ async function askModel(message, history, member, home, lessons = '', {
   };
   const work = isWorkTalk(message, history);
   const messages = [
-    { role: 'system', content: systemPrompt(member, home, lessons, { surface, canSearch, work, math: mathBlock(message), skills: skillsFor(message, history) }) },
+    { role: 'system', content: systemPrompt(member, home, lessons, { surface, canSearch, work, math: mathBlock(message), skills: skillsFor(message, history), heard: message }) },
     ...history.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text })),
     { role: 'user', content: message },
   ];
@@ -405,7 +406,7 @@ export async function* streamModel(message, history, member, home, lessons = '',
   if (!baseUrl) throw new Error('Local AI URL not configured');
   const work = isWorkTalk(message, history);
   const messages = [
-    { role: 'system', content: systemPrompt(member, home, lessons, { surface, canSearch: false, work, math: mathBlock(message), skills: skillsFor(message, history) }) },
+    { role: 'system', content: systemPrompt(member, home, lessons, { surface, canSearch: false, work, math: mathBlock(message), skills: skillsFor(message, history), heard: message }) },
     ...history.map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.text })),
     { role: 'user', content: message },
   ];

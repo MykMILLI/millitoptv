@@ -66,6 +66,18 @@ class SportsPick {
   const SportsPick(this.id, this.name, this.abbr, this.logo, this.following, [this.rank = '']);
 }
 
+/// One thing the "My teams" search can find: a team in one of Home Hub's
+/// leagues (tennis players included, with their ranking).
+class SportsResult {
+  final String kind, league, leagueLabel, emoji, id, name, abbr, logo, rank;
+  final bool following;
+  const SportsResult({required this.kind, required this.league, required this.leagueLabel, required this.emoji, required this.id, required this.name, required this.abbr, required this.logo, required this.rank, required this.following});
+  factory SportsResult.fromJson(Map<String, dynamic> j) => SportsResult(
+        kind: '${j['kind'] ?? 'team'}', league: '${j['league'] ?? ''}', leagueLabel: '${j['leagueLabel'] ?? ''}', emoji: '${j['emoji'] ?? ''}',
+        id: '${j['id'] ?? ''}', name: '${j['name'] ?? ''}', abbr: '${j['abbr'] ?? ''}', logo: '${j['logo'] ?? ''}', rank: '${j['rank'] ?? ''}', following: j['following'] == true);
+  SportsResult withFollowing(bool value) => SportsResult(kind: kind, league: league, leagueLabel: leagueLabel, emoji: emoji, id: id, name: name, abbr: abbr, logo: logo, rank: rank, following: value);
+}
+
 class SportsBoard {
   final bool found, unavailable;
   final List<SportsGame> games;
@@ -91,9 +103,10 @@ class SportsService {
   }
 
   Future<SportsBoard> scores(int profileId) async {
+    var board = const SportsBoard(unavailable: true);
     try {
       final r = await _post(profileId, {'action': 'scores'});
-      return SportsBoard(
+      board = SportsBoard(
         found: r['found'] == true,
         unavailable: r['unavailable'] == true,
         games: [for (final g in (r['games'] as List? ?? const [])) if (g is Map) SportsGame.fromJson(Map<String, dynamic>.from(g))],
@@ -101,9 +114,18 @@ class SportsService {
       );
     } catch (e) {
       debugPrint('Sports scores: $e');
-      return const SportsBoard(unavailable: true);
     }
+    return board;
   }
+
+  /// Type-to-search across every league's teams and tennis players.
+  Future<List<SportsResult>> search(int profileId, String query) async {
+    final r = await _post(profileId, {'action': 'search', 'q': query});
+    return [for (final x in (r['results'] as List? ?? const [])) if (x is Map) SportsResult.fromJson(Map<String, dynamic>.from(x))];
+  }
+
+  Future<void> followResult(int profileId, SportsResult item, bool follow) =>
+      this.follow(profileId, item.league, SportsPick(item.id, item.name, item.abbr, item.logo, !follow), follow);
 
   Future<List<SportsLeague>> leagues(int profileId) async {
     final r = await _post(profileId, {'action': 'leagues'});

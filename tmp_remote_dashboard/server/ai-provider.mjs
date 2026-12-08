@@ -1,4 +1,5 @@
 import { MAVAE_PERSONA } from './mavae-persona.mjs';
+import { streetSection } from './mavae-street.mjs';
 import { skillsFor } from './mavae-expertise.mjs';
 
 // Ollama's context window, in tokens, and how long the model stays loaded. Every call uses the
@@ -108,7 +109,7 @@ export async function askPerplexity(messages, {fetchImpl = fetch,
 }
 
 
-const localInstructions = `${MAVAE_PERSONA}
+const localInstructions = `${MAVAE_PERSONA}${streetSection('unknown')}
 
 Right now you're chatting inside MILLITOP TV, the family's TV app.
 You are running locally without web search or live information.

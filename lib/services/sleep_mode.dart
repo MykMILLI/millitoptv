@@ -8,6 +8,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 import 'device_connection.dart';
 import 'music_mini_player.dart';
+import 'pc_agent.dart';
 import 'pip_playback.dart';
 import 'playlist_playback.dart';
 import 'podcast_playback.dart';
@@ -227,6 +228,19 @@ class SleepMode extends ChangeNotifier {
     if (prepareOverride != null || _windowsDesktop) {
       await _keepAwake();
     }
+    if (kIsWeb) {
+      // With the PC agent installed the browser's PC stays awake until the
+      // screen-off, and afterwards so Sleep Sounds can keep playing.
+      unawaited(
+        PcAgent.instance.check().then((found) async {
+          if (found) {
+            try {
+              await PcAgent.instance.keepAwake(true);
+            } catch (_) {}
+          }
+        }),
+      );
+    }
     _generation++;
     deadline = _now().add(Duration(minutes: minutes));
     darkScreenModeAvailable = false;
@@ -325,7 +339,10 @@ class SleepMode extends ChangeNotifier {
       }
       // Let browser/gallery window restoration finish before requesting darkness.
       await Future<void>.delayed(const Duration(seconds: 2));
-      if (displayOverride == null && !_windowsDesktop) {
+      // In a browser the PC agent, when installed, can power the display off.
+      final useAgent =
+          displayOverride == null && kIsWeb && await PcAgent.instance.check();
+      if (displayOverride == null && !_windowsDesktop && !useAgent) {
         // No app-level display-off here: go black and let the device's
         // screen timeout switch the display off (the wake lock is released).
         darkScreenModeAvailable = true;
@@ -339,7 +356,8 @@ class SleepMode extends ChangeNotifier {
         return;
       }
       try {
-        await (displayOverride?.call() ?? _run('DisplaysOff'));
+        await (displayOverride?.call() ??
+            (useAgent ? PcAgent.instance.screenOff() : _run('DisplaysOff')));
       } catch (error) {
         displayFailure = error;
       }
@@ -389,6 +407,11 @@ class SleepMode extends ChangeNotifier {
     overnight = false;
     darkScreenModeEnabled = false;
     DeviceConnection.instance.setMediaActive('overnight', false);
+    if (kIsWeb && PcAgent.instance.connected) {
+      try {
+        await PcAgent.instance.keepAwake(false);
+      } catch (_) {}
+    }
     message =
         'Overnight keep-awake ended. The Sleep Sounds browser was not closed.';
     notifyListeners();

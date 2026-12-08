@@ -246,3 +246,10 @@ test('the agenda and to-do actions, and the meetings tool, are known and explain
   assert.match(prompt, /drive\.meetings/);
   assert.match(prompt, /Extra depth: Lawyer\./);
 });
+
+test('Mavae talks street to a grown-up, clean to a kid, and is told what their slang means', () => {
+  const grown = systemPrompt({ name: 'Mykal' }, homeContext({ speaker: { kind: 'adult' } }), '', { heard: 'no cap that slaps' });
+  assert.match(grown, /This is a grown-up/); assert.match(grown, /"no cap" = not lying/);
+  const kid = systemPrompt({ name: 'Avery' }, homeContext({ speaker: { kind: 'child' } }), '', { heard: 'bro that was sus' });
+  assert.match(kid, /This is a child/); assert.match(kid, /No swearing at all/); assert.doesNotMatch(kid, /This is a grown-up/);
+});

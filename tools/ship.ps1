@@ -1,6 +1,7 @@
 param(
  [string]$Version='',
- [switch]$SkipWeb
+ [switch]$SkipWeb,
+ [switch]$NewRelease
 )
 # One command for a full MILLITOP TV release:
 #   1. Android APK + GPLv3 source (tools/release-android.ps1), published and hash-verified
@@ -11,6 +12,8 @@ param(
 #   5. Confirms the deployed dashboard lists the APK and source ZIP
 # Stops at the first failure. Nothing assigns devices or enables rollout.
 #   .\ship.cmd                 (or: .\ship.cmd -Version 2.2.0)
+#   .\ship.cmd -NewRelease     after an unfinished run when the source has changed since: reserves a
+#                              fresh build (Windows first), then builds Android with the same number
 $ErrorActionPreference='Stop'
 $project=[IO.Path]::GetFullPath((Split-Path $PSScriptRoot -Parent))
 Set-Location -LiteralPath $project
@@ -31,11 +34,19 @@ if($dirty.Count){Write-Host "WARNING: uncommitted changes are included in this r
 
 try{
  $versionArgs=@(); if($Version){$versionArgs=@('-Version',$Version)}
- Step 'Android (APK + source)' { Invoke-Tool 'release-android.ps1' $versionArgs }
- $android=Get-Content (Join-Path $project '.release\android\latest-android.json') -Raw|ConvertFrom-Json
+ if($NewRelease){
+  # Windows reserves the new build number; Android is then built with that same number.
+  Step 'Windows (new release: installer + dashboard registration)' { Invoke-Tool 'release.ps1' ($versionArgs+@('-NewRelease')) }
+  $windows=Get-Content (Join-Path $project '.release\latest-release.json') -Raw|ConvertFrom-Json
+  Step 'Android (APK + source, same build)' { Invoke-Tool 'release-android.ps1' @('-Version',[string]$windows.version,'-Build',[string]$windows.build) }
+  $android=Get-Content (Join-Path $project '.release\android\latest-android.json') -Raw|ConvertFrom-Json
+ }else{
+  Step 'Android (APK + source)' { Invoke-Tool 'release-android.ps1' $versionArgs }
+  $android=Get-Content (Join-Path $project '.release\android\latest-android.json') -Raw|ConvertFrom-Json
 
- Step 'Windows (installer + dashboard registration)' { Invoke-Tool 'release.ps1' $versionArgs }
- $windows=Get-Content (Join-Path $project '.release\latest-release.json') -Raw|ConvertFrom-Json
+  Step 'Windows (installer + dashboard registration)' { Invoke-Tool 'release.ps1' $versionArgs }
+  $windows=Get-Content (Join-Path $project '.release\latest-release.json') -Raw|ConvertFrom-Json
+ }
  if([string]$windows.version -cne [string]$android.version -or [int]$windows.build -ne [int]$android.build){
   throw "Paired release mismatch: Android $($android.version)+$($android.build), Windows $($windows.version)+$($windows.build). Rerun after reviewing; nothing else was deployed."
  }

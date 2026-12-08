@@ -37,7 +37,7 @@ $added = @(
   'server/account-web/index.html', 'server/account-web/join.js', 'server/account-web/join.css',
   'web/HouseholdLoginsPanel.jsx', 'web/PlaybackDiagnosticsPanel.jsx', 'server/playback-diagnostics-routes.mjs',
   'server/hub-mavae-routes.mjs', 'server/hub-mavae-routes.test.mjs',
-  'server/mavae-voice.mjs', 'server/mavae-voice.test.mjs', 'server/mavae-persona.mjs',
+  'server/mavae-voice.mjs', 'server/mavae-voice.test.mjs', 'server/mavae-street.mjs', 'server/mavae-street.test.mjs', 'server/mavae-persona.mjs',
   'server/mavae-lessons.mjs', 'server/mavae-lessons.test.mjs', 'web/MavaeLessonsPanel.jsx',
   'server/home-assistant.mjs', 'server/home-assistant.test.mjs', 'server/ears.mjs', 'server/ears.test.mjs',
   'server/mavae-journal.mjs', 'server/mavae-journal.test.mjs', 'web/MavaeJournalPanel.jsx',
@@ -63,7 +63,7 @@ $added = @(
   # Standards-aligned classes (Ohio K-12 / HLC college / professional) and the verified Ohio standards catalog.
   'server/mavae-curriculum.mjs', 'server/mavae-curriculum.test.mjs', 'server/ohio-standards.mjs',
   'server/model-priority.mjs', 'server/model-priority.test.mjs', 'server/app-access.mjs', 'server/app-access.test.mjs', 'server/drive-calendar-routes.mjs', 'server/drive-calendar-routes.test.mjs', 'web/AppAccessPanel.jsx',
-  'server/data/ohio-standards/math.json', 'server/data/ohio-standards/ela.json', 'server/data/ohio-standards/science.json', 'server/data/ohio-standards/social.json'
+  'server/moodist-bridge.js', 'server/moodist-bridge-route.mjs', 'server/moodist-bridge-route.test.mjs', 'server/data/ohio-standards/math.json', 'server/data/ohio-standards/ela.json', 'server/data/ohio-standards/science.json', 'server/data/ohio-standards/social.json'
 )
 
 foreach ($f in $managed + $optional) {

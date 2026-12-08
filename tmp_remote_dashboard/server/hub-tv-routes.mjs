@@ -152,4 +152,17 @@ export function registerHubTvRoutes(app, { pool, limiter, bridgeKey, sameKey, ho
     } catch { /* names are a nice-to-have */ }
     return { playlists: playlistsFrom(await configRows(householdId), names) };
   });
+
+  // The picture a person uses in MILLITOP TV, so Home Hub and Mavae can show the same one. Matched by profile name.
+  hubRoute('/api/hub/avatar', async (householdId, body) => {
+    const name = String(body.member?.name ?? '').trim().toLowerCase().slice(0, 120);
+    if (!name) return { avatar: null };
+    const r = await pool.query(
+      `SELECT a.png FROM millitop_tv.profile_sync_entities e
+         JOIN millitop_tv.profile_sync_avatars a ON a.household_id = e.household_id AND a.profile_id = e.profile_id
+        WHERE e.household_id = $1 AND e.kind = 'profile' AND NOT e.deleted AND lower(e.payload->>'name') = $2
+        ORDER BY a.updated_at DESC LIMIT 1`, [householdId, name]);
+    const png = r.rows[0]?.png;
+    return { avatar: png?.length ? `data:image/png;base64,${Buffer.from(png).toString('base64')}` : null };
+  });
 }

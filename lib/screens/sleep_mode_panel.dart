@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../services/sleep_mode.dart';
+import '../widgets/pc_agent_card.dart';
+import '../widgets/sleep_moodist_panel.dart';
 import '../services/sleep_sounds_controller.dart';
 import '../services/home_preferences.dart';
 
@@ -243,6 +246,9 @@ class _SleepModePanelState extends State<SleepModePanel> {
               style: TextStyle(color: Colors.white70, fontSize: 16),
             ),
             const SizedBox(height: 18),
+            if (kIsWeb)
+              SleepMoodistPanel(profileId: widget.profileId)
+            else ...[
             for (final soundId in SleepSoundsController.simpleSoundIds) ...[
               _SoundRow(
                 icon: _iconFor(soundId),
@@ -346,6 +352,7 @@ class _SleepModePanelState extends State<SleepModePanel> {
                 ],
               ),
             ),
+            ],
             const SizedBox(height: 14),
             const Divider(color: Colors.white24),
             const SizedBox(height: 14),
@@ -443,6 +450,10 @@ class _SleepModePanelState extends State<SleepModePanel> {
                   style: const TextStyle(color: Colors.orangeAccent),
                 ),
               ),
+            if (kIsWeb) ...[
+              const SizedBox(height: 12),
+              const PcAgentCard(),
+            ],
             const SizedBox(height: 12),
             const Text(
               'Screen off. PC stays on. Sleep sounds stay on.',

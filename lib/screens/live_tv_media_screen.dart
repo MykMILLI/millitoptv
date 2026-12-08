@@ -11235,7 +11235,106 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     });
   }
 
+  String? _episodeProgressKey;
+  Map<String, double> _lastEpisodeProgress = const {};
+  Future<Map<String, double>>? _episodeProgressFuture;
+
+  /// How much of each episode in the list has been watched (by list index).
+  /// Cached per episode and playback session so the panel does not read the
+  /// saved progress on every frame.
+  Future<Map<String, double>> _episodeProgress() {
+    final key =
+        '$_playbackSessionId:$_seriesEpisodeIndex:${_seriesEpisodes.length}';
+    if (_episodeProgressKey != key || _episodeProgressFuture == null) {
+      _episodeProgressKey = key;
+      _episodeProgressFuture = _loadEpisodeProgress();
+    }
+    return _episodeProgressFuture!;
+  }
+
+  /// What Jellyfin says about every episode of the show being played, by
+  /// episode id (watched in any Jellyfin app counts). Empty when this is not
+  /// a Jellyfin show or the server cannot be reached.
+  Future<Map<String, double>> _jellyfinEpisodeProgress() async {
+    final reporter = jellyfin;
+    final userId = reporter?.userId;
+    if (reporter == null || userId == null || userId.isEmpty) {
+      return const {};
+    }
+    try {
+      final current = await reporter.api.item(userId, reporter.itemId);
+      final seriesId = current?.seriesId;
+      if (seriesId == null || seriesId.isEmpty) {
+        return const {};
+      }
+      final entries = await reporter.api.episodes(userId, seriesId);
+      final byId = <String, double>{};
+      for (final entry in entries) {
+        final data = entry.userData;
+        double fraction = 0;
+        if (data.played) {
+          fraction = 1.0;
+        } else if (data.playedPercentage != null) {
+          fraction = (data.playedPercentage! / 100).clamp(0.0, 1.0);
+        } else if (data.positionMs > 0 && (entry.runtimeMs ?? 0) > 0) {
+          fraction = (data.positionMs / entry.runtimeMs!).clamp(0.0, 1.0);
+        }
+        if (fraction > 0) {
+          byId[entry.itemId] = fraction;
+        }
+      }
+      return byId;
+    } catch (error) {
+      AppLog.warn(
+        LogCategory.jellyfin,
+        'Could not read Jellyfin watched state for the episode list',
+        error: error,
+      );
+      return const {};
+    }
+  }
+
+  Future<Map<String, double>> _loadEpisodeProgress() async {
+    final result = <String, double>{};
+    final server = await _jellyfinEpisodeProgress();
+    for (var i = 0; i < _seriesEpisodes.length; i++) {
+      final streamUrl = _seriesEpisodes[i].streamUrl;
+      final jellyfinId = jellyfinItemIdFromUrl(streamUrl);
+      double fraction = jellyfinId == null ? 0 : (server[jellyfinId] ?? 0);
+      try {
+        final saved = await memory.loadProgress(streamUrl);
+        final position = int.tryParse('${saved['positionMs']}') ?? 0;
+        final total = int.tryParse('${saved['durationMs']}') ?? 0;
+        double local = 0;
+        if (saved['complete'] == true) {
+          local = 1.0;
+        } else if (total > 0) {
+          local = (position / total).clamp(0.0, 1.0);
+        }
+        if (local > fraction) {
+          fraction = local;
+        }
+      } catch (_) {}
+      if (fraction > 0) {
+        result['$i'] = fraction;
+      }
+    }
+    return result;
+  }
+
   Widget _buildSeriesEpisodesSidePanel() {
+    return FutureBuilder<Map<String, double>>(
+      future: _episodeProgress(),
+      initialData: _lastEpisodeProgress,
+      builder: (context, snapshot) {
+        final data = snapshot.data ?? const <String, double>{};
+        _lastEpisodeProgress = data;
+        return _seriesEpisodesPanel(data);
+      },
+    );
+  }
+
+  Widget _seriesEpisodesPanel(Map<String, double> progress) {
     final seasons =
         _seriesEpisodes.map((entry) => entry.season).toSet().toList()..sort();
     final selectedSeason =
@@ -11260,6 +11359,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                 ? _seriesEpisodes[i].description!
                 : 'Season ${_seriesEpisodes[i].season}',
             nowPlaying: i == _seriesEpisodeIndex,
+            progress: progress['$i'] ?? 0,
             thumbnail: _seriesEpisodes[i].posterUrl?.trim().isNotEmpty == true
                 ? ClipRRect(
                     borderRadius: BorderRadius.circular(4),

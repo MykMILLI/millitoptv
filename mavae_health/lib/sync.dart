@@ -306,7 +306,7 @@ Future<SyncResult> _syncNow() async {
     final end = d.add(const Duration(days: 1));
     try {
       final steps = await health.getTotalStepsInInterval(d, end.isAfter(now) ? now : end);
-      if (steps != null && steps > 0) day(dayKey(d))['steps'] = steps;
+      if (steps > 0) day(dayKey(d))['steps'] = steps;
     } catch (_) {}
   }
 

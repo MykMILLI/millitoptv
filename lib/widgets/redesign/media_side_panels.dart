@@ -137,11 +137,19 @@ class EpisodeRow {
     required this.subtitle,
     this.thumbnail,
     this.nowPlaying = false,
+    this.progress = 0,
   });
   final String id, title, subtitle;
   final int season, number;
   final Widget? thumbnail;
   final bool nowPlaying;
+
+  /// Share of the episode already watched, 0 to 1. Nearly all of it counts
+  /// as watched.
+  final double progress;
+
+  bool get watched => progress >= 0.9;
+  bool get inProgress => progress > 0.02 && !watched;
 }
 
 class SeriesEpisodesPanel extends StatelessWidget {
@@ -167,31 +175,78 @@ class SeriesEpisodesPanel extends StatelessWidget {
   final ValueChanged<bool> onAutoplayChanged;
   final String? error;
   final VoidCallback? onRetry;
+
+  static const Color _watchedColor = Color(0xFF3DDC84);
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
     final uniqueSeasons = seasons.toSet().toList()..sort();
+    final inSeason = [
+      for (final e in episodes)
+        if (e.season == selectedSeason) e,
+    ];
+    final watchedCount = inSeason.where((e) => e.watched).length;
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: DropdownButton<int>(
-            isExpanded: true,
-            hint: const Text('Choose season'),
-            value: uniqueSeasons.contains(selectedSeason)
-                ? selectedSeason
-                : null,
-            items: [
-              for (final season in uniqueSeasons)
-                DropdownMenuItem(
-                  value: season,
-                  child: Text(season == 0 ? 'Specials' : 'Season $season'),
-                ),
-            ],
-            onChanged: (v) {
-              if (v != null) onSeasonChanged(v);
-            },
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<int>(
+                isExpanded: true,
+                hint: const Text('Choose season'),
+                value: uniqueSeasons.contains(selectedSeason)
+                    ? selectedSeason
+                    : null,
+                items: [
+                  for (final season in uniqueSeasons)
+                    DropdownMenuItem(
+                      value: season,
+                      child: Text(season == 0 ? 'Specials' : 'Season $season'),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null) onSeasonChanged(v);
+                },
+              ),
+            ),
           ),
         ),
+        if (inSeason.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+            child: Row(
+              children: [
+                Text(
+                  '$watchedCount of ${inSeason.length} watched',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: Colors.white70,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(2),
+                    child: LinearProgressIndicator(
+                      value: watchedCount / inSeason.length,
+                      minHeight: 3,
+                      backgroundColor: Colors.white.withValues(alpha: 0.10),
+                      valueColor: const AlwaysStoppedAnimation(_watchedColor),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         if (loading)
           const Expanded(child: Center(child: CircularProgressIndicator()))
         else if (error != null)
@@ -209,47 +264,197 @@ class SeriesEpisodesPanel extends StatelessWidget {
           )
         else
           Expanded(
-            child: ListView(
-              children: [
-                if (!episodes.any((e) => e.season == selectedSeason))
-                  const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Text('No episodes in this season.'),
-                  ),
-                for (final episode in episodes.where(
-                  (e) => e.season == selectedSeason,
-                ))
-                  ListTile(
-                    selected: episode.nowPlaying,
-                    leading: episode.thumbnail == null
-                        ? const Icon(Icons.tv)
-                        : SizedBox(
-                            width: 72,
-                            height: 44,
-                            child: episode.thumbnail,
-                          ),
-                    title: Text(
-                      'E${episode.number} • ${episode.title}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+            child: inSeason.isEmpty
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text('No episodes in this season.'),
                     ),
-                    subtitle: Text(
-                      episode.nowPlaying ? 'Now playing' : episode.subtitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: const Icon(Icons.play_arrow),
-                    onTap: () => onPlay(episode.id),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    itemCount: inSeason.length,
+                    itemBuilder: (context, index) =>
+                        _row(context, inSeason[index], accent),
                   ),
-              ],
-            ),
           ),
+        const Divider(height: 1),
         SwitchListTile(
+          dense: true,
           title: const Text('Autoplay next episode'),
           value: autoplay,
           onChanged: onAutoplayChanged,
         ),
       ],
+    );
+  }
+
+  Widget _row(BuildContext context, EpisodeRow episode, Color accent) {
+    final theme = Theme.of(context);
+    final String status;
+    final Color statusColor;
+    if (episode.nowPlaying) {
+      status = 'NOW PLAYING';
+      statusColor = accent;
+    } else if (episode.watched) {
+      status = 'WATCHED';
+      statusColor = _watchedColor;
+    } else if (episode.inProgress) {
+      status = '${(episode.progress * 100).round()}% WATCHED';
+      statusColor = Colors.white70;
+    } else {
+      status = '';
+      statusColor = Colors.white54;
+    }
+    final blurb = episode.subtitle.trim();
+    final showBlurb =
+        blurb.isNotEmpty && !RegExp(r'^Season \d+$').hasMatch(blurb);
+    return Semantics(
+      button: true,
+      selected: episode.nowPlaying,
+      label:
+          'Episode ${episode.number}, ${episode.title}'
+          '${episode.watched ? ', watched' : ''}'
+          '${episode.nowPlaying ? ', now playing' : ''}',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Material(
+          color: episode.nowPlaying
+              ? accent.withValues(alpha: 0.14)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => onPlay(episode.id),
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  _thumbnail(episode, accent),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              'EPISODE ${episode.number}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: Colors.white54,
+                                letterSpacing: 0.8,
+                              ),
+                            ),
+                            if (status.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              Text(
+                                status,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: statusColor,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.8,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          episode.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: episode.nowPlaying ? accent : null,
+                          ),
+                        ),
+                        if (showBlurb)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              blurb,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: Colors.white60,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(
+                    episode.nowPlaying
+                        ? Icons.equalizer
+                        : (episode.watched
+                              ? Icons.check_circle
+                              : Icons.play_arrow_rounded),
+                    size: 22,
+                    color: episode.nowPlaying
+                        ? accent
+                        : (episode.watched ? _watchedColor : Colors.white60),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _thumbnail(EpisodeRow episode, Color accent) {
+    return SizedBox(
+      width: 104,
+      height: 58,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(
+              color: Colors.white.withValues(alpha: 0.07),
+              child: episode.thumbnail ??
+                  Center(
+                    child: Text(
+                      '${episode.number}',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white38,
+                      ),
+                    ),
+                  ),
+            ),
+            if (episode.watched && !episode.nowPlaying)
+              ColoredBox(color: Colors.black.withValues(alpha: 0.45)),
+            if (episode.watched)
+              const Positioned(
+                right: 4,
+                top: 4,
+                child: Icon(
+                  Icons.check_circle,
+                  size: 18,
+                  color: _watchedColor,
+                ),
+              ),
+            if (episode.inProgress)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: LinearProgressIndicator(
+                  value: episode.progress,
+                  minHeight: 3,
+                  backgroundColor: Colors.black.withValues(alpha: 0.5),
+                  valueColor: AlwaysStoppedAnimation(accent),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

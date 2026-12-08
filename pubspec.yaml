@@ -94,6 +94,7 @@ dependency_overrides:
 flutter:
   assets:
     - assets/native/
+    - assets/agent/
     - assets/native/sleep_sounds/moodist/rain/heavy-rain-loop.flac
     - assets/native/sleep_sounds/moodist/rain/thunder-loop.flac
     - assets/native/sleep_sounds/moodist/noise/white-noise-loop.flac

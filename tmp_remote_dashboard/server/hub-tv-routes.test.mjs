@@ -53,3 +53,18 @@ test('an unlinked Home Hub is told so', async () => {
   const { call } = setup({ rows: [], loadChannels: async () => [], household: null });
   assert.equal((await call('k'.repeat(30))).code, 404);
 });
+
+test('a profile picture goes to Home Hub by name, or none', async () => {
+  const png = Buffer.from([137, 80, 78, 71]);
+  const routes = {};
+  const app = { post: (path, _l, fn) => { routes[path] = fn; } };
+  const asked = [];
+  const pool = { query: async (_sql, params) => { asked.push(params); return { rows: params[1] === 'mykal' ? [{ png }] : [] }; } };
+  registerHubTvRoutes(app, { pool, limiter: () => null, bridgeKey: () => 'k'.repeat(30), sameKey: (a, b) => a === b, householdFor: async () => 'h1', log: { warn() {} } });
+  const call = async (key, body) => { const out = {}; await routes['/api/hub/avatar']({ get: () => key, body }, { set() {}, status(c) { out.code = c; return this; }, json(b) { out.body = b; return this; } }); return out; };
+  assert.equal((await call('nope', { member: { name: 'Mykal' } })).code, 401);
+  assert.equal((await call('k'.repeat(30), { member: { name: ' Mykal ' } })).body.avatar, `data:image/png;base64,${png.toString('base64')}`);
+  assert.equal((await call('k'.repeat(30), { member: { name: 'Nobody' } })).body.avatar, null);
+  assert.equal((await call('k'.repeat(30), { member: {} })).body.avatar, null);
+  assert.deepEqual(asked[0], ['h1', 'mykal']);
+});

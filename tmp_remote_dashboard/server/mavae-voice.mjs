@@ -13,6 +13,7 @@ import express from 'express';
 //   GET  /api/device/mavae/voice    device credential  -> {available, voice}
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { spokenSlang } from './mavae-street.mjs';
 
 export const DEFAULT_VOICE = 'af_heart';
 // Moods the expressive voice (mavae-voice-expressive/voice_core.py) knows; stories tag every line with one.
@@ -33,7 +34,7 @@ const MAX_CLIPS = 200;
 const MAX_TEXT = 600;
 
 export function speechText(raw) {
-  return String(raw ?? '')
+  return spokenSlang(String(raw ?? ''))
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B50}\u{FE0F}]/gu, '')
     .replace(/[*_`#>]+/g, '')
     .replace(/https?:\/\/\S+/g, 'the link')

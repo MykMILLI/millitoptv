@@ -95,11 +95,62 @@ void main() {
         ),
       ),
     );
-    expect(find.text('E1 • Pilot'), findsNothing);
-    expect(find.text('E1 • Return'), findsOneWidget);
-    await tester.tap(find.text('E1 • Return'));
+    expect(find.text('Pilot'), findsNothing);
+    expect(find.text('Return'), findsOneWidget);
+    expect(find.text('EPISODE 1'), findsOneWidget);
+    await tester.tap(find.text('Return'));
     expect(played, 'two');
     expect(seasonChanged, 0);
+  });
+
+  testWidgets('series panel marks watched and partly watched episodes', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData.dark(),
+        home: Scaffold(
+          body: SeriesEpisodesPanel(
+            seasons: const [1],
+            selectedSeason: 1,
+            onSeasonChanged: (_) {},
+            episodes: const [
+              EpisodeRow(
+                id: 'a',
+                season: 1,
+                number: 1,
+                title: 'One',
+                subtitle: 'Season 1',
+                progress: 1,
+              ),
+              EpisodeRow(
+                id: 'b',
+                season: 1,
+                number: 2,
+                title: 'Two',
+                subtitle: 'Season 1',
+                progress: 0.4,
+              ),
+              EpisodeRow(
+                id: 'c',
+                season: 1,
+                number: 3,
+                title: 'Three',
+                subtitle: 'Season 1',
+                nowPlaying: true,
+              ),
+            ],
+            onPlay: (_) {},
+            autoplay: true,
+            onAutoplayChanged: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('WATCHED'), findsOneWidget);
+    expect(find.text('40% WATCHED'), findsOneWidget);
+    expect(find.text('NOW PLAYING'), findsOneWidget);
+    expect(find.text('1 of 3 watched'), findsOneWidget);
   });
 
   testWidgets('queue row actions expose accessible move and remove controls', (

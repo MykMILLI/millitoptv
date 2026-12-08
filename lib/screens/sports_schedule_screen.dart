@@ -63,7 +63,7 @@ class _SportsScheduleScreenState extends State<SportsScheduleScreen> {
       body = ListView(
         padding: const EdgeInsets.all(24),
         children: [
-          if (b.follows.isEmpty) const Text('You aren\'t following any teams or players yet. Choose "My teams" to pick some.'),
+          if (b.follows.isEmpty) const Text('You aren\'t following any teams or players yet. Choose "My teams" and search for one.'),
           if (b.follows.isNotEmpty && b.games.isEmpty) const Text('No games today for your teams.'),
           for (final (title, games) in groups) ...[
             Padding(padding: const EdgeInsets.only(top: 8, bottom: 12), child: Text(title, style: Theme.of(context).textTheme.titleLarge)),
@@ -105,10 +105,17 @@ class _TeamPicker extends StatefulWidget {
   State<_TeamPicker> createState() => _TeamPickerState();
 }
 
+/// Type a team, player or league and the matches appear as you type, across
+/// every league and tennis. With nothing typed, the leagues can still be browsed.
 class _TeamPickerState extends State<_TeamPicker> {
+  final controller = TextEditingController();
+  Timer? debounce;
+  int searchSeq = 0;
   List<SportsLeague>? leagues;
-  SportsLeague? league;
-  List<SportsPick>? teams;
+  SportsLeague? league;       // browsing one league
+  List<SportsPick>? teams;    // that league's teams
+  List<SportsResult>? results; // typed search results (null = not searching)
+  bool searching = false;
   String error = '';
 
   @override
@@ -117,12 +124,56 @@ class _TeamPickerState extends State<_TeamPicker> {
     SportsService.instance.leagues(widget.profileId).then((v) {
       if (mounted) setState(() => leagues = v);
     }, onError: (Object e) {
-      if (mounted) setState(() => error = 'Could not load leagues.');
+      if (mounted) setState(() => leagues = const []);
     });
   }
 
+  @override
+  void dispose() {
+    debounce?.cancel();
+    controller.dispose();
+    super.dispose();
+  }
+
+  void _typed(String text) {
+    debounce?.cancel();
+    final q = text.trim();
+    if (q.length < 2) {
+      searchSeq++;
+      setState(() { results = null; searching = false; error = ''; });
+      return;
+    }
+    setState(() { searching = true; league = null; teams = null; });
+    debounce = Timer(const Duration(milliseconds: 280), () => unawaited(_search(q)));
+  }
+
+  Future<void> _search(String q) async {
+    final seq = ++searchSeq;
+    try {
+      final found = await SportsService.instance.search(widget.profileId, q);
+      if (mounted && seq == searchSeq) setState(() { results = found; searching = false; error = ''; });
+    } catch (_) {
+      if (mounted && seq == searchSeq) setState(() { results = const []; searching = false; error = 'Search isn\'t available right now.'; });
+    }
+  }
+
+  Future<void> _toggleResult(SportsResult r) async {
+    final want = !r.following;
+    setState(() => results = [for (final x in results ?? const <SportsResult>[]) x.id == r.id && x.league == r.league ? x.withFollowing(want) : x]);
+    try {
+      await SportsService.instance.followResult(widget.profileId, r, want);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          error = 'Could not save that change.';
+          results = [for (final x in results ?? const <SportsResult>[]) x.id == r.id && x.league == r.league ? x.withFollowing(!want) : x];
+        });
+      }
+    }
+  }
+
   Future<void> _open(SportsLeague l) async {
-    setState(() { league = l; teams = null; });
+    setState(() { league = l; teams = null; error = ''; });
     try {
       final t = await SportsService.instance.teams(widget.profileId, l.key);
       if (mounted) setState(() => teams = t);
@@ -140,44 +191,77 @@ class _TeamPickerState extends State<_TeamPicker> {
     }
   }
 
+  Widget _logo(String url) => url.isEmpty ? const SizedBox(width: 32, height: 32) : SizedBox(width: 32, height: 32, child: NetImage(url, errorBuilder: (_, _, _) => const SizedBox()));
+
+  Widget _body() {
+    if (results != null || searching) {
+      final r = results;
+      if (r == null) return const Center(child: CircularProgressIndicator());
+      if (r.isEmpty) return Center(child: Text(error.isEmpty ? 'No teams or players match "${controller.text.trim()}".' : error));
+      return ListView(children: [
+        if (error.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(error)),
+        for (final x in r)
+          CheckboxListTile(
+            value: x.following,
+            onChanged: (_) => unawaited(_toggleResult(x)),
+            title: Text(x.name),
+            subtitle: Text([x.leagueLabel, if (x.rank.isNotEmpty) 'Ranked #${x.rank}'].join(' · ')),
+            secondary: _logo(x.logo),
+          ),
+      ]);
+    }
+    final l = league;
+    if (l != null) {
+      if (error.isNotEmpty) return Center(child: Text(error));
+      if (teams == null) return const Center(child: CircularProgressIndicator());
+      return ListView(children: [
+        for (final t in teams!)
+          CheckboxListTile(value: t.following, onChanged: (_) => unawaited(_toggle(t)), title: Text(t.name), subtitle: t.rank.isEmpty ? null : Text('Ranked #${t.rank}'), secondary: _logo(t.logo)),
+      ]);
+    }
+    if (leagues == null) return const Center(child: CircularProgressIndicator());
+    return ListView(children: [
+      for (final x in leagues!)
+        ListTile(
+          leading: Text(x.emoji, style: const TextStyle(fontSize: 22)),
+          title: Text(x.label),
+          subtitle: x.women || x.players ? Text([if (x.women) 'Women\'s', if (x.players) 'Follow players'].join(' · ')) : null,
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => unawaited(_open(x)),
+        ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = league;
-    Widget list;
-    if (error.isNotEmpty) {
-      list = Center(child: Text(error));
-    } else if (l == null) {
-      list = leagues == null
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(children: [
-              for (final x in leagues!)
-                ListTile(
-                  leading: Text(x.emoji, style: const TextStyle(fontSize: 22)),
-                  title: Text(x.label),
-                  subtitle: x.women || x.players ? Text([if (x.women) 'Women\'s', if (x.players) 'Follow players'].join(' · ')) : null,
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => unawaited(_open(x)),
-                ),
-            ]);
-    } else {
-      list = teams == null
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(children: [
-              for (final t in teams!)
-                CheckboxListTile(
-                  value: t.following,
-                  onChanged: (_) => unawaited(_toggle(t)),
-                  title: Text(t.name),
-                  subtitle: t.rank.isEmpty ? null : Text('Ranked #${t.rank}'),
-                  secondary: t.logo.isEmpty ? null : SizedBox(width: 32, height: 32, child: NetImage(t.logo, errorBuilder: (_, _, _) => const SizedBox())),
-                ),
-            ]);
-    }
     return AlertDialog(
       title: Text(l == null ? 'My teams' : l.label),
-      content: SizedBox(width: 520, height: 520, child: list),
+      content: SizedBox(
+        width: 520,
+        height: 560,
+        child: Column(children: [
+          TextField(
+            controller: controller,
+            autofocus: true,
+            onChanged: _typed,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search),
+              hintText: 'Search teams, players or leagues',
+              suffixIcon: controller.text.isEmpty
+                  ? null
+                  : IconButton(tooltip: 'Clear', icon: const Icon(Icons.close), onPressed: () { controller.clear(); _typed(''); }),
+              border: const OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Expanded(child: _body()),
+        ]),
+      ),
       actions: [
-        if (l != null) TextButton(onPressed: () => setState(() { league = null; teams = null; }), child: const Text('Leagues')),
+        if (l != null) TextButton(onPressed: () => setState(() { league = null; teams = null; error = ''; }), child: const Text('Leagues')),
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
       ],
     );

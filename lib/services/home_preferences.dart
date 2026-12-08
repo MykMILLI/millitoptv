@@ -491,6 +491,45 @@ class HomePreferences {
     }
   }
 
+  /// The person's Moodist mix (Moodist's saved settings as key/value text),
+  /// kept per profile so it is the same every night on every device.
+  Future<Map<String, String>?> sleepMoodistState(int profile) async {
+    final raw = (await SharedPreferences.getInstance()).getString(
+      'home.sleepMoodist.v1.$profile',
+    );
+    if (raw == null || raw.isEmpty) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        return null;
+      }
+      return {
+        for (final entry in decoded.entries)
+          if (entry.value is String) entry.key.toString(): entry.value as String,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setSleepMoodistState(
+    int profile,
+    Map<String, String> state,
+  ) async {
+    final text = jsonEncode(state);
+    if (text.length > 400 * 1024) {
+      throw StateError('Moodist settings are too large to save.');
+    }
+    if (!await (await SharedPreferences.getInstance()).setString(
+      'home.sleepMoodist.v1.$profile',
+      text,
+    )) {
+      throw StateError('Could not save the Moodist mix.');
+    }
+  }
+
   Future<String> sleepSoundsPreset(int profile) async =>
       (await SharedPreferences.getInstance()).getString(
         'home.sleepSoundsPreset.v1.$profile',
@@ -1488,6 +1527,8 @@ class HomePreferences {
       'playbackPerformance': (await playbackPerformance(profile)).toJson(),
       'subtitleProviders': await subtitleProviderSettings(profile),
       'playerDefaults': await liveTvPlayerDefaults(profile),
+      if (await sleepMoodistState(profile) case final moodist?)
+        'sleepMoodist': moodist,
       'sharedFamilyAlbum': (await sharedFamilyAlbumSettings(profile)).toJson(),
       'music': await music.profileSyncState(profile),
       'podcasts': (await PodcastStore().load(profile)).toJson(),
@@ -1683,6 +1724,17 @@ class HomePreferences {
         profile,
         Map<String, dynamic>.from(subtitleProviderRaw),
       );
+    }
+
+    final sleepMoodistRaw = state['sleepMoodist'];
+    if (sleepMoodistRaw is Map) {
+      try {
+        await setSleepMoodistState(profile, {
+          for (final entry in sleepMoodistRaw.entries)
+            if (entry.value is String)
+              entry.key.toString(): entry.value as String,
+        });
+      } catch (_) {}
     }
 
     final playerDefaultsRaw = state['playerDefaults'];

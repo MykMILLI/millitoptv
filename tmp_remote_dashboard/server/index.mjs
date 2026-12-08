@@ -8,6 +8,7 @@ import { createStudyModel } from './mavae-study-model.mjs';
 import { searchEnabled as studySearchEnabled, webSearch as studyWebSearch } from './mavae-search.mjs';
 import { interactiveRequests } from './model-priority.mjs';
 import { registerWatchPartyRoutes } from './watch-party-routes.mjs';
+import { registerMoodistBridgeRoute } from './moodist-bridge-route.mjs';
 import {registerProfileSyncRoutes} from './profile-sync-routes.mjs';
 import {TmdbDiscovery,registerTmdbDiscoveryRoutes} from './tmdb-discovery.mjs';
 import {registerCommunityRoutes} from './community-routes.mjs';
@@ -583,7 +584,10 @@ const webAppCsp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob:",
-  "connect-src 'self' blob: data: https://fonts.gstatic.com https://www.gstatic.com",
+  // 127.0.0.1: the optional Millitop PC Agent on the viewer's own computer.
+  "connect-src 'self' blob: data: https://fonts.gstatic.com https://www.gstatic.com http://127.0.0.1:47831 http://localhost:47831",
+  // Moodist sleep sounds are shown inside the Sleep Mode panel.
+  "frame-src https://sleep.millitop.net",
   "font-src 'self' data: https://fonts.gstatic.com",
   "worker-src 'self' blob:",
   "object-src 'none'",
@@ -607,6 +611,7 @@ app.use(
 
 registerWatchPartyRoutes(app, pool, { publicOrigin: process.env.PUBLIC_ORIGIN ?? 'https://tvadmin.millitop.net' });
 
+registerMoodistBridgeRoute(app);
 app.use('/downloads', express.static('/releases', {index:false, dotfiles:'deny', redirect:false, maxAge:'1y', immutable:true}));
 
 app.use('/api', (req, res) => {

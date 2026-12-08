@@ -42,3 +42,24 @@ test('scores go to Home Hub with the bridge key, cached briefly; following clear
   await call({ profileName: 'Mykal', tz: 300 });
   assert.equal(calls.length, 3);
 });
+
+test('search finds teams and players from every Home Hub league as you type', async () => {
+  const hubBodies = [];
+  const routes = {};
+  const app = { post: (path, _l, fn) => { routes[path] = fn; } };
+  const pool = { query: async () => ({ rowCount: 1, rows: [{ household_id: 'home' }] }) };
+  registerHubSportsRoutes(app, { pool, limiter: () => null, bridgeKey: () => 'k'.repeat(30), hubUrl: 'https://hub.example', homeHousehold: 'home', log: { warn() {} },
+    fetchImpl: async (_url, init) => {
+      const b = JSON.parse(init.body); hubBodies.push(b);
+      if (b.action === 'leagues') return { ok: true, status: 200, json: async () => ({ leagues: [{ key: 'nba', label: 'NBA', emoji: 'B' }, { key: 'wta', label: 'WTA Tennis', emoji: 'T' }] }) };
+      const teams = b.league === 'wta' ? [{ id: '9', name: 'Coco Gauff', rank: 3 }] : [{ id: '5', name: 'Cleveland Cavaliers', abbr: 'CLE', following: true }, { id: '6', name: 'Boston Celtics', abbr: 'BOS' }];
+      return { ok: true, status: 200, json: async () => ({ teams }) };
+    } });
+  const call = async (body) => { const out = {}; await routes['/api/device/sports']({ get: () => `Bearer ${TOKEN}`, body }, { set() {}, status(c) { out.code = c; return this; }, json(b) { out.body = b; return this; } }); return out; };
+  const a = await call({ action: 'search', profileName: 'Mykal', q: 'cle' });
+  assert.deepEqual(a.body.results.map((r) => r.name), ['Cleveland Cavaliers']);
+  assert.equal(a.body.results[0].following, true);
+  const b = await call({ action: 'search', profileName: 'Mykal', q: 'gauff' });
+  assert.equal(b.body.results[0].league, 'wta'); assert.equal(b.body.results[0].rank, '3');
+  assert.equal(hubBodies.length, 3);
+});

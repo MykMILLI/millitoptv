@@ -7,6 +7,9 @@ Music: the full player screen on phones and tablets now follows the song that is
 Web app: posters, cover art and album art now load (browsers refuse pictures straight from your Jellyfin and music servers, so they come through the dashboard like video does).
 Web app: Jellyfin subtitles now show over the video, and Continue Watching remembers titles opened from a page that was loaded before a library refresh.
 Episodes now start the next one by themselves when they end (with Autoplay on), instead of waiting on the Play next button.
+The episode list in the player is redesigned: watched episodes show a check, partly watched ones a progress bar, the current one is highlighted, and each season shows how many episodes you have watched.
+Web Sleep Mode now shows your own Moodist (sleep.millitop.net) and remembers each profile's mix; an optional Windows PC helper can turn the screen off when the sleep timer ends.
+My teams in the sports schedule now has a search bar that finds teams and tennis players in every league as you type.
 Windows installer uses the existing application update signature. Android APK is a development-key-signed sideload/test build, not a production/store-signed package. Both are available from dashboard Quick downloads; automatic device rollout is not enabled by publication.
 GPLv3 corresponding source and build instructions are available alongside the binaries in dashboard Quick downloads.
 These changes were verified by automated tests. Please try Live TV channel switching on each profile and a new class with Mavae before a broad rollout.
