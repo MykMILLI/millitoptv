@@ -14,6 +14,7 @@ RUN node --check server/community-routes.mjs && node --check server/verify-commu
 RUN node --check server/tmdb-discovery.mjs && node --test server/tmdb-discovery.test.mjs
 RUN node --check server/profile-sync-routes.mjs && node --check server/verify-profile-sync-schema.mjs && node --test server/profile-sync.test.mjs
 RUN node --check server/listening-session-routes.mjs && node --check server/verify-listening-session-schema.mjs && node --test server/listening-session-routes.test.mjs
+RUN node --check server/moodist-bridge.js && node --check server/moodist-bridge-route.mjs && node --test server/moodist-bridge-route.test.mjs
 RUN node --check server/dvr-routes.mjs && node --check server/dvr-recorder.mjs && node --check server/dvr-store.mjs && node --test server/dvr-routes.test.mjs
 RUN node --check server/media-library-routes.mjs && node --test server/media-library-catalog-version.test.mjs
 RUN node --check server/stream-proxy.mjs && node --test server/stream-proxy.test.mjs
