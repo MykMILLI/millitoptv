@@ -1,3 +1,4 @@
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'dart:async';
 import 'package:millitop_tv/services/io_compat.dart';
 
@@ -1070,7 +1071,7 @@ class _MavaeConversationState extends State<_MavaeConversation>
                                                 child: ClipRRect(
                                                   borderRadius:
                                                       BorderRadius.circular(8),
-                                                  child: Image.network(
+                                                  child: NetImage(
                                                     item.posterUrl!,
                                                     width: 110,
                                                     height: 150,

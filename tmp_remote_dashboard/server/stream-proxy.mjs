@@ -395,11 +395,16 @@ export function registerStreamProxyRoutes(app, {
         return res.status(401).json({ error: 'Proxy session is invalid or expired.' });
       }
       const target = parseTarget(typeof req.query.u === 'string' ? req.query.u : '');
-      if ((active.get(deviceId) ?? 0) >= maxStreamsPerDevice) {
-        return res.status(429).json({ error: 'Too many simultaneous streams.' });
+      // Posters and cover art (marked k=img by the app) are small and many at
+      // once; they must not use up the limit meant for video streams.
+      const isPicture = req.query.k === 'img' && req.method === 'GET';
+      if (!isPicture) {
+        if ((active.get(deviceId) ?? 0) >= maxStreamsPerDevice) {
+          return res.status(429).json({ error: 'Too many simultaneous streams.' });
+        }
+        active.set(deviceId, (active.get(deviceId) ?? 0) + 1);
+        counted = true;
       }
-      active.set(deviceId, (active.get(deviceId) ?? 0) + 1);
-      counted = true;
       cors(req, res);
 
       const headers = {

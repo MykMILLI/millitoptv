@@ -3,6 +3,10 @@ Classes with Mavae follow real standards. School grades follow Ohio's Learning S
 Every lesson now has a full lesson plan: standards, objectives, materials and a timed lesson, IEP and English-learner supports, checks along the way and a final task with a rubric, evidence of mastery, teaching notes and sources. Open it with "Lesson plan" next to any lesson.
 New classes appear right away and fill in while Mavae writes them; the class page shows her progress. Opening a lesson she hasn't planned yet makes it next in line.
 Mavae answers faster: her chat always comes first on the AI server (lesson writing pauses while you talk to her), weather comes from your Home Hub location, and her first words now arrive in well under a second in most chats.
+Music: the full player screen on phones and tablets now follows the song that is playing (before, it stayed on the song it was opened with, so the title, art and buttons such as Start song radio went stale), and shows large album art.
+Web app: posters, cover art and album art now load (browsers refuse pictures straight from your Jellyfin and music servers, so they come through the dashboard like video does).
+Web app: Jellyfin subtitles now show over the video, and Continue Watching remembers titles opened from a page that was loaded before a library refresh.
+Episodes now start the next one by themselves when they end (with Autoplay on), instead of waiting on the Play next button.
 Windows installer uses the existing application update signature. Android APK is a development-key-signed sideload/test build, not a production/store-signed package. Both are available from dashboard Quick downloads; automatic device rollout is not enabled by publication.
 GPLv3 corresponding source and build instructions are available alongside the binaries in dashboard Quick downloads.
 These changes were verified by automated tests. Please try Live TV channel switching on each profile and a new class with Mavae before a broad rollout.

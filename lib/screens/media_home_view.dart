@@ -1,3 +1,4 @@
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'package:flutter/material.dart';
 
 /// Source badge colors shared by the Home hub and poster cards.
@@ -139,7 +140,7 @@ class _HeroBanner extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           if (hero.backdropUrl != null && hero.backdropUrl!.isNotEmpty)
-            Image.network(
+            NetImage(
               hero.backdropUrl!,
               fit: BoxFit.cover,
               alignment: Alignment.topCenter,
@@ -424,7 +425,7 @@ class _HomeCardState extends State<_HomeCard> {
                 fit: StackFit.expand,
                 children: [
                   if (card.imageUrl != null && card.imageUrl!.isNotEmpty)
-                    Image.network(
+                    NetImage(
                       card.imageUrl!,
                       fit: BoxFit.cover,
                       errorBuilder: (_, _, _) => _placeholder(card),

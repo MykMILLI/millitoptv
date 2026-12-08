@@ -1,6 +1,7 @@
 // Scoreboard tiles for the teams a profile follows (Home Hub Fitness list):
 // live scores, today's start time and channel, recent finals. D-pad friendly:
 // each tile takes focus; OK on a live or upcoming game opens it in Live TV.
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -131,7 +132,7 @@ class SportsScoreboardTile extends StatelessWidget {
                 SizedBox(
                   width: 24, height: 24,
                   child: t.logo.isEmpty ? const Icon(Icons.shield_outlined, size: 20)
-                      : Image.network(t.logo, errorBuilder: (_, _, _) => const Icon(Icons.shield_outlined, size: 20)),
+                      : NetImage(t.logo, errorBuilder: (_, _, _) => const Icon(Icons.shield_outlined, size: 20)),
                 ),
                 const SizedBox(width: 8),
                 Expanded(

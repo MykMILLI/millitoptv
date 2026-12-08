@@ -1,3 +1,4 @@
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -957,7 +958,7 @@ class _HubItemTile extends StatelessWidget {
             ? Icon(_mediaIcon(item.type))
             : ClipRRect(
                 borderRadius: BorderRadius.circular(6),
-                child: Image.network(
+                child: NetImage(
                   item.artwork,
                   fit: BoxFit.cover,
                   errorBuilder: (_, __, ___) => Icon(_mediaIcon(item.type)),

@@ -8,6 +8,7 @@
 // (millitop:<type>/<source>/<id>), never a stream address, because provider
 // stream addresses can contain passwords.
 
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../screens/live_tv_media_screen.dart' show DriveStreamPlayerScreen;
@@ -278,7 +279,7 @@ class MavaeDrive {
             backgroundColor: Colors.black,
             appBar: AppBar(title: Text(title)),
             body: Center(
-              child: InteractiveViewer(child: Image.network(url)),
+              child: InteractiveViewer(child: NetImage(url)),
             ),
           ),
         ),

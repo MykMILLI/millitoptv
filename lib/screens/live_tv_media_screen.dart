@@ -1,3 +1,6 @@
+import 'package:millitop_tv/widgets/net_image.dart';
+import 'package:http/http.dart' as http;
+import '../services/subtitle_cues.dart';
 import 'package:millitop_tv/services/web_fullscreen.dart';
 import 'package:millitop_tv/services/player_fullscreen.dart';
 import 'package:millitop_tv/services/android_tv_platform.dart';
@@ -6,6 +9,7 @@ import 'package:millitop_tv/services/android_tv_platform.dart';
 // ignore_for_file: unused_element
 
 import 'dart:async';
+import 'dart:convert';
 import 'package:millitop_tv/services/io_compat.dart';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
@@ -2951,7 +2955,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                                   leading:
                                       result.posterUrl?.trim().isNotEmpty ==
                                           true
-                                      ? Image.network(
+                                      ? NetImage(
                                           result.posterUrl!,
                                           width: 40,
                                           fit: BoxFit.cover,
@@ -4038,7 +4042,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                 borderRadius: BorderRadius.circular(8),
                 child: art == null || art.trim().isEmpty
                     ? fallbackArt(width, height)
-                    : Image.network(
+                    : NetImage(
                         art,
                         width: width,
                         height: height,
@@ -4085,7 +4089,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                       alignment: Alignment.center,
                       child: const Icon(Icons.person, size: 48, color: muted),
                     )
-                  : Image.network(
+                  : NetImage(
                       photo,
                       width: 120,
                       height: 160,
@@ -4149,7 +4153,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                         left: 0,
                         right: 0,
                         height: box.maxHeight * (narrow ? 0.5 : 0.85),
-                        child: Image.network(
+                        child: NetImage(
                           backdrop,
                           fit: BoxFit.cover,
                           alignment: Alignment.topCenter,
@@ -4214,7 +4218,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                                             poster == null ||
                                                 poster.trim().isEmpty
                                             ? fallbackArt(240, 360)
-                                            : Image.network(
+                                            : NetImage(
                                                 poster,
                                                 width: 240,
                                                 height: 360,
@@ -4387,7 +4391,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                                 alignment: Alignment.center,
                                 child: const Icon(Icons.tv, size: 44),
                               )
-                            : Image.network(
+                            : NetImage(
                                 seriesPoster,
                                 width: 140,
                                 height: 200,
@@ -4682,8 +4686,24 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     }
   }
 
+  /// Where [item] came from. Items are matched by identity, and the catalog
+  /// is rebuilt (metadata, refresh) while a title page is open, so a card can
+  /// hold an earlier copy of the same title; match those by id.
+  _MediaItemSourceOrigin? _originFor(LiveTvMediaItem item) {
+    final exact = mediaItemOrigins[item];
+    if (exact != null) {
+      return exact;
+    }
+    for (final entry in mediaItemOrigins.entries) {
+      if (entry.key.id == item.id) {
+        return entry.value;
+      }
+    }
+    return null;
+  }
+
   Future<void> _openSeries(LiveTvMediaItem item) async {
-    final origin = mediaItemOrigins[item];
+    final origin = _originFor(item);
     if (origin == null) {
       return;
     }
@@ -5162,7 +5182,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
   }
 
   Future<void> _saveHistory(LiveTvMediaItem item, {String? subtitle}) async {
-    final origin = mediaItemOrigins[item];
+    final origin = _originFor(item);
     if (origin == null) {
       return;
     }
@@ -5434,7 +5454,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                       alignment: Alignment.center,
                       child: const Icon(Icons.movie, size: 34),
                     )
-                  : Image.network(
+                  : NetImage(
                       recent.posterUrl!,
                       width: 96,
                       height: 128,
@@ -7384,7 +7404,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                                 color: Colors.black26,
                                 child: Icon(Icons.ondemand_video, size: 42),
                               )
-                            : Image.network(
+                            : NetImage(
                                 posterUrl,
                                 fit: BoxFit.cover,
                                 errorBuilder: (_, __, ___) => const ColoredBox(
@@ -8132,6 +8152,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   bool _fullscreenOnEntry = false;
   List<JellyfinSubtitle> _serverSubtitles = const [];
   JellyfinSubtitle? _selectedServerSubtitle;
+  // Browsers: the lines of the chosen subtitle file, drawn over the video by
+  // the app itself (the browser player cannot show a subtitle file of its own).
+  List<SubtitleCue> _webCues = const [];
   late final String _viewingSessionKey =
       'media-player:${identityHashCode(this)}';
   bool autoplayNext = true;
@@ -8741,6 +8764,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
               playNextPromptVisible = false;
             }
           });
+          _maybeAutoAdvance(value);
         }
         if (nowUtc.difference(lastProgressWrite) >=
             const Duration(seconds: 5)) {
@@ -9287,9 +9311,29 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     Player target,
     JellyfinSubtitle subtitle,
   ) async {
-    final url = kIsWeb
-        ? WebProxy.instance.media(subtitle.vttUrl)
-        : subtitle.url;
+    if (kIsWeb) {
+      final routed = await WebProxy.instance.route(Uri.parse(subtitle.vttUrl));
+      final response = await http
+          .get(routed.uri, headers: routed.headers)
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw StateError('Subtitles returned HTTP ${response.statusCode}');
+      }
+      final cues = parseSubtitleCues(utf8.decode(response.bodyBytes, allowMalformed: true));
+      if (cues.isEmpty) {
+        throw StateError('Subtitle file had no readable lines');
+      }
+      if (mounted) {
+        setState(() {
+          _webCues = cues;
+          _selectedServerSubtitle = subtitle;
+          subtitlesEnabled = true;
+          statusMessage = 'Subtitles: ${subtitle.title}';
+        });
+      }
+      return;
+    }
+    final url = subtitle.url;
     await target.setSubtitleTrack(
       SubtitleTrack.uri(
         url,
@@ -9303,6 +9347,46 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         statusMessage = 'Subtitles: ${subtitle.title}';
       });
     }
+  }
+
+  /// Subtitle lines for the web app, drawn over the picture.
+  Widget _webSubtitleOverlay() {
+    if (!kIsWeb || _webCues.isEmpty || !subtitlesEnabled) {
+      return const SizedBox.shrink();
+    }
+    final shifted = position - Duration(milliseconds: (subtitleDelaySeconds * 1000).round());
+    final text = subtitleTextAt(_webCues, shifted);
+    if (text == null) {
+      return const SizedBox.shrink();
+    }
+    final height = MediaQuery.sizeOf(context).height;
+    final bottom = (height * (100 - subtitlePosition) / 100).clamp(24.0, height / 2);
+    return IgnorePointer(
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(24, 0, 24, bottom),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: subtitleBackground.withValues(alpha: 0.55 * subtitleOpacity),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: subtitleForeground.withValues(alpha: subtitleOpacity),
+                fontSize: (subtitleFontSize * 0.55).clamp(16.0, 40.0),
+                fontWeight: FontWeight.w600,
+                height: 1.25,
+                shadows: const [Shadow(blurRadius: 3, color: Colors.black)],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   String _streamHost() {
@@ -9650,6 +9734,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     final current = player;
     if (current == null) {
       return;
+    }
+    if (kIsWeb && !value && mounted) {
+      setState(() => _webCues = const []);
     }
     try {
       if (!value) {
@@ -10288,7 +10375,45 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     }
   }
 
+  // The video that has already moved on, so the end of an episode starts the
+  // next one once even though both the player's "completed" signal and the
+  // position check below notice it.
+  String? _completedHandledFor;
+
+  /// Starts the next episode when this one runs out. The player's own
+  /// "completed" signal is not reliable everywhere (browsers in particular),
+  /// and without it the Play next button waited for a tap forever.
+  void _maybeAutoAdvance(Duration at) {
+    final total = duration.inMilliseconds;
+    if (total <= 0) {
+      return;
+    }
+    if (at.inMilliseconds < total - 60000) {
+      _completedHandledFor = null;
+      return;
+    }
+    if (!autoplayNext ||
+        _hasMixedSession ||
+        _episodeTransitionInProgress ||
+        at.inMilliseconds < total - 1500) {
+      return;
+    }
+    final hasNext =
+        (_seriesMode && _hasNextSeriesEpisode) ||
+        (widget.nextEpisodeStreamUrl?.trim().isNotEmpty ?? false);
+    if (!hasNext) {
+      return;
+    }
+    unawaited(_handlePlaybackCompleted());
+  }
+
   Future<void> _handlePlaybackCompleted({bool force = false}) async {
+    if (!force) {
+      if (_completedHandledFor == _activeMedia.id) {
+        return;
+      }
+      _completedHandledFor = _activeMedia.id;
+    }
     await _saveFinalProgress();
     if (_hasMixedSession) {
       final session = widget.mixedSession!;
@@ -10531,7 +10656,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                 leading: _movieQueue[i].posterUrl?.trim().isNotEmpty == true
                     ? ClipRRect(
                         borderRadius: BorderRadius.circular(6),
-                        child: Image.network(
+                        child: NetImage(
                           _movieQueue[i].posterUrl!,
                           width: 42,
                           height: 62,
@@ -10827,7 +10952,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
             poster: _movieQueue[i].posterUrl?.trim().isNotEmpty == true
                 ? ClipRRect(
                     borderRadius: BorderRadius.circular(6),
-                    child: Image.network(
+                    child: NetImage(
                       _movieQueue[i].posterUrl!,
                       fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) =>
@@ -10956,7 +11081,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                     poster: session.entries[i].item.artwork.trim().isNotEmpty
                         ? ClipRRect(
                             borderRadius: BorderRadius.circular(6),
-                            child: Image.network(
+                            child: NetImage(
                               session.entries[i].item.artwork,
                               fit: BoxFit.cover,
                               errorBuilder: (_, __, ___) =>
@@ -11138,7 +11263,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
             thumbnail: _seriesEpisodes[i].posterUrl?.trim().isNotEmpty == true
                 ? ClipRRect(
                     borderRadius: BorderRadius.circular(4),
-                    child: Image.network(
+                    child: NetImage(
                       _seriesEpisodes[i].posterUrl!,
                       fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) => const Icon(Icons.tv),
@@ -12601,7 +12726,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
             child: ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: _currentTopPosterUrl()?.trim().isNotEmpty == true
-                  ? Image.network(
+                  ? NetImage(
                       _currentTopPosterUrl()!,
                       fit: BoxFit.cover,
                       errorBuilder: (_, __, ___) =>
@@ -12736,7 +12861,10 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                     await current.setSubtitleTrack(SubtitleTrack.no());
                   } catch (_) {}
                   if (mounted) {
-                    setState(() => _selectedServerSubtitle = null);
+                    setState(() {
+                      _selectedServerSubtitle = null;
+                      _webCues = const [];
+                    });
                   }
                   if (ctx.mounted) {
                     Navigator.pop(ctx);
@@ -12747,7 +12875,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
               ListTile(
                 leading: Icon(
                   identical(_selectedServerSubtitle, subtitle) &&
-                          selectedTrack.subtitle.uri
+                          (kIsWeb || selectedTrack.subtitle.uri)
                       ? Icons.check_circle
                       : Icons.subtitles_outlined,
                 ),
@@ -13146,9 +13274,15 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                   body: activePlayer == null || activeVideo == null
                       ? const Center(child: CircularProgressIndicator())
                       : MediaPlayerChrome(
-                          video: Video(
-                            controller: activeVideo,
-                            controls: NoVideoControls,
+                          video: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Video(
+                                controller: activeVideo,
+                                controls: NoVideoControls,
+                              ),
+                              _webSubtitleOverlay(),
+                            ],
                           ),
                           title: _activeMedia.title,
                           metadata: _currentTopMetaLine(),
@@ -13157,7 +13291,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                               _currentTopPosterUrl()?.trim().isNotEmpty == true
                               ? ClipRRect(
                                   borderRadius: BorderRadius.circular(6),
-                                  child: Image.network(
+                                  child: NetImage(
                                     _currentTopPosterUrl()!,
                                     fit: BoxFit.cover,
                                     errorBuilder: (_, __, ___) =>
@@ -13365,7 +13499,7 @@ class _SeriesDetailsScreenState extends State<_SeriesDetailsScreen> {
                   alignment: Alignment.center,
                   child: Icon(icon, size: 40, color: muted),
                 )
-              : Image.network(
+              : NetImage(
                   url,
                   width: width,
                   height: height,
@@ -13634,7 +13768,7 @@ class _SeriesDetailsScreenState extends State<_SeriesDetailsScreen> {
                   left: 0,
                   right: 0,
                   height: box.maxHeight * (narrow ? 0.5 : 0.85),
-                  child: Image.network(
+                  child: NetImage(
                     backdrop,
                     fit: BoxFit.cover,
                     alignment: Alignment.topCenter,
@@ -13993,7 +14127,9 @@ class _PlaylistDetailsScreenState extends State<_PlaylistDetailsScreen> {
                   leading: item.posterUrl == null || item.posterUrl!.isEmpty
                       ? const CircleAvatar(child: Icon(Icons.movie))
                       : CircleAvatar(
-                          backgroundImage: NetworkImage(item.posterUrl!),
+                          backgroundImage: NetworkImage(
+                            WebProxy.instance.image(item.posterUrl!),
+                          ),
                         ),
                   title: Text(item.title),
                   subtitle: Text(

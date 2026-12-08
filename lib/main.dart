@@ -1,3 +1,4 @@
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'features/millitop_ai/mavae_host.dart';
 import 'screens/watch_party_panel.dart';
 import 'screens/sports_schedule_screen.dart';
@@ -1091,7 +1092,7 @@ class _LauncherState extends State<Launcher>
                           ))
                   : InteractiveViewer(
                       child: Center(
-                        child: Image.network(
+                        child: NetImage(
                           active.originalUrl,
                           headers: _sharedFamilyHeadersForUrl(
                             active.originalUrl,
@@ -1593,7 +1594,7 @@ class _LauncherState extends State<Launcher>
                                               sharedFamilyVideoController!,
                                           controls: NoVideoControls,
                                         ))
-                                : Image.network(
+                                : NetImage(
                                     active.thumbnailUrl,
                                     fit: BoxFit.cover,
                                     headers: _sharedFamilyHeadersForUrl(
@@ -2350,7 +2351,7 @@ class _LauncherState extends State<Launcher>
                         color: const Color(0xFF141414),
                         child: cover == null
                             ? const Icon(Icons.album, color: Colors.white70)
-                            : Image.network(
+                            : NetImage(
                                 cover,
                                 key: ValueKey(cover),
                                 fit: BoxFit.cover,
@@ -2535,7 +2536,7 @@ class _LauncherState extends State<Launcher>
                                       Icons.album,
                                       color: Colors.white70,
                                     )
-                                  : Image.network(
+                                  : NetImage(
                                       cover,
                                       key: ValueKey(cover),
                                       fit: BoxFit.cover,

@@ -1,3 +1,4 @@
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -347,7 +348,7 @@ class _LiveTvOsdState extends State<LiveTvOsd> {
             child:
                 widget.channelLogo != null &&
                     widget.channelLogo!.trim().isNotEmpty
-                ? Image.network(
+                ? NetImage(
                     widget.channelLogo!,
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) => _logoFallback(),

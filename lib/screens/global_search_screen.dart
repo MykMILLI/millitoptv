@@ -1,3 +1,4 @@
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -960,7 +961,7 @@ class _ResultCard extends StatelessWidget {
                   if (poster.isEmpty)
                     placeholder
                   else
-                    Image.network(
+                    NetImage(
                       poster,
                       fit: match.mediaType == 'channel'
                           ? BoxFit.contain

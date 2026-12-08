@@ -1,3 +1,4 @@
+import 'package:millitop_tv/services/web_proxy.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -299,7 +300,7 @@ class _LibraryBrowserScreenState extends State<LibraryBrowserScreen> {
                                     item.kind != LibraryMediaKind.folder
                                 ? CircleAvatar(
                                     backgroundImage: NetworkImage(
-                                      enriched!.posterUrl!,
+                                      WebProxy.instance.image(enriched!.posterUrl!),
                                     ),
                                   )
                                 : Icon(

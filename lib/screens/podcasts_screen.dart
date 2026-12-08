@@ -1,3 +1,4 @@
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -244,7 +245,7 @@ class _PodcastsScreenState extends State<PodcastsScreen> {
       height: size,
       child: url.isEmpty
           ? const Icon(Icons.podcasts, size: 36)
-          : Image.network(
+          : NetImage(
               url,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) =>

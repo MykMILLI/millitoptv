@@ -1,3 +1,4 @@
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -146,7 +147,7 @@ class _HomeContinueCardState extends State<HomeContinueCard> {
                     if (url.isEmpty)
                       placeholder
                     else
-                      Image.network(
+                      NetImage(
                         url,
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) => placeholder,

@@ -103,6 +103,39 @@ class WebProxy {
     return (uri: uri, headers: <String, String>{'x-proxy-session': session});
   }
 
+  /// True while a proxy session is ready to use without waiting.
+  bool get hasFreshSession => _sessionFresh;
+
+  /// A URL the browser can load a picture from. Posters and cover art live on
+  /// other sites (often plain http), which a web page may not load directly,
+  /// so they take the same route as streams. Marked as a picture so a screen
+  /// full of posters does not use up the simultaneous-stream limit. Returns
+  /// [url] unchanged off the web, for same-origin pictures, or before a
+  /// session exists.
+  String image(String url) {
+    if (!kIsWeb) {
+      return url;
+    }
+    final target = Uri.tryParse(url);
+    if (target == null || !needsProxy(target)) {
+      return url;
+    }
+    unawaited(ensureSession());
+    final session = _sessionFresh ? _session : null;
+    if (session == null) {
+      return url;
+    }
+    return Uri.parse('${Uri.base.origin}$_streamPath')
+        .replace(
+          queryParameters: <String, String>{
+            't': session,
+            'u': target.toString(),
+            'k': 'img',
+          },
+        )
+        .toString();
+  }
+
   /// A URL the browser's media player can load for [url].
   ///
   /// Media elements cannot send headers, so the session rides in the query.

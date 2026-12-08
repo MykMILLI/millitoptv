@@ -1,5 +1,6 @@
 // ignore_for_file: deprecated_member_use, unnecessary_getters_setters
 
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:millitop_tv/services/web_proxy.dart';
 import 'watch_party_panel.dart';
@@ -9,6 +10,7 @@ import 'dart:math' as math;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -668,6 +670,9 @@ class _MusicScreenState extends State<MusicScreen>
   List<String> credits = [];
   bool loadingLyrics = false;
   bool playerSheetOpen = false;
+  // The player sheet is its own route, so it does not rebuild when this
+  // screen does. It listens to this instead and always shows what is playing.
+  final ValueNotifier<int> _sheetTick = ValueNotifier<int>(0);
   bool immersiveSearchLoading = false;
   List<MusicTrack> immersiveSearchResults = [];
   final selectedTrackIds = <String>{};
@@ -1144,8 +1149,30 @@ class _MusicScreenState extends State<MusicScreen>
       MusicMiniPlayerService.instance.screenOwner = null;
     }
     vinylController?.dispose();
+    _sheetTick.dispose();
     super.dispose();
   }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    if (!playerSheetOpen) return;
+    final phase = WidgetsBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.transientCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _sheetTick.value++;
+      });
+    } else {
+      _sheetTick.value++;
+    }
+  }
+
+  Widget _livePlayerSheet() => ValueListenableBuilder<int>(
+    valueListenable: _sheetTick,
+    builder: (context, _, __) => _mobilePlayerSheet(),
+  );
 
   void _syncMiniPlayerFromState({bool showMini = false}) {
     // Pushing the whole queue to Android every second made the app stutter;
@@ -4975,7 +5002,7 @@ class _MusicScreenState extends State<MusicScreen>
       context: context,
       isScrollControlled: true,
       builder: (_) =>
-          FractionallySizedBox(heightFactor: 0.94, child: _mobilePlayerSheet()),
+          FractionallySizedBox(heightFactor: 0.94, child: _livePlayerSheet()),
     );
     if (mounted) {
       setState(() => playerSheetOpen = false);
@@ -6889,7 +6916,7 @@ class _MusicScreenState extends State<MusicScreen>
     }
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
-      child: Image.network(
+      child: NetImage(
         url,
         // Keyed by the art itself and never "gapless": the previous song's
         // cover must not stay up while the new one loads.
@@ -9128,24 +9155,28 @@ class _MusicScreenState extends State<MusicScreen>
         child: Column(
           children: [
             const SizedBox(height: 8),
-            SizedBox(
-              width: 280,
-              height: 280,
-              child: _vinylDeck(
-                context,
-                track,
-                size: 280,
-                includeVisualizer: false,
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 340),
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: _coverArt(track, radius: 14),
+                ),
               ),
             ),
             const SizedBox(height: 14),
             Text(
               track.title,
-              style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w700),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700),
             ),
             Text(
               track.artist,
-              style: TextStyle(color: _MusicPaint.onSurface70, fontSize: 22),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: _MusicPaint.onSurface70, fontSize: 18),
             ),
             TextButton(
               onPressed: () => unawaited(_openAlbumContext(track)),
@@ -9480,7 +9511,7 @@ class _MusicScreenState extends State<MusicScreen>
               isScrollControlled: true,
               builder: (_) => FractionallySizedBox(
                 heightFactor: 0.94,
-                child: _mobilePlayerSheet(),
+                child: _livePlayerSheet(),
               ),
             );
             if (mounted) {

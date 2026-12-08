@@ -1,6 +1,7 @@
 // Live TV's "Sports schedule": the same Game Day list as the home screen,
 // bigger, plus picking teams. Choosing a live or upcoming game pops it back to
 // Live TV, which finds the channel (Cleveland stations for CBS/ABC/NBC/FOX).
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -167,7 +168,7 @@ class _TeamPickerState extends State<_TeamPicker> {
                   value: t.following,
                   onChanged: (_) => unawaited(_toggle(t)),
                   title: Text(t.name),
-                  secondary: t.logo.isEmpty ? null : SizedBox(width: 32, height: 32, child: Image.network(t.logo, errorBuilder: (_, _, _) => const SizedBox())),
+                  secondary: t.logo.isEmpty ? null : SizedBox(width: 32, height: 32, child: NetImage(t.logo, errorBuilder: (_, _, _) => const SizedBox())),
                 ),
             ]);
     }

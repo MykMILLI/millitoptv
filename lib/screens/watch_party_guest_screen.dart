@@ -1,3 +1,4 @@
+import 'package:millitop_tv/widgets/net_image.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -321,7 +322,7 @@ class _AudioOnly extends StatelessWidget {
           if (media.posterUrl != null)
             ClipRRect(
               borderRadius: BorderRadius.circular(12),
-              child: Image.network(
+              child: NetImage(
                 media.posterUrl!,
                 width: 240,
                 height: 240,
