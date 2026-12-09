@@ -76,6 +76,7 @@ class DeviceConnection {
       '/api/device/ai/chat',
       '/api/device/ai/sports',
       '/api/device/sports',
+      '/api/device/hub-calls',
       '/api/device/mavae/lessons',
       '/api/device/mavae/teach',
       '/api/device/mavae/drive',

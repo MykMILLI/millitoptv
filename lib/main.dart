@@ -4,6 +4,8 @@ import 'screens/watch_party_panel.dart';
 import 'screens/sports_schedule_screen.dart';
 import 'widgets/sports_scoreboards.dart';
 import 'services/sports_service.dart';
+import 'services/hub_calls.dart';
+import 'widgets/hub_alerts_layer.dart';
 import 'screens/overnight_window_guard.dart';
 import 'services/sleep_mode.dart';
 import 'services/web_proxy.dart';
@@ -297,12 +299,14 @@ class _MillitopAppState extends State<MillitopApp> {
                     ),
                   );
                 },
+                child: HubAlertsLayer(
                 child: WatchPartyOverlay(
                   child: AppUpdateOverlay(
                     child: WebUpdateBanner(
                       child: child ?? const SizedBox.shrink(),
                     ),
                   ),
+                ),
                 ),
               ),
             ),
@@ -649,6 +653,8 @@ class _LauncherState extends State<Launcher>
   void initState() {
     super.initState();
     _billingNotices.onProfileChanged(widget.profileId);
+    // Home Hub notifications and family calls for this profile's person (HubAlertsLayer shows them).
+    unawaited(HubCalls.instance.setProfile(widget.profileId));
     musicMiniSpinController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 6),
@@ -740,6 +746,7 @@ class _LauncherState extends State<Launcher>
     SleepMode.instance.removeListener(_onSleepModeChanged);
     _billingController.dispose();
     unawaited(_billingCheckout.restore());
+    if (HubCalls.instance.profileId == widget.profileId) unawaited(HubCalls.instance.setProfile(null));
     super.dispose();
   }
 
