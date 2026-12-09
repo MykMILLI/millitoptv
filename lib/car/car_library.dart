@@ -125,6 +125,20 @@ class CarLibrary {
       'android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT';
   static const _playbackStatusKey = 'android.media.extra.PLAYBACK_STATUS';
 
+  /// Lets one row use a different layout from its siblings (for example the
+  /// shuffle shortcuts as list rows above a grid of recent albums).
+  static const _singleItemStyleKey =
+      'android.media.browse.CONTENT_STYLE_SINGLE_ITEM_HINT';
+
+  /// Android's CONTENT_STYLE_CATEGORY_LIST_ITEM. Cars apply it to browsable
+  /// children only (folders drawn as icon + title rows).
+  static const _categoryListStyle = 3;
+
+  /// Package that owns the `ic_auto_*` vector icons (white, tinted by the car).
+  static const iconPackage = 'com.example.millitop_tv';
+  static Uri icon(String name) =>
+      Uri.parse('android.resource://$iconPackage/drawable/$name');
+
   int? _cachedProfile;
   MusicServerConfig? _config;
   CarMusicSource? _source;
@@ -170,10 +184,29 @@ class CarLibrary {
     if (parentId == AudioService.browsableRootId ||
         parentId == AudioService.recentRootId) {
       return [
-        _folder(const CarMediaId(CarMediaId.listenNow), 'Listen now'),
-        _folder(const CarMediaId(CarMediaId.library), 'Library'),
-        _folder(const CarMediaId(CarMediaId.podcasts), 'Podcasts'),
-        _folder(const CarMediaId(CarMediaId.mavae), 'Mavae'),
+        _folder(
+          const CarMediaId(CarMediaId.listenNow),
+          'Listen now',
+          art: icon('ic_auto_listen'),
+          // Recent albums as a grid of artwork.
+          childStyle: AndroidContentStyle.gridItemHintValue,
+        ),
+        _folder(
+          const CarMediaId(CarMediaId.library),
+          'Library',
+          art: icon('ic_auto_library'),
+          childStyle: _categoryListStyle,
+        ),
+        _folder(
+          const CarMediaId(CarMediaId.podcasts),
+          'Podcasts',
+          art: icon('ic_auto_podcasts'),
+        ),
+        _folder(
+          const CarMediaId(CarMediaId.mavae),
+          'Mavae',
+          art: icon('ic_auto_mavae'),
+        ),
       ];
     }
     final id = CarMediaId.parse(parentId);
@@ -189,10 +222,22 @@ class CarLibrary {
             _folder(
               const CarMediaId(CarMediaId.playlists),
               'Playlists',
+              subtitle: 'Your playlists',
+              art: icon('ic_auto_playlists'),
               childStyle: AndroidContentStyle.gridItemHintValue,
             ),
-            _folder(const CarMediaId(CarMediaId.favorites), 'Favourites'),
-            _folder(const CarMediaId(CarMediaId.stations), 'Stations'),
+            _folder(
+              const CarMediaId(CarMediaId.favorites),
+              'Favourites',
+              subtitle: 'Songs you starred',
+              art: icon('ic_auto_favorite'),
+            ),
+            _folder(
+              const CarMediaId(CarMediaId.stations),
+              'Stations',
+              subtitle: 'Radio from a song',
+              art: icon('ic_auto_station'),
+            ),
           ];
         case CarMediaId.playlists:
           final source = await _music();
@@ -232,6 +277,7 @@ class CarLibrary {
                 id: CarMediaId(CarMediaId.station, {'id': s.id}).encoded,
                 title: s.name,
                 artist: 'Station from ${s.seedTitle}',
+                artUri: icon('ic_auto_station'),
                 playable: true,
               ),
           ];
@@ -246,6 +292,7 @@ class CarLibrary {
                 id: CarMediaId(CarMediaId.ask, {'q': preset.question}).encoded,
                 title: preset.title,
                 artist: preset.subtitle ?? 'Ask Mavae',
+                artUri: icon('ic_auto_ask'),
                 playable: true,
                 extras: const {_groupKey: 'Ask Mavae'},
               ),
@@ -275,14 +322,22 @@ class CarLibrary {
       MediaItem(
         id: const CarMediaId(CarMediaId.shuffle, {'ctx': 'favorites'}).encoded,
         title: 'Shuffle my favourites',
+        artUri: icon('ic_auto_shuffle'),
         playable: true,
-        extras: const {_groupKey: 'Quick play'},
+        extras: const {
+          _groupKey: 'Quick play',
+          _singleItemStyleKey: AndroidContentStyle.listItemHintValue,
+        },
       ),
       MediaItem(
         id: const CarMediaId(CarMediaId.shuffle, {'ctx': 'library'}).encoded,
         title: 'Shuffle my library',
+        artUri: icon('ic_auto_shuffle'),
         playable: true,
-        extras: const {_groupKey: 'Quick play'},
+        extras: const {
+          _groupKey: 'Quick play',
+          _singleItemStyleKey: AndroidContentStyle.listItemHintValue,
+        },
       ),
     ];
     final recent = await _recentlyPlayed(profile);
@@ -306,6 +361,7 @@ class CarLibrary {
         MediaItem(
           id: CarMediaId(CarMediaId.shuffle, {'ctx': ctx}).encoded,
           title: 'Shuffle all',
+          artUri: icon('ic_auto_shuffle'),
           playable: true,
         ),
       for (var i = 0; i < tracks.length && i < 200; i++)
@@ -368,6 +424,7 @@ class CarLibrary {
           subtitle: show.author,
           art: Uri.tryParse(show.artwork),
           group: 'Shows you follow',
+          singleItemStyle: AndroidContentStyle.gridItemHintValue,
         ),
       );
     }
@@ -491,6 +548,7 @@ class CarLibrary {
     Uri? art,
     String? group,
     int childStyle = AndroidContentStyle.listItemHintValue,
+    int? singleItemStyle,
   }) => MediaItem(
     id: id.encoded,
     title: title,
@@ -498,9 +556,12 @@ class CarLibrary {
     artUri: art,
     playable: false,
     extras: {
-      AndroidContentStyle.playableHintKey: childStyle,
+      AndroidContentStyle.playableHintKey: childStyle == _categoryListStyle
+          ? AndroidContentStyle.listItemHintValue
+          : childStyle,
       AndroidContentStyle.browsableHintKey: childStyle,
       _groupKey: ?group,
+      _singleItemStyleKey: ?singleItemStyle,
     },
   );
 

@@ -1,6 +1,7 @@
 import '../../screens/watch_party_panel.dart';
 import '../../services/watch_party/watch_party_service.dart';
 import 'package:flutter/material.dart';
+import '../cast_button.dart';
 import '../mavae_mark.dart';
 
 enum PlayerSidePanel { none, queue, episodes }
@@ -389,6 +390,9 @@ class _MediaPlayerChromeState extends State<MediaPlayerChrome> {
             Icons.info_outline,
             widget.onDescription,
           ),
+          // Sends what is playing to a TV or speaker; hidden where Cast
+          // isn't available.
+          const CastButton(),
           if (widget.onMavae != null)
             IconButton(
               key: const ValueKey('player-ask-mavae'),

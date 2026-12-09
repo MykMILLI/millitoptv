@@ -19,3 +19,5 @@ Music: tapping a song in Made from your library or Recently played now plays tha
 Account: fixed the 'Account response format is unsupported' error. The billing request was being answered by the household sign-in route; billing now has its own address.
 Rooms & speakers: play music in sync across any MILLITOP devices, group them into rooms, start on one device and send it to another or back to your phone. Find it under Settings > Music, or tap Play in rooms in Music.
 NFC tags: set up tags that move music, pause rooms, change volume or open a screen, and write them from the app. Find it under Settings > Music > NFC tags.
+Cast: a Cast button now sits in line with the player buttons in Music (including the mini player), Live TV, Movies & Series and Podcasts on Android phones and tablets, so you can send what is playing to a TV or speaker. Android 17 asks for Nearby devices access the first time it looks for devices.
+Android Auto: the car screen looks different. Each tab has an icon, Listen now shows recent albums as a grid of artwork under the shuffle shortcuts, Library and Mavae use icon rows, and followed podcast shows appear as a grid of cover art.

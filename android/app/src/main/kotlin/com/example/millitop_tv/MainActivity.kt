@@ -130,9 +130,46 @@ class MainActivity : AudioServiceActivity() {
                             }
                         }
                     }
+                    "requestLocalNetwork" -> requestLocalNetworkPermission(result)
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private var pendingLocalNetwork: MethodChannel.Result? = null
+    private val localNetworkRequestCode = 4137
+    private val localNetworkPermission = "android.permission.ACCESS_LOCAL_NETWORK"
+
+    /**
+     * Android 17 (API 37) blocks local-network traffic, including Cast device
+     * discovery, until this permission is granted. Older versions allow it.
+     */
+    private fun requestLocalNetworkPermission(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < 37 ||
+            checkSelfPermission(localNetworkPermission) == PackageManager.PERMISSION_GRANTED) {
+            result.success(true)
+            return
+        }
+        if (pendingLocalNetwork != null) {
+            result.error("BUSY", "A local network request is already showing.", null)
+            return
+        }
+        pendingLocalNetwork = result
+        requestPermissions(arrayOf(localNetworkPermission), localNetworkRequestCode)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == localNetworkRequestCode) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pendingLocalNetwork?.success(granted)
+            pendingLocalNetwork = null
+        }
     }
 
     private var pendingNfcWrite: MethodChannel.Result? = null

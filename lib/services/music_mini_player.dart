@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'app_log.dart';
+import 'cast/cast_service.dart';
 import 'music_audio_focus.dart';
 import 'music_search.dart';
 import 'music_service.dart';
@@ -125,6 +126,38 @@ class MusicMiniPlayerService extends ChangeNotifier {
         }
       }),
     );
+  }
+
+  /// What the mini player's Cast button sends: this song and the ones after
+  /// it, from the current position.
+  CastRequest? castRequest() {
+    final items = <CastItem>[];
+    for (final track in _queue.skip(_queueIndex).take(50)) {
+      final url = track.streamUrl?.trim() ?? '';
+      if (url.isEmpty) {
+        if (items.isEmpty) {
+          return null;
+        }
+        continue;
+      }
+      items.add(
+        CastItem(
+          url: url,
+          title: track.title,
+          subtitle: track.artist,
+          artist: track.artist,
+          album: track.album,
+          posterUrl: coverArtUrl(track),
+          audioOnly: true,
+          duration: track.durationSeconds > 0
+              ? Duration(seconds: track.durationSeconds)
+              : null,
+        ),
+      );
+    }
+    return items.isEmpty
+        ? null
+        : CastRequest(items: items, position: position);
   }
 
   Duration get position => _player?.state.position ?? Duration.zero;

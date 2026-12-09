@@ -1,5 +1,7 @@
 import 'package:millitop_tv/widgets/net_image.dart';
 import 'features/millitop_ai/mavae_host.dart';
+import 'widgets/cast_button.dart';
+import 'services/cast/cast_service.dart';
 import 'screens/watch_party_panel.dart';
 import 'screens/sports_schedule_screen.dart';
 import 'widgets/sports_scoreboards.dart';
@@ -141,6 +143,8 @@ Future<void> _main() async {
   }
 
   await AndroidTvPlatform.instance.initialize();
+  // After TV detection: a TV is a Cast receiver, not a sender.
+  unawaited(CastService.instance.initialize());
   runApp(const MillitopApp());
   unawaited(DeviceConnection.instance.start());
   unawaited(WebAppCatalog.instance.start());
@@ -2523,6 +2527,7 @@ class _LauncherState extends State<Launcher>
                         unawaited(MusicMiniPlayerService.instance.playNext()),
                     icon: const Icon(Icons.skip_next),
                   ),
+                  CastButton(requestBuilder: MusicMiniPlayerService.instance.castRequest),
                   IconButton(
                     tooltip: 'Close mini player',
                     onPressed: () =>
@@ -2729,6 +2734,7 @@ class _LauncherState extends State<Launcher>
                           icon: const Icon(Icons.skip_next),
                         ),
                         const Spacer(),
+                        CastButton(requestBuilder: MusicMiniPlayerService.instance.castRequest),
                         OutlinedButton.icon(
                           onPressed: () => setState(
                             () => showMusicMiniQueuePanel =

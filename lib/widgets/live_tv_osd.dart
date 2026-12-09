@@ -4,8 +4,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../services/cast/cast_service.dart';
 import '../services/live_tv_epg.dart';
 import '../theme/millitop_visual_theme.dart';
+import 'cast_button.dart';
 
 class LiveTvOsd extends StatefulWidget {
   final String channelName;
@@ -708,6 +710,11 @@ class _LiveTvOsdState extends State<LiveTvOsd> {
           onPressed: () => _perform(widget.onAudio!),
         ),
       ],
+      if (CastService.instance.enabled) ...[
+        const SizedBox(width: 8),
+        // Keep the OSD alive while the picker is open, like other controls.
+        _OsdCastControl(onInteraction: widget.onInteraction),
+      ],
       const SizedBox(width: 8),
       _OsdIconControl(
         tooltip: fullScreenTooltip,
@@ -779,6 +786,21 @@ class _OsdIconControlState extends State<_OsdIconControl> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The Cast button, in line with the other OSD controls. Any tap on it keeps
+/// the OSD on screen while the device picker is opening.
+class _OsdCastControl extends StatelessWidget {
+  final VoidCallback onInteraction;
+  const _OsdCastControl({required this.onInteraction});
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      onPointerDown: (_) => onInteraction(),
+      child: const CastButton(color: Colors.white),
     );
   }
 }

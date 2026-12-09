@@ -270,6 +270,62 @@ void main() {
       },
     );
 
+    test('tabs carry icons and each section picks its own layout', () async {
+      final library = _library();
+      final root = await library.children(AudioService.browsableRootId);
+      for (final tab in root) {
+        expect(
+          tab.artUri.toString(),
+          startsWith('android.resource://com.example.millitop_tv/drawable/ic_auto_'),
+          reason: '${tab.title} needs a tab icon',
+        );
+      }
+      int? playableStyle(MediaItem i) =>
+          i.extras?[AndroidContentStyle.playableHintKey] as int?;
+      int? browsableStyle(MediaItem i) =>
+          i.extras?[AndroidContentStyle.browsableHintKey] as int?;
+      final byTitle = {for (final t in root) t.title: t};
+      // Recent albums as a grid; Library folders as icon rows; episodes list.
+      expect(playableStyle(byTitle['Listen now']!),
+          AndroidContentStyle.gridItemHintValue);
+      expect(browsableStyle(byTitle['Library']!), 3);
+      // Category style is browsable-only, so playable rows stay a list.
+      expect(playableStyle(byTitle['Library']!),
+          AndroidContentStyle.listItemHintValue);
+      expect(playableStyle(byTitle['Podcasts']!),
+          AndroidContentStyle.listItemHintValue);
+
+      final lib = await library.children(
+        const CarMediaId(CarMediaId.library).encoded,
+      );
+      expect(lib.map((i) => i.title), ['Playlists', 'Favourites', 'Stations']);
+      expect(lib.every((i) => i.artUri != null), isTrue);
+    });
+
+    test('Listen now keeps shuffle shortcuts as rows above the grid', () async {
+      final items = await _library().children(
+        const CarMediaId(CarMediaId.listenNow).encoded,
+      );
+      const single = 'android.media.browse.CONTENT_STYLE_SINGLE_ITEM_HINT';
+      final shuffles = items.where((i) => i.title.startsWith('Shuffle')).toList();
+      expect(shuffles, hasLength(2));
+      for (final item in shuffles) {
+        expect(item.artUri, isNotNull);
+        expect(item.extras?[single], AndroidContentStyle.listItemHintValue);
+      }
+      // A group's rows must be contiguous or the car splits the header.
+      final groups = [
+        for (final i in items)
+          i.extras?['android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT'],
+      ];
+      final collapsed = <Object?>[];
+      for (final g in groups) {
+        if (collapsed.isEmpty || collapsed.last != g) collapsed.add(g);
+      }
+      expect(collapsed.toSet().length, collapsed.length,
+          reason: 'each group title appears once, contiguously');
+    });
+
     test('without Music sign-in the car explains what to do', () async {
       final library = _library(config: null);
       final items = await library.children(
