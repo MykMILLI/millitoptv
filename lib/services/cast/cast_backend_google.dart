@@ -21,7 +21,6 @@ class GoogleCastBackend implements CastBackend {
     if (!available || _initialized) {
       return;
     }
-    GoogleCastLogger.level = CastLogLevel.error;
     const appId = GoogleCastDiscoveryCriteria.kDefaultApplicationId;
     final options = GoogleCastOptionsAndroid(appId: appId);
     await Future<void>.sync(
