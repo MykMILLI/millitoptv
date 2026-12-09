@@ -49,6 +49,7 @@ class HubCalls extends ChangeNotifier {
   String _profileName = '';
   Timer? _poll, _heartbeat, _inviteTimer, _noAnswer;
   bool _polling = false;
+  bool _listening = false;
   int _afterSignal = 0;
   int? _afterNote;                       // null: the first look only starts the count
   final _ignored = <String>{};
@@ -76,17 +77,35 @@ class HubCalls extends ChangeNotifier {
     if (profileId == _profileId) return;
     if (room != null) await hangUp();
     _profileId = profileId;
-    _profileName = profileId == null ? '' : (await HouseholdStore.instance.profileById(profileId))?.name ?? '';
+    String name = '';
+    if (profileId != null) {
+      try {
+        name = (await HouseholdStore.instance.profileById(profileId))?.name ?? '';
+      } catch (_) {
+        name = '';                       // no household database yet (first run, tests): nothing to listen for
+      }
+    }
+    if (_profileId != profileId) return; // the profile changed again while we looked it up
+    _profileName = name;
     _afterSignal = 0;
     _afterNote = null;
     _ignored.clear();
     notes.clear();
-    _poll?.cancel();
-    if (_profileId != null && _profileName.isNotEmpty) {
-      unawaited(_tick());
-      _poll = Timer.periodic(const Duration(seconds: 2), (_) => unawaited(_tick()));
+    if (!_listening) {
+      _listening = true;
+      DeviceConnection.instance.homeHub.addListener(_restartPolling);
     }
+    _restartPolling();
     notifyListeners();
+  }
+
+  /// Poll only while a profile is open AND this household uses Home Hub (turned on for it on the dashboard).
+  void _restartPolling() {
+    _poll?.cancel();
+    _poll = null;
+    if (_profileId == null || _profileName.isEmpty || !DeviceConnection.instance.homeHubEnabled) return;
+    unawaited(_tick());
+    _poll = Timer.periodic(const Duration(seconds: 2), (_) => unawaited(_tick()));
   }
 
   Future<Map<String, dynamic>> _post(String action, [Map<String, dynamic> body = const {}]) {
