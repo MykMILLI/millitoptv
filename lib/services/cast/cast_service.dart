@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 
 import '../android_tv_platform.dart';
 import '../app_log.dart';
-import '../watch_party/watch_party_models.dart';
 import '../watch_party/watch_party_service.dart';
 import 'cast_backend.dart';
 
@@ -180,7 +179,7 @@ class CastService extends ChangeNotifier {
       _deviceName = device.name;
       _connected = true;
       notifyListeners();
-      return castNow(request: request);
+      return await castNow(request: request);
     } on TimeoutException {
       _error = 'Timed out connecting to ${device.name}.';
       return false;
