@@ -147,3 +147,16 @@ test('if the expressive voice is down she still reads in her usual voice, never 
   assert.equal(readExpressive({ env: { MAVAE_EXPRESSIVE_TTS_URL: 'http://gpu:8795/', MAVAE_EXPRESSIVE_TTS_KEY: 'k' } }).url, 'http://gpu:8795');
   assert.equal(readExpressive({ env: {}, read: () => { throw new Error('none'); } }), null);
 });
+
+test('fast conversation lines skip the slow GPU voice unless that exact line is already voiced', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push(String(url));
+    return { ok: true, arrayBuffer: async () => new TextEncoder().encode('ID3audio').buffer, json: async () => ({ voices: [] }) };
+  };
+  const v = new MavaeVoice({ baseUrl: 'http://tts', voice: 'af_heart', fetchImpl, expressive: () => ({ url: 'http://gpu:8795', key: 'k' }), log: {} });
+  const clip = await v.synthesize('Sure thing.', { mood: 'warm', expressive: true, expressiveCachedOnly: true });
+  assert.ok(clip);
+  assert.ok(calls.every(u => !u.startsWith('http://gpu:8795')), 'the GPU voice must not be called');
+  assert.ok(calls.some(u => u.startsWith('http://tts')), 'her usual voice answers');
+});

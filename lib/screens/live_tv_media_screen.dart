@@ -37,6 +37,7 @@ import '../services/global_playlists.dart';
 import '../widgets/mixed_playlist_picker.dart';
 import '../services/device_connection.dart';
 import '../services/firefox_browser.dart';
+import '../services/continue_watching.dart';
 import '../services/home_preferences.dart';
 import '../services/jellyfin_client.dart';
 import '../services/live_tv_control.dart';
@@ -464,6 +465,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
   final Map<String, Future<List<JellyfinEntry>>> jellyfinLibraryFetches = {};
   final Map<String, JellyfinUserData> jellyfinUserData = {};
   List<JellyfinEntry> jellyfinResume = const [];
+  Map<String, Map<String, dynamic>> _continueProgress = const {};
+  DateTime? _continueLoadedAt;
   List<JellyfinEntry> jellyfinNextUp = const [];
   List<JellyfinEntry> jellyfinLatest = const [];
   List<JellyfinEntry> jellyfinSimilar = const [];
@@ -4998,6 +5001,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
               item,
               subtitle:
                   'S${episode.season}E${episode.episode} ${episode.title}',
+              streamUrl: episode.streamUrl,
             );
             final libraryEpisode = _libraryItemFromEpisode(
               episode,
@@ -5181,7 +5185,11 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     );
   }
 
-  Future<void> _saveHistory(LiveTvMediaItem item, {String? subtitle}) async {
+  Future<void> _saveHistory(
+    LiveTvMediaItem item, {
+    String? subtitle,
+    String? streamUrl,
+  }) async {
     final origin = _originFor(item);
     if (origin == null) {
       return;
@@ -5197,15 +5205,61 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           title: item.title,
           subtitle: subtitle,
           posterUrl: item.posterUrl,
+          streamUrl: streamUrl ?? item.streamUrl,
           watchedAtUtc: DateTime.now().toUtc(),
         ),
       );
+      _continueLoadedAt = null;
       history = await HomePreferences().liveTvRecentMedia(widget.profileId);
       if (mounted) {
         setState(() {});
       }
       unawaited(_scheduleProfileSync());
     } catch (_) {}
+  }
+
+  /// Re-reads saved playback positions for the history list (at most every
+  /// 15 s, or when the history changed) so Continue Watching bars stay true
+  /// after coming back from the player.
+  Future<void> _recentMenu(LiveTvRecentMedia entry, Offset anchor) async {
+    final pick = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(anchor.dx, anchor.dy, anchor.dx, anchor.dy),
+      items: const [
+        PopupMenuItem(value: 'remove', child: Text('Remove from Continue Watching')),
+      ],
+    );
+    if (pick == 'remove') {
+      await _removeRecentMedia(entry);
+    }
+  }
+
+  void _refreshContinueProgress() {
+    final loaded = _continueLoadedAt;
+    if (loaded != null &&
+        DateTime.now().difference(loaded) < const Duration(seconds: 15)) {
+      return;
+    }
+    _continueLoadedAt = DateTime.now();
+    unawaited(() async {
+      final next = <String, Map<String, dynamic>>{};
+      final memory = VideoPlaybackMemory();
+      for (final entry in history) {
+        final url = entry.streamUrl;
+        if (url == null || url.isEmpty || next.containsKey(url)) {
+          continue;
+        }
+        try {
+          final record = await memory.loadProgress(url);
+          if (record.isNotEmpty) {
+            next[url] = record;
+          }
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() => _continueProgress = next);
+      }
+    }());
   }
 
   Future<void> _resumeRecentMedia(LiveTvRecentMedia recent) async {
@@ -6464,6 +6518,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       title: entry.title,
       sourceName: entry.sourceName,
     );
+    _refreshContinueProgress();
     final localHistory = history
         .where(
           (entry) =>
@@ -6472,55 +6527,42 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         )
         .toList();
     final localRecent = localHistory.where((entry) => !adultRecent(entry));
-    final localMovieRecent = localRecent
-        .where((entry) => entry.mediaType == 'movie')
-        .take(20)
-        .toList();
-    final localSeriesRecent = localRecent
-        .where(_isSeriesRecent)
-        .take(20)
-        .toList();
-    final jellyfinMovieResume = resume
-        .where((entry) => !entry.isEpisode && !entry.isSeries)
-        .toList();
-    final jellyfinSeriesResume = resume
-        .where((entry) => entry.isEpisode || entry.isSeries)
-        .toList();
-    MediaHomeCard recentCard(LiveTvRecentMedia entry) => MediaHomeCard(
-      id: 'recent-${entry.sourceId}-${entry.mediaId}',
-      title: entry.title,
-      subtitle: entry.subtitle ?? entry.sourceName,
-      imageUrl: entry.posterUrl,
-      badge: _sourceBadge(entry.sourceId).label,
-      badgeColor: _sourceBadge(entry.sourceId).color,
-      icon: _isSeriesRecent(entry) ? Icons.tv : Icons.movie_outlined,
-      onTap: () => unawaited(_resumeRecentMedia(entry)),
+    final continueLocal = ContinueWatching.build(
+      history,
+      _continueProgress,
+      include: (entry) =>
+          !isJellyfinSourceId(entry.sourceId) &&
+          visibleSourceIds.contains(entry.sourceId) &&
+          !adultRecent(entry),
     );
-    final continueMovieCards = <MediaHomeCard>[
-      for (final entry in jellyfinMovieResume)
-        _cardForJellyfin(entry, landscape: true),
-      for (final entry in localMovieRecent) recentCard(entry),
-    ];
-    if (continueMovieCards.isNotEmpty) {
-      rows.add(
-        MediaHomeRow(
-          title: 'Continue Watching Movies',
-          shape: MediaHomeCardShape.landscape,
-          cards: continueMovieCards,
-        ),
+    MediaHomeCard recentCard(ContinueItem item) {
+      final entry = item.recent;
+      return MediaHomeCard(
+        id: 'recent-${entry.sourceId}-${entry.mediaId}',
+        title: entry.title,
+        subtitle: item.detail,
+        imageUrl: entry.posterUrl,
+        progress: item.progress,
+        badge: _sourceBadge(entry.sourceId).label,
+        badgeColor: _sourceBadge(entry.sourceId).color,
+        icon: item.isSeries ? Icons.tv : Icons.movie_outlined,
+        onTap: () => unawaited(_resumeRecentMedia(entry)),
+        onMoreAt: (anchor) => unawaited(_recentMenu(entry, anchor)),
       );
     }
-    final continueSeriesCards = <MediaHomeCard>[
-      for (final entry in jellyfinSeriesResume)
-        _cardForJellyfin(entry, landscape: true),
-      for (final entry in localSeriesRecent) recentCard(entry),
+
+    // One Continue Watching row for every source: Jellyfin resume points
+    // (server-side) plus Xtream / M3U / NAS history with real progress.
+    final continueCards = <MediaHomeCard>[
+      for (final entry in resume) _cardForJellyfin(entry, landscape: true),
+      for (final item in continueLocal) recentCard(item),
     ];
-    if (continueSeriesCards.isNotEmpty) {
+    if (continueCards.isNotEmpty) {
       rows.add(
         MediaHomeRow(
-          title: 'Continue Watching Series',
+          title: 'Continue Watching',
           shape: MediaHomeCardShape.landscape,
-          cards: continueSeriesCards,
+          cards: continueCards,
         ),
       );
     }
@@ -6667,7 +6709,12 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     // Adult titles only ever appear here (and in the Adult tab), never in
     // the rows above, and only when the profile turned them on.
     if (showAdult) {
-      final adultRecentLocal = localHistory.where(adultRecent).take(12);
+      final adultRecentLocal = ContinueWatching.build(
+        localHistory,
+        _continueProgress,
+        limit: 12,
+        include: adultRecent,
+      );
       rows.add(
         MediaHomeRow(
           title: 'Adult',
@@ -6675,7 +6722,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           onAction: () => seeAll(_MediaTab.adult),
           cards: [
             for (final entry in jellyfinAdultResume) _cardForJellyfin(entry),
-            for (final entry in adultRecentLocal) recentCard(entry),
+            for (final item in adultRecentLocal) recentCard(item),
             for (final entry in jellyfinAdultLatest) _cardForJellyfin(entry),
             for (final item in adultItems.take(24)) _cardForItem(item),
           ],
@@ -13541,12 +13588,153 @@ class _SeriesDetailsScreenState extends State<_SeriesDetailsScreen> {
   late int season;
   bool spoilerSafe = false;
   late bool followed;
+  final VideoPlaybackMemory _memory = VideoPlaybackMemory();
+  Map<String, Map<String, dynamic>> _progress = {};
 
   @override
   void initState() {
     super.initState();
     season = widget.details.episodes.first.season;
     followed = widget.followed;
+    unawaited(_loadProgress());
+  }
+
+  /// Saved position for every episode, whatever source it came from.
+  Future<void> _loadProgress() async {
+    final next = <String, Map<String, dynamic>>{};
+    for (final episode in widget.details.episodes) {
+      try {
+        final record = await _memory.loadProgress(episode.streamUrl);
+        if (record.isNotEmpty) {
+          next[episode.streamUrl] = record;
+        }
+      } catch (_) {}
+    }
+    if (mounted) {
+      setState(() => _progress = next);
+    }
+  }
+
+  bool _isWatched(LiveTvSeriesEpisode e) {
+    final r = _progress[e.streamUrl];
+    return r != null && r['complete'] == true;
+  }
+
+  /// 0..1 for an episode that was started but not finished.
+  double? _partial(LiveTvSeriesEpisode e) {
+    final r = _progress[e.streamUrl];
+    if (r == null || r['complete'] == true) {
+      return null;
+    }
+    final position = (r['positionMs'] as num?)?.toInt() ?? 0;
+    final duration = (r['durationMs'] as num?)?.toInt() ?? 0;
+    if (position <= 0 || duration <= 0) {
+      return null;
+    }
+    return (position / duration).clamp(0.0, 1.0);
+  }
+
+  List<LiveTvSeriesEpisode> get _ordered => [...widget.details.episodes]
+    ..sort((a, b) {
+      final bySeason = a.season.compareTo(b.season);
+      return bySeason != 0 ? bySeason : a.episode.compareTo(b.episode);
+    });
+
+  DateTime _touched(LiveTvSeriesEpisode e) =>
+      DateTime.tryParse('${_progress[e.streamUrl]?['updatedAtUtc'] ?? ''}') ??
+      DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Where to carry on, from what this device has actually played: the episode
+  /// you were part-way through, otherwise the one after the last you finished.
+  LiveTvSeriesEpisode? get _resumeEpisode {
+    final ordered = _ordered;
+    final touched = ordered.where((e) => _progress.containsKey(e.streamUrl)).toList();
+    if (touched.isEmpty) {
+      return null;
+    }
+    touched.sort((a, b) => _touched(b).compareTo(_touched(a)));
+    final last = touched.first;
+    if (!_isWatched(last)) {
+      return last;
+    }
+    final at = ordered.indexOf(last);
+    // After a catch-up the furthest watched episode is what matters.
+    var furthest = at;
+    for (var i = 0; i < ordered.length; i++) {
+      if (_isWatched(ordered[i]) && i > furthest) {
+        furthest = i;
+      }
+    }
+    return furthest + 1 < ordered.length ? ordered[furthest + 1] : last;
+  }
+
+  double get _displayProgress =>
+      _localProgress > 0 ? _localProgress : widget.seriesProgress;
+
+  double get _localProgress {
+    final all = widget.details.episodes;
+    if (all.isEmpty) {
+      return 0;
+    }
+    return all.where(_isWatched).length / all.length;
+  }
+
+  Future<void> _mark(List<LiveTvSeriesEpisode> episodes, bool watched) async {
+    for (final episode in episodes) {
+      try {
+        await _memory.setWatched(episode.streamUrl, watched);
+      } catch (_) {}
+    }
+    await _loadProgress();
+  }
+
+  Future<void> _episodeMenu(LiveTvSeriesEpisode episode) async {
+    final ordered = _ordered;
+    final index = ordered.indexOf(episode);
+    final watched = _isWatched(episode);
+    final inSeason = ordered.where((e) => e.season == episode.season).toList();
+    final seasonDone = inSeason.every(_isWatched);
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(watched ? Icons.visibility_off_outlined : Icons.check_circle_outline),
+              title: Text(watched ? 'Mark unwatched' : 'Mark watched'),
+              onTap: () => Navigator.of(ctx).pop('one'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.playlist_add_check),
+              title: Text('Mark everything up to S${episode.season}E${episode.episode} watched'),
+              subtitle: const Text('Catch up to where you were'),
+              onTap: () => Navigator.of(ctx).pop('upto'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.done_all),
+              title: Text(seasonDone ? 'Mark season ${episode.season} unwatched' : 'Mark season ${episode.season} watched'),
+              onTap: () => Navigator.of(ctx).pop('season'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.restart_alt),
+              title: const Text('Mark the whole series unwatched'),
+              onTap: () => Navigator.of(ctx).pop('reset'),
+            ),
+          ],
+        ),
+      ),
+    );
+    switch (pick) {
+      case 'one':
+        await _mark([episode], !watched);
+      case 'upto':
+        await _mark(ordered.sublist(0, index + 1), true);
+      case 'season':
+        await _mark(inSeason, !seasonDone);
+      case 'reset':
+        await _mark(ordered, false);
+    }
   }
 
   List<int> get seasons =>
@@ -13577,7 +13765,9 @@ class _SeriesDetailsScreenState extends State<_SeriesDetailsScreen> {
         .where((item) => item.season == season)
         .toList();
     final nextUp = _nextUpEpisode;
-    final playTarget = nextUp ?? (visible.isEmpty ? null : visible.first);
+    final resume = _resumeEpisode;
+    final playTarget =
+        resume ?? nextUp ?? (visible.isEmpty ? null : visible.first);
     final description = widget.details.description?.trim().isNotEmpty == true
         ? widget.details.description!
         : 'Series details are not provided by this source.';
@@ -13718,7 +13908,10 @@ class _SeriesDetailsScreenState extends State<_SeriesDetailsScreen> {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
-                onPressed: () => unawaited(widget.onPlay(playTarget)),
+                onPressed: () async {
+                  await widget.onPlay(playTarget);
+                  await _loadProgress();
+                },
                 icon: const Icon(Icons.play_arrow),
                 label: Text('Play S${playTarget.season}E${playTarget.episode}'),
               ),
@@ -13750,30 +13943,32 @@ class _SeriesDetailsScreenState extends State<_SeriesDetailsScreen> {
             ),
           ],
         ),
-        if (widget.nextUpLabel != null || widget.seriesProgress > 0) ...[
+        if (widget.nextUpLabel != null || widget.seriesProgress > 0 || _localProgress > 0) ...[
           const SizedBox(height: 18),
-          if (widget.nextUpLabel != null)
+          if (resume != null || widget.nextUpLabel != null)
             Text(
-              'Next Up: ${widget.nextUpLabel}',
+              resume != null
+                  ? '${_partial(resume) != null ? 'Continue' : 'Next up'}: S${resume.season}E${resume.episode} ${resume.title}'
+                  : 'Next Up: ${widget.nextUpLabel}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Colors.white),
             ),
-          if (widget.seriesProgress > 0) ...[
+          if (_displayProgress > 0) ...[
             const SizedBox(height: 8),
             SizedBox(
               width: 320,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(4),
                 child: LinearProgressIndicator(
-                  value: widget.seriesProgress.clamp(0.0, 1.0),
+                  value: _displayProgress.clamp(0.0, 1.0),
                   minHeight: 5,
                 ),
               ),
             ),
             const SizedBox(height: 4),
             Text(
-              '${(widget.seriesProgress * 100).toStringAsFixed(0)}% watched',
+              '${(_displayProgress * 100).toStringAsFixed(0)}% watched',
               style: const TextStyle(color: muted, fontSize: 12),
             ),
           ],
@@ -13793,6 +13988,7 @@ class _SeriesDetailsScreenState extends State<_SeriesDetailsScreen> {
     Widget episodeRow(LiveTvSeriesEpisode episode) => InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: () => unawaited(widget.onEpisodeDetails(episode)),
+      onLongPress: () => unawaited(_episodeMenu(episode)),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
         child: Row(
@@ -13814,9 +14010,28 @@ class _SeriesDetailsScreenState extends State<_SeriesDetailsScreen> {
                     tooltip: 'Play',
                     color: Colors.white,
                     icon: const Icon(Icons.play_arrow),
-                    onPressed: () => unawaited(widget.onPlay(episode)),
+                    onPressed: () async {
+                      await widget.onPlay(episode);
+                      await _loadProgress();
+                    },
                   ),
                 ),
+                if (_isWatched(episode))
+                  const Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Icon(Icons.check_circle, color: Color(0xFF39B54A), size: 22),
+                  ),
+                if (_partial(episode) != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: LinearProgressIndicator(
+                      value: _partial(episode),
+                      minHeight: 4,
+                    ),
+                  ),
               ],
             ),
             const SizedBox(width: 16),
@@ -13824,15 +14039,30 @@ class _SeriesDetailsScreenState extends State<_SeriesDetailsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${episode.episode}. ${episode.title}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 16,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${episode.episode}. ${episode.title}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: _isWatched(episode) ? Colors.white60 : Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Watched options',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          _isWatched(episode) ? Icons.check_circle : Icons.more_vert,
+                          color: _isWatched(episode) ? const Color(0xFF39B54A) : Colors.white70,
+                        ),
+                        onPressed: () => unawaited(_episodeMenu(episode)),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 6),
                   Text(

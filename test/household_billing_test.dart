@@ -110,7 +110,7 @@ class FakeBilling implements HouseholdBillingGateway {
         'Account session expired',
       );
     }
-    if (route == '/api/device/account') {
+    if (route == '/api/device/billing/account') {
       if (pending != null) {
         return pending!.future;
       }
@@ -241,7 +241,7 @@ void main() {
       final gateway = FakeBilling();
       final c = HouseholdBillingController(gateway: gateway);
       await c.load();
-      expect(gateway.calls, ['/api/device/account']);
+      expect(gateway.calls, ['/api/device/billing/account']);
       expect(gateway.bodies.single, isEmpty);
       expect(c.snapshot!.name, 'Test Customer');
       c.dispose();

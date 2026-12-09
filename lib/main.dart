@@ -60,6 +60,9 @@ import 'screens/podcasts_screen.dart';
 import 'screens/mavae_stories_screen.dart';
 import 'services/podcast_playback.dart';
 import 'services/sleep_sounds_controller.dart';
+import 'services/sound/nfc_tags.dart';
+import 'services/sound/sound_hub_client.dart';
+import 'screens/rooms_screen.dart';
 import 'widgets/podcast_player_bar.dart';
 import 'screens/live_tv_screen.dart';
 import 'theme/millitop_visual_theme.dart';
@@ -303,7 +306,9 @@ class _MillitopAppState extends State<MillitopApp> {
                 child: WatchPartyOverlay(
                   child: AppUpdateOverlay(
                     child: WebUpdateBanner(
-                      child: child ?? const SizedBox.shrink(),
+                      child: _DarkScreenHost(
+                        child: child ?? const SizedBox.shrink(),
+                      ),
                     ),
                   ),
                 ),
@@ -321,6 +326,50 @@ class _MillitopAppState extends State<MillitopApp> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The dark-screen cover sits above every page (players included), so when the
+/// viewing timer ends the screen really goes black, not just the Home page.
+class _DarkScreenHost extends StatelessWidget {
+  const _DarkScreenHost({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        child,
+        ListenableBuilder(
+          listenable: SleepMode.instance,
+          builder: (context, _) {
+            if (!SleepMode.instance.darkScreenModeEnabled) {
+              return const SizedBox.shrink();
+            }
+            return Positioned.fill(
+              child: Material(
+                color: Colors.black,
+                child: SafeArea(
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: FilledButton.tonalIcon(
+                        onPressed: () =>
+                            SleepMode.instance.setDarkScreenMode(false),
+                        icon: const Icon(Icons.visibility_outlined),
+                        label: const Text('Exit dark-screen mode'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
     );
   }
 }
@@ -662,6 +711,11 @@ class _LauncherState extends State<Launcher>
     MusicMiniPlayerService.instance.addListener(_onMusicMiniStateChanged);
     unawaited(_loadHomePreferences());
     DeviceConnection.instance.status.addListener(_onConnectionStatusChanged);
+    unawaited(
+      DeviceConnection.instance.start().then(
+        (_) => SoundHubClient.instance.start(),
+      ),
+    );
     DeviceConnection.instance.homeHub.addListener(_onHomeHubChanged);
     unawaited(_refreshServiceAccess());
     unawaited(_refreshBillingNotices());
@@ -761,6 +815,24 @@ class _LauncherState extends State<Launcher>
     }
     _handledSleepPromptId = sleep.countdownPromptId;
     _sleepPromptVisible = true;
+    // When the timer finishes (and the screen/playback have been dealt with) the
+    // "ending now" box closes by itself instead of sitting there.
+    var sawFinishing = false;
+    void closeWhenDone() {
+      if (sleep.applying) {
+        sawFinishing = true;
+      }
+      if (sawFinishing &&
+          !sleep.applying &&
+          sleep.deadline == null &&
+          mounted &&
+          Navigator.of(context).canPop()) {
+        sawFinishing = false;
+        Navigator.of(context).pop();
+      }
+    }
+
+    sleep.addListener(closeWhenDone);
     try {
       await showDialog<void>(
         context: context,
@@ -833,6 +905,7 @@ class _LauncherState extends State<Launcher>
         ),
       );
     } finally {
+      sleep.removeListener(closeWhenDone);
       _sleepPromptVisible = false;
     }
   }
@@ -1228,6 +1301,9 @@ class _LauncherState extends State<Launcher>
           ),
         );
         break;
+      case 'nfc':
+        unawaited(_runNfcTag(action.query['id'] ?? ''));
+        break;
       case 'home':
       default:
         setState(() => page = 0);
@@ -1239,7 +1315,46 @@ class _LauncherState extends State<Launcher>
     if (mounted) setState(() {});
   }
 
+  Future<void> _runNfcTag(String id) async {
+    final run = await NfcAutomation.run(id);
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(run.message)));
+    for (final open in run.openActions) {
+      switch (open.route) {
+        case 'music':
+          unawaited(
+            Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) => MusicScreen(profileId: widget.profileId),
+              ),
+            ),
+          );
+        case 'livetv':
+          unawaited(
+            Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(
+                builder: (_) => LiveTvScreen(profileId: widget.profileId),
+              ),
+            ),
+          );
+        case 'rooms':
+          unawaited(
+            Navigator.of(context).push<void>(
+              MaterialPageRoute<void>(builder: (_) => const RoomsScreen()),
+            ),
+          );
+        default:
+          setState(() => page = 0);
+      }
+    }
+  }
+
   void _onConnectionStatusChanged() {
+    SoundHubClient.instance.start();
     unawaited(_refreshServiceAccess());
     unawaited(_refreshBillingNotices());
     unawaited(MediaCatalogWarmupService.instance.warmProfile(widget.profileId));

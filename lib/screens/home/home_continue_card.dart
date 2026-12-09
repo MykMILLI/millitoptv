@@ -46,7 +46,7 @@ class HomeContinueCard extends StatefulWidget {
   final Future<PreviewStream?> Function()? preview;
   final String? previewKey;
 
-  static double heightFor(double imageHeight) => imageHeight + 76;
+  static double heightFor(double imageHeight) => imageHeight + 62;
 
   @override
   State<HomeContinueCard> createState() => _HomeContinueCardState();
@@ -169,12 +169,12 @@ class _HomeContinueCardState extends State<HomeContinueCard> {
                         },
                       ),
                     Positioned(
-                      top: 12,
-                      left: 12,
+                      top: 8,
+                      left: 8,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 4,
+                          horizontal: 8,
+                          vertical: 3,
                         ),
                         decoration: BoxDecoration(
                           color: widget.badgeColor,
@@ -183,7 +183,7 @@ class _HomeContinueCardState extends State<HomeContinueCard> {
                         child: Text(
                           widget.badge,
                           style: const TextStyle(
-                            fontSize: 13,
+                            fontSize: 11,
                             fontWeight: FontWeight.w800,
                             color: Colors.white,
                           ),
@@ -192,14 +192,14 @@ class _HomeContinueCardState extends State<HomeContinueCard> {
                     ),
                     if (widget.progress != null)
                       Positioned(
-                        left: 14,
-                        right: 14,
-                        bottom: 12,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
+                          borderRadius: BorderRadius.zero,
                           child: LinearProgressIndicator(
                             value: widget.progress!.clamp(0.0, 1.0),
-                            minHeight: 6,
+                            minHeight: 4,
                             color: Colors.white,
                             backgroundColor: Colors.white.withAlpha(50),
                           ),
@@ -209,24 +209,24 @@ class _HomeContinueCardState extends State<HomeContinueCard> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
                 child: Text(
                   widget.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 19,
+                    fontSize: 15,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 3, 14, 12),
+                padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
                 child: Text(
                   widget.subtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 15, color: tokens.mutedColor),
+                  style: TextStyle(fontSize: 12.5, color: tokens.mutedColor),
                 ),
               ),
             ],

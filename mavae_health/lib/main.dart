@@ -198,7 +198,16 @@ class _MavaePageState extends State<MavaePage> {
     final hub = await hubAddress();
     _hub = hub;
     _host = Uri.parse(hub).host;
-    final c = WebViewController()
+    // The page keeps the microphone open during a conversation so you can talk over her.
+    final c = WebViewController(
+      onPermissionRequest: (request) {
+        if (request.types.contains(WebViewPermissionResourceType.microphone)) {
+          request.grant();
+        } else {
+          request.deny();
+        }
+      },
+    )
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(_bg)
       ..addJavaScriptChannel('MavaeAndroid', onMessageReceived: (m) => _fromPage(m.message))

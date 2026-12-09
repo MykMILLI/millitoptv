@@ -3264,7 +3264,13 @@ class MusicService {
 
 class NavidromeClient {
   final MusicServerConfig config;
-  final String _salt = const Uuid().v4().replaceAll('-', '').substring(0, 12);
+  // One salt for the whole app run. A fresh salt per client changed every cover-art
+  // address each time a client was created, so the mini player reloaded (flashed) its art.
+  static final String _sessionSalt = const Uuid()
+      .v4()
+      .replaceAll('-', '')
+      .substring(0, 12);
+  String get _salt => _sessionSalt;
   late final String _token = md5
       .convert(utf8.encode('${config.password}$_salt'))
       .toString();

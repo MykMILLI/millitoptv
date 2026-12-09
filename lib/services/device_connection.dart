@@ -57,6 +57,8 @@ class DeviceConnection {
     }
   }
 
+  String get deviceId => _record?['deviceId'] as String? ?? '';
+
   String get connectionKey =>
       _record == null ? '' : '${_record!['serverUrl']}|${_record!['deviceId']}';
 
@@ -105,6 +107,11 @@ class DeviceConnection {
       '/api/device/media-library/catalog',
       '/api/device/telemetry',
       '/api/device/watch-parties/create',
+      '/api/device/sound/time',
+      '/api/device/sound/state',
+      '/api/device/sound/command',
+      '/api/device/sound/zones',
+      '/api/device/sound/tags',
     }.contains(route)) {
       throw ArgumentError('Unsupported device route.');
     }
@@ -119,6 +126,9 @@ class DeviceConnection {
         ? const Duration(seconds: 60)
         : route == '/api/device/media-library/catalog'
         ? const Duration(seconds: 90)
+        // The rooms state call is a long poll that the server holds ~25 s.
+        : route == '/api/device/sound/state'
+        ? const Duration(seconds: 40)
         // Starting/stopping a recording waits for the server to open or
         // finalize the channel stream.
         : route == '/api/device/live-tv/dvr'
@@ -191,7 +201,7 @@ class DeviceConnection {
   }) async {
     await start();
     if (!const {
-      '/api/device/account',
+      '/api/device/billing/account',
       '/api/device/account/unlock',
       '/api/device/account/pay',
       '/api/device/account/payments',
@@ -982,6 +992,9 @@ class DeviceConnection {
 
   Future<Map<String, dynamic>> resendInvite(String memberId) =>
       _accountPost('/api/device/account/members/$memberId/resend', const {});
+
+  Future<Map<String, dynamic>> makeOwner(String memberId) =>
+      _accountPost('/api/device/account/members/$memberId/make-owner', const {});
 
   Future<Map<String, dynamic>> removeMember(String memberId) =>
       _accountPost('/api/device/account/members/$memberId/remove', const {});

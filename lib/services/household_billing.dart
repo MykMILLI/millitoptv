@@ -129,8 +129,9 @@ class HouseholdBillingController extends ChangeNotifier {
         historyComplete = false;
       }
     } else if (failure is FormatException || failure is TypeError) {
+      final detail = failure.toString().replaceAll(RegExp(r'\s+'), ' ');
       error =
-          'Account response format is unsupported. Update the dashboard server and retry.';
+          'Account response format is unsupported. Update the dashboard server and retry. (${detail.length > 160 ? detail.substring(0, 160) : detail})';
       snapshot = null;
       payments.clear();
     } else {
@@ -166,7 +167,7 @@ class HouseholdBillingController extends ChangeNotifier {
         );
       }
       final raw = await gateway.post(
-        '/api/device/account',
+        '/api/device/billing/account',
         {},
         session: _session,
       );

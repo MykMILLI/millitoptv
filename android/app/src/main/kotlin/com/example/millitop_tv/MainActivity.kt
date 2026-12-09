@@ -11,6 +11,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
+import android.nfc.NdefMessage
+import android.nfc.NdefRecord
+import android.nfc.NfcAdapter
+import android.nfc.Tag
+import android.nfc.tech.Ndef
+import android.nfc.tech.NdefFormatable
 import android.os.Build
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -46,6 +52,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        registerNfcChannel(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "millitop/android_tv")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -126,5 +133,118 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private var pendingNfcWrite: MethodChannel.Result? = null
+
+    private fun registerNfcChannel(flutterEngine: FlutterEngine) {
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "millitop/nfc")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "availability" -> {
+                        val adapter = NfcAdapter.getDefaultAdapter(this)
+                        result.success(
+                            when {
+                                adapter == null -> "none"
+                                !adapter.isEnabled -> "off"
+                                else -> "on"
+                            }
+                        )
+                    }
+                    "castSettings" -> result.success(openCastSettings())
+                    "write" -> startNfcWrite(call.argument<String>("uri") ?: "", result)
+                    "cancel" -> {
+                        stopNfcWrite("cancelled")
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    // Opens Android's own "Cast screen" picker, which lists Chromecasts and
+    // Miracast displays and mirrors the whole screen to the one you pick.
+    private fun openCastSettings(): Boolean {
+        val attempts = listOf(
+            Intent("android.settings.CAST_SETTINGS"),
+            Intent("com.samsung.smartview.action.SMART_VIEW"),
+            Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
+        )
+        for (intent in attempts) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
+    }
+
+    private fun startNfcWrite(uri: String, result: MethodChannel.Result) {
+        val adapter = NfcAdapter.getDefaultAdapter(this)
+        if (adapter == null || !adapter.isEnabled || uri.isEmpty()) {
+            result.success("unavailable")
+            return
+        }
+        stopNfcWrite("cancelled")
+        pendingNfcWrite = result
+        adapter.enableReaderMode(
+            this,
+            NfcAdapter.ReaderCallback { tag ->
+                val outcome = writeNfcTag(tag, uri)
+                runOnUiThread { stopNfcWrite(outcome) }
+            },
+            NfcAdapter.FLAG_READER_NFC_A or
+                NfcAdapter.FLAG_READER_NFC_B or
+                NfcAdapter.FLAG_READER_NFC_F or
+                NfcAdapter.FLAG_READER_NFC_V or
+                NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
+            null
+        )
+    }
+
+    private fun stopNfcWrite(outcome: String) {
+        try {
+            NfcAdapter.getDefaultAdapter(this)?.disableReaderMode(this)
+        } catch (_: Exception) {
+        }
+        val reply = pendingNfcWrite
+        pendingNfcWrite = null
+        reply?.success(outcome)
+    }
+
+    private fun writeNfcTag(tag: Tag, uri: String): String {
+        return try {
+            val message = NdefMessage(arrayOf(NdefRecord.createUri(uri)))
+            val ndef = Ndef.get(tag)
+            if (ndef != null) {
+                ndef.connect()
+                try {
+                    if (!ndef.isWritable) return "readonly"
+                    if (ndef.maxSize < message.toByteArray().size) return "toosmall"
+                    ndef.writeNdefMessage(message)
+                    "ok"
+                } finally {
+                    ndef.close()
+                }
+            } else {
+                val formatable = NdefFormatable.get(tag) ?: return "unsupported"
+                formatable.connect()
+                try {
+                    formatable.format(message)
+                    "ok"
+                } finally {
+                    formatable.close()
+                }
+            }
+        } catch (e: Exception) {
+            "error: ${e.message ?: "tag was moved away too soon"}"
+        }
+    }
+
+    override fun onPause() {
+        stopNfcWrite("cancelled")
+        super.onPause()
     }
 }

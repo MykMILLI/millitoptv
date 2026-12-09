@@ -131,6 +131,21 @@ class _HouseholdLoginsCardState extends State<HouseholdLoginsCard> {
     });
   }
 
+  Future<void> _makeOwner(Map<String, dynamic> member) async {
+    final email = '${member['email']}';
+    if (!await _confirm(
+      'Make $email the owner?',
+      'They will manage who can sign in, and you will become a regular member. You will not be able to undo this yourself; they would have to hand it back.',
+      'Make owner',
+    )) {
+      return;
+    }
+    await _act(() async {
+      await _connection.makeOwner('${member['id']}');
+      return '$email is now the owner.';
+    });
+  }
+
   Future<void> _signOut() async {
     if (!await _confirm('Sign out of this device?', 'You can sign in again any time with your email and password.', 'Sign out')) {
       return;
@@ -205,6 +220,8 @@ class _HouseholdLoginsCardState extends State<HouseholdLoginsCard> {
                                     '${m['email']}',
                                   )),
                         ),
+                      if (m['role'] != 'owner' && m['status'] == 'active')
+                        _SmallButton(label: 'Make owner', onPressed: _busy ? null : () => _makeOwner(m)),
                       if (m['role'] != 'owner')
                         _SmallButton(label: 'Remove', onPressed: _busy ? null : () => _remove(m)),
                     ],

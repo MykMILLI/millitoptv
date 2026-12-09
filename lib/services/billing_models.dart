@@ -169,6 +169,16 @@ class AccountProject {
   }
 }
 
+AccountProject? _tryProject(dynamic v) {
+  try {
+    return AccountProject.fromJson(Map<String, dynamic>.from(v as Map));
+  } on FormatException {
+    return null;
+  } on TypeError {
+    return null;
+  }
+}
+
 class AccountSnapshot {
   final bool linked, locked, financialAvailable, complete;
   final String accountId, householdName, name, email, phone, error, checkedAt;
@@ -194,10 +204,24 @@ class AccountSnapshot {
     this.projects = const [],
   });
   factory AccountSnapshot.fromJson(Map<String, dynamic> data) {
-    if (data['linked'] is! bool) {
-      throw const FormatException('Unsupported account response.');
+    final rawLinked = data['linked'];
+    final bool linkedFlag;
+    if (rawLinked is bool) {
+      linkedFlag = rawLinked;
+    } else if (rawLinked is num) {
+      linkedFlag = rawLinked != 0;
+    } else if (rawLinked is String &&
+        const {'true', 'false', '1', '0'}.contains(rawLinked.toLowerCase())) {
+      linkedFlag = rawLinked == '1' || rawLinked.toLowerCase() == 'true';
+    } else if (data['accountId'] != null && data['financial'] is Map) {
+      linkedFlag = true;
+    } else {
+      final keys = data.keys.take(8).join(', ');
+      throw FormatException(
+        'Unsupported account response (keys: ${keys.isEmpty ? 'none' : keys}).',
+      );
     }
-    if (data['linked'] == false) {
+    if (!linkedFlag) {
       return const AccountSnapshot(linked: false, locked: false);
     }
     if (data['locked'] == true) {
@@ -213,11 +237,21 @@ class AccountSnapshot {
     if (rows.length > 2000 || projects.length > 200) {
       throw const FormatException('Account response exceeded expected limits.');
     }
-    final invoices = rows
-        .map(
-          (v) => AccountInvoice.fromJson(Map<String, dynamic>.from(v as Map)),
-        )
-        .toList();
+    // One odd record must not hide the whole account. A bad invoice is skipped,
+    // but then no total is shown (the list is marked incomplete), never a wrong one.
+    var skippedInvoices = 0;
+    final invoices = <AccountInvoice>[];
+    for (final v in rows) {
+      try {
+        invoices.add(
+          AccountInvoice.fromJson(Map<String, dynamic>.from(v as Map)),
+        );
+      } on FormatException {
+        skippedInvoices++;
+      } on TypeError {
+        skippedInvoices++;
+      }
+    }
     if (invoices.map((i) => i.id).toSet().length != invoices.length) {
       throw const FormatException(
         'Duplicate invoice records. No total was trusted.',
@@ -239,7 +273,8 @@ class AccountSnapshot {
         }
       }
     }
-    final complete = available && financial['complete'] == true;
+    final complete =
+        available && financial['complete'] == true && skippedInvoices == 0;
     return AccountSnapshot(
       linked: true,
       locked: false,
@@ -263,11 +298,10 @@ class AccountSnapshot {
                 )
                 .toList()
           : null,
-      projects: projects
-          .map(
-            (v) => AccountProject.fromJson(Map<String, dynamic>.from(v as Map)),
-          )
-          .toList(),
+      projects: [
+        for (final v in projects)
+          if (_tryProject(v) case final project?) project,
+      ],
     );
   }
 }

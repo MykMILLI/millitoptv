@@ -2,6 +2,7 @@ import 'dart:async';
 import '../services/android_tv_platform.dart';
 import '../widgets/tv_home_destination_grid.dart';
 import 'dart:math' as math;
+import '../services/continue_watching.dart';
 import '../services/home_preferences.dart';
 import 'package:flutter/material.dart';
 import '../services/device_connection.dart';
@@ -90,6 +91,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
   List<WebAppDefinition> apps = builtinWebApps;
   List<LiveTvRecentChannel> recentLiveTv = [];
   List<LiveTvRecentMedia> recentMedia = [];
+  List<ContinueItem> continueMedia = [];
   MusicTrack? recentMusicTrack;
   String recentMusicQueueContext = '';
   Duration recentMusicPosition = Duration.zero;
@@ -279,6 +281,10 @@ class _HomeAppTilesState extends State<HomeAppTiles>
       final mediaRecents = await HomePreferences().liveTvRecentMedia(
         widget.profileId,
       );
+      final continueItems = await ContinueWatching.load(
+        widget.profileId,
+        limit: 8,
+      );
       final musicSession = await musicService.loadPlaybackSession(
         widget.profileId,
       );
@@ -318,6 +324,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           hiddenApps = hidden;
           recentLiveTv = recents.take(8).toList();
           recentMedia = mediaRecents.take(8).toList();
+          continueMedia = continueItems;
           recentMusicTrack = sessionTrack;
           recentMusicQueueContext = sessionContext;
           recentMusicPosition = sessionPosition;
@@ -478,11 +485,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     await _load();
   }
 
-  Future<void> _openRecentMedia() async {
-    if (recentMedia.isEmpty) {
-      return;
-    }
-    final item = recentMedia.first;
+  Future<void> _openRecentMedia(LiveTvRecentMedia item) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => LiveTvMediaScreen(
@@ -1039,8 +1042,8 @@ class _HomeAppTilesState extends State<HomeAppTiles>
         ],
       );
     }
-    final cardImageHeight = compact ? 120.0 : 168.0;
-    final cardWidth = compact ? 220.0 : 300.0;
+    final cardImageHeight = compact ? 92.0 : 112.0;
+    final cardWidth = compact ? 168.0 : 204.0;
     final continueCards = <Widget>[
       if (recentLiveTv.isNotEmpty)
         HomeContinueCard(
@@ -1066,31 +1069,24 @@ class _HomeAppTilesState extends State<HomeAppTiles>
               : recentLiveTv.first.sourceName,
           onPressed: () => unawaited(_openRecentLiveTv()),
         ),
-      if (recentMedia.isNotEmpty)
+      for (final item in continueMedia.take(6))
         HomeContinueCard(
-          key: const ValueKey('home-continue-media'),
+          key: ValueKey('home-continue-media-${item.key}'),
           width: cardWidth,
           imageHeight: cardImageHeight,
-          badge: recentMedia.first.mediaType == 'series' ? 'Show' : 'Movie',
-          badgeColor: recentMedia.first.mediaType == 'series'
+          badge: item.isSeries ? 'Show' : 'Movie',
+          badgeColor: item.isSeries
               ? const Color(0xFF7C3AED)
               : const Color(0xFF2563EB),
           icon: Icons.movie_outlined,
-          imageUrl: recentMedia.first.posterUrl,
-          title: recentMedia.first.title,
-          previewKey:
-              'media:${recentMedia.first.sourceId}|${recentMedia.first.mediaId}',
-          preview: () => PreviewPlayback.forMedia(
-            widget.profileId,
-            sourceId: recentMedia.first.sourceId,
-            mediaId: recentMedia.first.mediaId,
-            mediaType: recentMedia.first.mediaType,
-          ),
-          onRemove: () => unawaited(_removeRecentMedia(recentMedia.first)),
-          subtitle: (recentMedia.first.subtitle ?? '').trim().isNotEmpty
-              ? recentMedia.first.subtitle!.trim()
+          imageUrl: item.recent.posterUrl,
+          title: item.recent.title,
+          progress: item.progress,
+          onRemove: () => unawaited(_removeRecentMedia(item.recent)),
+          subtitle: item.detail.isNotEmpty
+              ? item.detail
               : 'Pick up where you left off',
-          onPressed: () => unawaited(_openRecentMedia()),
+          onPressed: () => unawaited(_openRecentMedia(item.recent)),
         ),
       if (recentMusicAvailable && recentMusicTrack != null)
         HomeContinueCard(
@@ -1190,11 +1186,11 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           Text(
             'Continue watching',
             style: TextStyle(
-              fontSize: compact ? 20 : 28,
+              fontSize: compact ? 18 : 22,
               fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           SizedBox(
             height: HomeContinueCard.heightFor(cardImageHeight) + 20,
             child: ListView.separated(

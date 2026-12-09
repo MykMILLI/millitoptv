@@ -657,8 +657,33 @@ export function registerAccountRoutes(app, pool, {
   app.post('/api/device/account/members/:id/remove', limits.device, wrap(async (req, res) => {
     const owner = await requireOwner(req);
     if (!uuidPattern.test(req.params.id)) throw new AccountError(400, 'Invalid member.');
-    if (req.params.id === owner.member_id) throw new AccountError(400, "You can't remove yourself as the owner. Ask MILLITOP support to change the owner.");
+    if (req.params.id === owner.member_id) throw new AccountError(400, "You can't remove yourself as the owner. Choose Make owner on someone else first.");
     res.json(await removeMember(req.params.id, { householdId: owner.household_id, deviceId: owner.device_id }));
+  }));
+
+  // The owner hands the household over to another member who has already joined.
+  // They become a regular member and the chosen person becomes the owner.
+  app.post('/api/device/account/members/:id/make-owner', limits.device, wrap(async (req, res) => {
+    const owner = await requireOwner(req);
+    if (!uuidPattern.test(req.params.id)) throw new AccountError(400, 'Invalid member.');
+    if (req.params.id === owner.member_id) throw new AccountError(400, 'You are already the owner.');
+    await transaction(async db => {
+      const found = await db.query(
+        `SELECT id, accepted_at FROM millitop_tv.household_members
+         WHERE id = $1 AND household_id = $2 AND removed_at IS NULL FOR UPDATE`,
+        [req.params.id, owner.household_id]
+      );
+      if (!found.rowCount) throw new AccountError(404, 'That person is not part of this household.');
+      if (!found.rows[0].accepted_at) throw new AccountError(409, 'They have not joined yet. They can become the owner after they sign up.');
+      await db.query(
+        `UPDATE millitop_tv.household_members SET role = 'member'
+         WHERE household_id = $1 AND role = 'owner' AND removed_at IS NULL`,
+        [owner.household_id]
+      );
+      await db.query("UPDATE millitop_tv.household_members SET role = 'owner' WHERE id = $1", [req.params.id]);
+      await audit(db, { deviceId: owner.device_id, action: 'member.made_owner', type: 'household_member', id: req.params.id });
+    });
+    res.json({ owner: true });
   }));
 
   app.post('/api/device/account/sign-out', limits.device, wrap(async (req, res) => {

@@ -430,7 +430,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('media-home')), findsOneWidget);
     expect(find.byKey(const ValueKey('media-home-hero-play')), findsOneWidget);
-    expect(find.text('Continue Watching Movies'), findsOneWidget);
+    expect(find.text('Continue Watching'), findsOneWidget);
     expect(find.text('Next Up'), findsOneWidget);
     expect(find.text('Severance'), findsOneWidget);
     await tester.scrollUntilVisible(

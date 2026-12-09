@@ -27,6 +27,7 @@ var (
 	user32                      = syscall.NewLazyDLL("user32.dll")
 	kernel32                    = syscall.NewLazyDLL("kernel32.dll")
 	procPostMessageW            = user32.NewProc("PostMessageW")
+	procSendMessageTimeoutW     = user32.NewProc("SendMessageTimeoutW")
 	procLockWorkStation         = user32.NewProc("LockWorkStation")
 	procMessageBoxW             = user32.NewProc("MessageBoxW")
 	procSetThreadExecutionState = kernel32.NewProc("SetThreadExecutionState")
@@ -74,9 +75,14 @@ func (a *windowsActions) powerThread() {
 			procSetThreadExecutionState.Call(uintptr(esContinuous))
 			sent := false
 			for i := 0; i < 3; i++ {
-				// WM_SYSCOMMAND, SC_MONITORPOWER, 2 = display off.
-				r, _, _ := procPostMessageW.Call(0xFFFF, 0x0112, 0xF170, 2)
+				// WM_SYSCOMMAND, SC_MONITORPOWER, 2 = display off. Sent (not just
+				// posted) so a busy window cannot swallow it; posted as a backup.
+				var result uintptr
+				r, _, _ := procSendMessageTimeoutW.Call(0xFFFF, 0x0112, 0xF170, 2, 0x0002, 1000, uintptr(unsafe.Pointer(&result)))
 				if r != 0 {
+					sent = true
+				}
+				if p, _, _ := procPostMessageW.Call(0xFFFF, 0x0112, 0xF170, 2); p != 0 {
 					sent = true
 				}
 				time.Sleep(250 * time.Millisecond)
@@ -176,8 +182,10 @@ func installSelf(dir string) {
 		return
 	}
 	target := filepath.Join(dir, exeName)
-	// Stop an older copy so the file can be replaced.
-	_ = hidden("taskkill", "/IM", exeName, "/F").Run()
+	// Stop an older copy so the file can be replaced. This program has the same
+	// file name, so it must exclude itself or it would end its own run and
+	// nothing would ever happen on double-click.
+	_ = hidden("taskkill", "/IM", exeName, "/F", "/FI", fmt.Sprintf("PID ne %d", os.Getpid())).Run()
 	time.Sleep(700 * time.Millisecond)
 	if err := copyFile(self, target); err != nil {
 		message("Could not install the agent: " + err.Error())
@@ -201,7 +209,7 @@ func installSelf(dir string) {
 
 func uninstallSelf(dir string) {
 	_ = hidden("reg", "delete", runKey, "/v", runValue, "/f").Run()
-	_ = hidden("taskkill", "/IM", exeName, "/F").Run()
+	_ = hidden("taskkill", "/IM", exeName, "/F", "/FI", fmt.Sprintf("PID ne %d", os.Getpid())).Run()
 	// The running file cannot delete itself; let a short-lived command do it.
 	cmd := hidden("cmd", "/c", fmt.Sprintf(`ping -n 3 127.0.0.1 >nul & rmdir /s /q "%s"`, dir))
 	_ = cmd.Start()

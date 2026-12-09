@@ -67,7 +67,7 @@ class _FakeBillingGateway implements HouseholdBillingGateway {
     if (!available) {
       throw const BillingTransportException(401, 'connection', 'Unavailable.');
     }
-    if (route != '/api/device/account') {
+    if (route != '/api/device/billing/account') {
       throw StateError('Unexpected route: $route');
     }
     if (pendingAccount != null) {

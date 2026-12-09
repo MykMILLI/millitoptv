@@ -118,6 +118,16 @@ $pkg = (Select-String -Path $main.FullName -Pattern '^package\s+(\S+)').Matches[
 $kt = [IO.File]::ReadAllText((Join-Path $app 'android_src\MainActivity.kt'), $utf8) -replace '__PACKAGE__', $pkg
 [IO.File]::WriteAllText($main.FullName, $kt, $utf8)
 
+# Mavae's own launcher icon (not Flutter's default): android_src\icons\mipmap-*\ic_launcher.png
+$iconSrc = Join-Path $app 'android_src\icons'
+if (Test-Path $iconSrc) {
+  Get-ChildItem -Path $iconSrc -Directory | ForEach-Object {
+    $to = Join-Path $app ('android\app\src\main\res\' + $_.Name)
+    New-Item -ItemType Directory -Force -Path $to | Out-Null
+    Copy-Item (Join-Path $_.FullName '*') $to -Force
+  }
+}
+
 # Health Connect needs Android 9+ (API 28) to run and the newest SDK (37) to build.
 $gradle = Join-Path $app 'android\app\build.gradle.kts'
 if (Test-Path $gradle) {

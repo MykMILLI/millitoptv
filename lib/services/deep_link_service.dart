@@ -76,6 +76,13 @@ class DeepLinkService {
   }
 
   void _emit(Uri uri) {
+    if (uri.scheme == 'millitop' && uri.host.toLowerCase() == 'nfc') {
+      final id = uri.pathSegments.isEmpty ? '' : uri.pathSegments.first;
+      if (id.isNotEmpty) {
+        _send(DeepLinkAction(route: 'nfc', query: {'id': id}));
+      }
+      return;
+    }
     final path = uri.path.toLowerCase();
     if (path.contains('music')) {
       _send(

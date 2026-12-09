@@ -109,6 +109,18 @@ function fakePool(state) {
       return { rows: [{ device_id: device.id, household_id: device.household_id, household_name: state.households[device.household_id],
         member_id: member?.id ?? null, email: member?.email ?? null, display_name: member?.display_name ?? null, role: member?.role ?? null }], rowCount: 1 };
     }
+    if (q.startsWith('SELECT id, accepted_at FROM millitop_tv.household_members')) {
+      const m = state.members.find(x => x.id === params[0] && x.household_id === params[1] && !x.removed_at);
+      return m ? { rows: [{ id: m.id, accepted_at: m.accepted_at }], rowCount: 1 } : { rows: [], rowCount: 0 };
+    }
+    if (q.startsWith("UPDATE millitop_tv.household_members SET role = 'member'")) {
+      state.members.filter(m => m.household_id === params[0] && m.role === 'owner' && !m.removed_at).forEach(m => { m.role = 'member'; });
+      return { rows: [], rowCount: 1 };
+    }
+    if (q.startsWith("UPDATE millitop_tv.household_members SET role = 'owner'")) {
+      state.members.find(m => m.id === params[0]).role = 'owner';
+      return { rows: [], rowCount: 1 };
+    }
     throw new Error(`Unexpected SQL in test: ${q.slice(0, 120)}`);
   };
   return { query: run, connect: async () => ({ query: run, release() {} }) };
@@ -266,4 +278,24 @@ test('a one-time link from Home Hub signs this device in', async () => {
     assert.equal(type, 'magiclink');
     return { data: { user: { id: 'user-1', email: 'Ana@x.co' } }, error: null };
   } });
+});
+
+test('the owner can hand the household to a member who has joined, but not to someone who has not', async () => {
+  const state = newState();
+  const BEN = '33333333-3333-4333-8333-333333333333';
+  const NEW = '44444444-4444-4444-8444-444444444444';
+  state.members.push({ id: BEN, household_id: HOUSE, email: 'ben@x.co', display_name: 'Ben', role: 'member', user_id: 'user-2', accepted_at: new Date() });
+  state.members.push({ id: NEW, household_id: HOUSE, email: 'new@x.co', display_name: 'New', role: 'member', user_id: null, accepted_at: null });
+  await withServer(state, async () => ({ data: { user: { id: 'user-1' } }, error: null }), async base => {
+    const { deviceToken } = await (await post(`${base}/api/device/sign-in`, { email: 'ana@x.co', password: 'secret123' })).json();
+    const auth = { authorization: `Bearer ${deviceToken}` };
+    assert.equal((await post(`${base}/api/device/account/members/${NEW}/make-owner`, {}, auth)).status, 409);
+    assert.equal((await post(`${base}/api/device/account/members/${state.members[0].id}/make-owner`, {}, auth)).status, 400);
+    const ok = await post(`${base}/api/device/account/members/${BEN}/make-owner`, {}, auth);
+    assert.equal(ok.status, 200);
+    assert.equal(state.members.find(m => m.id === BEN).role, 'owner');
+    assert.equal(state.members[0].role, 'member');
+    // Ana is no longer the owner, so she can no longer manage people.
+    assert.equal((await post(`${base}/api/device/account/members`, { email: 'x@x.co' }, auth)).status, 403);
+  });
 });

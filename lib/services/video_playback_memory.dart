@@ -49,6 +49,25 @@ class VideoPlaybackMemory {
     }
   }
 
+  /// Marks something watched or unwatched by hand (works for every source).
+  /// Watched keeps any known length and counts as finished; unwatched clears it.
+  Future<void> setWatched(String streamUrl, bool watched) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = '$_progressPrefix${_safeKey(streamUrl)}';
+    if (!watched) {
+      await prefs.remove(key);
+      return;
+    }
+    final current = await loadProgress(streamUrl);
+    final duration = (current['durationMs'] as num?)?.toInt() ?? 0;
+    await saveProgress(
+      streamUrl,
+      positionMs: duration > 0 ? duration : 1,
+      durationMs: duration,
+      complete: true,
+    );
+  }
+
   Future<Map<String, dynamic>> loadPrefs(String profileKey) async {
     final raw = (await SharedPreferences.getInstance()).getString(
       '$_prefsPrefix$profileKey',

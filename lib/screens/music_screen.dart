@@ -3,6 +3,8 @@
 import 'package:millitop_tv/widgets/net_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:millitop_tv/services/web_proxy.dart';
+import 'rooms_screen.dart';
+import '../services/sound/sound_hub_client.dart';
 import 'watch_party_panel.dart';
 import 'dart:async';
 import 'dart:io';
@@ -2740,6 +2742,8 @@ class _MusicScreenState extends State<MusicScreen>
     } else {
       commit();
     }
+    // Starting music on this phone ends this device's part in a room.
+    SoundHubClient.instance.localTookOver();
     _logPlaybackAnalytics(
       'music.playback.start_requested',
       details: {
@@ -2978,16 +2982,11 @@ class _MusicScreenState extends State<MusicScreen>
       setState(() => status = 'Queue replaced with ${tracks.length} tracks.');
     }
     if (shuffleEnabled) {
-      final order = List<int>.generate(tracks.length, (i) => i)
+      // The song you tapped plays first; shuffle only decides what comes after it.
+      final rest = List<int>.generate(tracks.length, (i) => i)
+        ..remove(index)
         ..shuffle(math.Random(tracks.length));
-      stableShuffleOrder = order;
-      final firstIndex = order.first;
-      await _playTrack(
-        tracks[firstIndex],
-        queue: queueEntries,
-        queueIndex: firstIndex,
-      );
-      return;
+      stableShuffleOrder = [index, ...rest];
     }
     await _playTrack(tracks[index], queue: queueEntries, queueIndex: index);
   }
@@ -6494,6 +6493,22 @@ class _MusicScreenState extends State<MusicScreen>
                               label: const Text('Auto recommendations'),
                             ),
                             OutlinedButton.icon(
+                              onPressed: activeTrack == null
+                                  ? null
+                                  : () => unawaited(
+                                      showPlayInRoomsSheet(
+                                        context,
+                                        tracks: [
+                                          for (final e in activeQueue) e.track,
+                                        ],
+                                        index: activeQueueIndex,
+                                        position: position,
+                                      ),
+                                    ),
+                              icon: const Icon(Icons.speaker_group_rounded),
+                              label: const Text('Play in rooms'),
+                            ),
+                            OutlinedButton.icon(
                               onPressed: () => unawaited(
                                 _discoverSpeakersAndRegisterDestinations(),
                               ),
@@ -9155,14 +9170,15 @@ class _MusicScreenState extends State<MusicScreen>
         child: Column(
           children: [
             const SizedBox(height: 8),
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 340),
-                child: AspectRatio(
-                  aspectRatio: 1,
-                  child: _coverArt(track, radius: 14),
-                ),
-              ),
+            LayoutBuilder(
+              builder: (context, box) {
+                final size = box.maxWidth.isFinite
+                    ? box.maxWidth.clamp(200.0, 340.0)
+                    : 300.0;
+                return Center(
+                  child: _vinylDeck(context, track, size: size),
+                );
+              },
             ),
             const SizedBox(height: 14),
             Text(

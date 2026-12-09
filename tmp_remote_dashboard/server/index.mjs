@@ -21,6 +21,7 @@ import { registerDeviceRoutes } from './device-routes.mjs';
 import { registerLiveTvRoutes } from './live-tv-routes.mjs';
 import { registerMediaLibraryRoutes } from './media-library-routes.mjs';
 import { registerListeningSessionRoutes } from './listening-session-routes.mjs';
+import { registerSoundRoutes } from './sound-routes.mjs';
 import { registerDvrRoutes } from './dvr-routes.mjs';
 import { DvrRecorder, DvrSigner } from './dvr-recorder.mjs';
 import { PgDvrStore } from './dvr-store.mjs';
@@ -535,6 +536,7 @@ registerListeningSessionRoutes(
   }),
   { publicOrigin: process.env.PUBLIC_ORIGIN ?? null }
 );
+registerSoundRoutes(app, pool, rateLimit({windowMs:60000,limit:600,keyGenerator:billingRateKey,standardHeaders:'draft-8',legacyHeaders:false}));
 registerBillingRoutes(app, pool, {device:rateLimit({windowMs:60000,limit:120,standardHeaders:'draft-8',legacyHeaders:false}),unlock:rateLimit({windowMs:900000,limit:10,keyGenerator:billingRateKey,standardHeaders:'draft-8',legacyHeaders:false})});
 registerWebAppRoutes(app, pool, rateLimit({windowMs:60000,limit:120,standardHeaders:'draft-8',legacyHeaders:false}));
 

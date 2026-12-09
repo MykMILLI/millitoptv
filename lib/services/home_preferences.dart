@@ -70,6 +70,7 @@ class LiveTvRecentMedia {
   final String title;
   final String? subtitle;
   final String? posterUrl;
+  final String? streamUrl;
   final DateTime watchedAtUtc;
   const LiveTvRecentMedia({
     required this.sourceId,
@@ -79,6 +80,7 @@ class LiveTvRecentMedia {
     required this.title,
     this.subtitle,
     this.posterUrl,
+    this.streamUrl,
     required this.watchedAtUtc,
   });
 
@@ -90,6 +92,7 @@ class LiveTvRecentMedia {
     'title': title,
     'subtitle': subtitle,
     'posterUrl': posterUrl,
+    'streamUrl': streamUrl,
     'watchedAtUtc': watchedAtUtc.toIso8601String(),
   };
 
@@ -112,6 +115,7 @@ class LiveTvRecentMedia {
     final subtitle = json['subtitle']?.toString().trim();
     final sourceName = json['sourceName']?.toString().trim();
     final posterUrl = json['posterUrl']?.toString().trim();
+    final streamUrl = json['streamUrl']?.toString().trim();
     return LiveTvRecentMedia(
       sourceId: sourceId,
       sourceName: sourceName == null || sourceName.isEmpty ? null : sourceName,
@@ -120,6 +124,7 @@ class LiveTvRecentMedia {
       title: title,
       subtitle: subtitle == null || subtitle.isEmpty ? null : subtitle,
       posterUrl: posterUrl == null || posterUrl.isEmpty ? null : posterUrl,
+      streamUrl: streamUrl == null || streamUrl.isEmpty ? null : streamUrl,
       watchedAtUtc: watchedAt,
     );
   }

@@ -1,8 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
-import 'dart:ui_web' as ui_web;
-
 import 'package:flutter/widgets.dart';
 
 @JS('document')
@@ -11,32 +10,108 @@ external JSObject get _document;
 @JS('window')
 external JSObject get _window;
 
-const _viewType = 'millitop-moodist-frame';
 JSObject? _frame;
-bool _registered = false;
+String _frameUrl = '';
 
 bool get moodistFrameSupported => true;
 
-/// The Moodist page in an iframe filling its parent.
-Widget moodistFrame(String url) {
-  if (!_registered) {
-    _registered = true;
-    ui_web.platformViewRegistry.registerViewFactory(_viewType, (int viewId) {
-      final frame = _document.callMethod<JSObject>(
-        'createElement'.toJS,
-        'iframe'.toJS,
-      );
-      frame.setProperty('src'.toJS, url.toJS);
-      frame.setProperty('allow'.toJS, 'autoplay; fullscreen'.toJS);
-      final style = frame.getProperty<JSObject>('style'.toJS);
-      style.setProperty('border'.toJS, '0'.toJS);
-      style.setProperty('width'.toJS, '100%'.toJS);
-      style.setProperty('height'.toJS, '100%'.toJS);
-      _frame = frame;
-      return frame;
-    });
+/// One Moodist page that lives on the browser page itself, not inside the
+/// dialog. Closing Sleep Mode only hides it, so the sounds keep playing in the
+/// background; opening it again shows the same running mix.
+JSObject _ensureFrame(String url) {
+  var frame = _frame;
+  if (frame == null) {
+    frame = _document.callMethod<JSObject>(
+      'createElement'.toJS,
+      'iframe'.toJS,
+    );
+    frame.setProperty('allow'.toJS, 'autoplay; fullscreen'.toJS);
+    _park(frame);
+    final body = _document.getProperty<JSObject>('body'.toJS);
+    body.callMethod<JSAny?>('appendChild'.toJS, frame);
+    _frame = frame;
   }
-  return const HtmlElementView(viewType: _viewType);
+  if (_frameUrl != url) {
+    _frameUrl = url;
+    frame.setProperty('src'.toJS, url.toJS);
+  }
+  return frame;
+}
+
+void _park(JSObject frame) {
+  final style = frame.getProperty<JSObject>('style'.toJS);
+  style.setProperty('position'.toJS, 'fixed'.toJS);
+  style.setProperty('border'.toJS, '0'.toJS);
+  style.setProperty('left'.toJS, '0'.toJS);
+  style.setProperty('top'.toJS, '0'.toJS);
+  style.setProperty('width'.toJS, '2px'.toJS);
+  style.setProperty('height'.toJS, '2px'.toJS);
+  style.setProperty('opacity'.toJS, '0'.toJS);
+  style.setProperty('pointer-events'.toJS, 'none'.toJS);
+  style.setProperty('z-index'.toJS, '-1'.toJS);
+}
+
+void _place(JSObject frame, Rect rect) {
+  final style = frame.getProperty<JSObject>('style'.toJS);
+  style.setProperty('left'.toJS, '${rect.left}px'.toJS);
+  style.setProperty('top'.toJS, '${rect.top}px'.toJS);
+  style.setProperty('width'.toJS, '${rect.width}px'.toJS);
+  style.setProperty('height'.toJS, '${rect.height}px'.toJS);
+  style.setProperty('border-radius'.toJS, '12px'.toJS);
+  style.setProperty('opacity'.toJS, '1'.toJS);
+  style.setProperty('pointer-events'.toJS, 'auto'.toJS);
+  style.setProperty('z-index'.toJS, '2147483000'.toJS);
+}
+
+/// Shows the persistent Moodist page in the space this widget takes.
+Widget moodistFrame(String url) => _MoodistSlot(url: url);
+
+class _MoodistSlot extends StatefulWidget {
+  const _MoodistSlot({required this.url});
+  final String url;
+
+  @override
+  State<_MoodistSlot> createState() => _MoodistSlotState();
+}
+
+class _MoodistSlotState extends State<_MoodistSlot> {
+  Timer? _follow;
+  late final JSObject _frameElement = _ensureFrame(widget.url);
+
+  @override
+  void initState() {
+    super.initState();
+    _follow = Timer.periodic(
+      const Duration(milliseconds: 100),
+      (_) => _reposition(),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reposition());
+  }
+
+  void _reposition() {
+    final box = context.findRenderObject();
+    if (!mounted || box is! RenderBox || !box.attached || !box.hasSize) {
+      return;
+    }
+    final origin = box.localToGlobal(Offset.zero);
+    _place(_frameElement, origin & box.size);
+  }
+
+  @override
+  void didUpdateWidget(_MoodistSlot old) {
+    super.didUpdateWidget(old);
+    _ensureFrame(widget.url);
+  }
+
+  @override
+  void dispose() {
+    _follow?.cancel();
+    _park(_frameElement); // hidden, but the sounds keep playing
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
 }
 
 /// Calls [onMessage] for each JSON message the page at [origin] sends up.

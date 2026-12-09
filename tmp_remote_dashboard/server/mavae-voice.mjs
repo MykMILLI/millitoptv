@@ -182,7 +182,7 @@ export class MavaeVoice {
     }
   }
 
-  async synthesize(rawText, { mood, voice: requested, expressive = false, expressiveTimeout = 120000 } = {}) {
+  async synthesize(rawText, { mood, voice: requested, expressive = false, expressiveTimeout = 120000, expressiveCachedOnly = false } = {}) {
     const text = speechText(rawText);
     if (!text) return null;
     this.prune();
@@ -196,6 +196,9 @@ export class MavaeVoice {
         return cached;
       }
       try {
+        // A live conversation can't wait ~25 s for the GPU voice to render a new sentence:
+        // use it only when this exact line is already voiced, otherwise speak at once in her usual voice.
+        if (expressiveCachedOnly) throw new Error('not voiced yet; using her usual voice for speed');
         const response = await this.fetch(`${remote.url}/v1/audio/speech`, {
           method: 'POST',
           redirect: 'error',
@@ -293,7 +296,9 @@ export function registerMavaeVoiceRoutes(app, { pool, limiter, bridgeKey, driveK
         // She always speaks in her expressive voice. A story line may wait for the GPU; a chat
         // reply falls back to her usual voice rather than keep someone waiting.
         expressive: true,
-        expressiveTimeout: req.body?.style === 'story' ? 120000 : 45000
+        expressiveTimeout: req.body?.style === 'story' ? 120000 : 45000,
+        // Live conversation in the Mavae app: answer instantly rather than wait on the GPU voice.
+        expressiveCachedOnly: req.body?.fast === true
       });
     } catch (error) {
       log.warn?.(`Mavae voice unavailable: ${error?.message ?? error}`);

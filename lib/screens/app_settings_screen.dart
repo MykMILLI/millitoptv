@@ -20,6 +20,8 @@ import '../services/profile_sync.dart';
 import '../services/shared_family_album_service.dart';
 import '../theme/millitop_visual_theme.dart';
 import 'music_screen.dart';
+import 'nfc_tags_screen.dart';
+import 'rooms_screen.dart';
 import 'media_library_home.dart';
 import 'watch_party_panel.dart';
 import '../services/watch_party/watch_party_service.dart';
@@ -2107,6 +2109,22 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             ),
           ),
           child: const Text('Open Music'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(builder: (_) => const RoomsScreen()),
+          ),
+          icon: const Icon(Icons.speaker_group_rounded),
+          label: const Text('Rooms & speakers'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => Navigator.of(context).push<void>(
+            MaterialPageRoute<void>(builder: (_) => const NfcTagsScreen()),
+          ),
+          icon: const Icon(Icons.nfc_rounded),
+          label: const Text('NFC tags'),
         ),
       ],
     ),
