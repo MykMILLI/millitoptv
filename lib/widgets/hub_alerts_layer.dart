@@ -95,13 +95,13 @@ class _CallScreen extends StatelessWidget {
     final inv = calls.invite;
     final ringing = calls.phase == HubCallPhase.ringing && inv != null;
     final title = ringing
-        ? inv!.from
+        ? inv.from
         : calls.peers.isNotEmpty
         ? calls.peers.keys.join(', ')
         : calls.people.where((p) => p != inv?.from).join(', ');
     String sub = calls.status;
     if (ringing) {
-      final others = inv!.people.where((p) => p != inv.from && p != calls.me).toList();
+      final others = inv.people.where((p) => p != inv.from && p != calls.me).toList();
       sub = '${inv.voice ? 'Voice' : 'Video'} call${others.isNotEmpty ? ' with ${others.join(', ')}' : ''}…';
       if (!calls.canAnswer) sub = '$sub\nAnswer it on your phone, tablet or computer.';
     }
@@ -117,7 +117,7 @@ class _CallScreen extends StatelessWidget {
                   style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800)),
               const SizedBox(height: 4),
               Text(sub, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFDDD6FE), fontSize: 16, fontWeight: FontWeight.w600)),
-              Expanded(child: ringing ? _Ring(from: inv!.from) : const _Grid()),
+              Expanded(child: ringing ? _Ring(from: inv.from) : const _Grid()),
               Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 20), child: _Buttons(ringing: ringing)),
             ],
           ),
