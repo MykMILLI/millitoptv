@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../app_log.dart';
+import '../audio_background_service.dart';
 import '../device_connection.dart';
 import '../music_mini_player.dart';
 import '../music_service.dart';
@@ -214,6 +215,25 @@ class SoundHubClient extends ChangeNotifier {
     );
   }
 
+  /// True while this device is playing a room's music (not suppressed by a
+  /// song started on the phone itself).
+  bool get roomActive => _endpoint.isActive;
+
+  /// Sends a transport command for the room this device is playing in. Used
+  /// by the lock screen, notification and Android Auto buttons.
+  bool roomTransport(String action, {int? positionMs}) {
+    final s = mySession;
+    if (s == null || !roomActive) return false;
+    unawaited(
+      command({
+        'action': action,
+        'zoneId': s.zoneId,
+        if (positionMs != null) 'positionMs': positionMs,
+      }).catchError((_) {}),
+    );
+    return true;
+  }
+
   /// Called when the person starts something on this phone directly, so a
   /// room that included this device stops fighting with it.
   void localTookOver() => _endpoint.suppressCurrent();
@@ -246,6 +266,7 @@ class _SoundEndpoint {
   Timer? _startTimer;
   String _loaded = '';
   String _suppressed = '';
+  String _published = '';
   bool _reportedEnd = false;
   bool _opening = false;
   DateTime _lastCorrection = DateTime.fromMillisecondsSinceEpoch(0);
@@ -263,9 +284,49 @@ class _SoundEndpoint {
     _startTimer?.cancel();
     unawaited(_player?.pause());
     _loaded = '';
+    _unpublish();
   }
 
   String _key(SoundSession s) => '${s.zoneId}:${s.token}';
+
+  bool get isActive {
+    final s = _hub?.mySession;
+    return s != null &&
+        s.track != null &&
+        s.status != 'stopped' &&
+        _suppressed != _key(s);
+  }
+
+  /// Shows the room's song on the lock screen, notification and car display,
+  /// and keeps the phone's audio service alive while the screen is off.
+  void _publish(SoundSession s, MusicTrack t, Player p) {
+    final audio = AudioBackgroundService.instance;
+    final key = _key(s);
+    if (_published != key) {
+      _published = key;
+      final zone = _hub?.snapshot.zone(s.zoneId)?.name ?? '';
+      audio.updateNowPlaying(
+        id: t.id,
+        title: t.title,
+        artist: t.artist,
+        album: zone.isEmpty ? t.album : '${t.album} · $zone',
+        duration: Duration(seconds: t.durationSeconds),
+      );
+    }
+    audio.updatePlayback(
+      playing: s.playing && p.state.playing,
+      position: p.state.position,
+      duration: p.state.duration,
+      buffering: s.playing && p.state.buffering,
+    );
+  }
+
+  void _unpublish() {
+    if (_published.isNotEmpty) {
+      _published = '';
+      AudioBackgroundService.instance.clear();
+    }
+  }
 
   void suppressCurrent() {
     final s = _hub?.mySession;
@@ -304,9 +365,13 @@ class _SoundEndpoint {
         _startTimer?.cancel();
         await _player?.pause();
       }
+      _unpublish();
       return;
     }
-    if (_suppressed == _key(session)) return;
+    if (_suppressed == _key(session)) {
+      _unpublish();
+      return;
+    }
     final player = await _ensure();
     final key = _key(session);
     final source = track.streamUrl;
@@ -339,6 +404,7 @@ class _SoundEndpoint {
 
     await player.setVolume(session.volume.toDouble());
     final expected = session.positionAt(hub.serverNow);
+    _publish(session, track, player);
 
     if (!session.playing) {
       _startTimer?.cancel();

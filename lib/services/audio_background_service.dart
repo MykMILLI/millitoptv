@@ -9,6 +9,7 @@ import '../car/car_library.dart';
 import '../car/car_media_id.dart';
 import '../car/car_refresh.dart';
 import 'music_service.dart';
+import 'sound/sound_hub_client.dart';
 
 class AudioBackgroundService extends BaseAudioHandler
     with SeekHandler
@@ -205,6 +206,7 @@ class AudioBackgroundService extends BaseAudioHandler
 
   @override
   Future<void> play() async {
+    if (SoundHubClient.instance.roomTransport('resume')) return;
     final controller = car;
     if (controller != null) return controller.play();
     await onPlayRequested?.call();
@@ -212,6 +214,7 @@ class AudioBackgroundService extends BaseAudioHandler
 
   @override
   Future<void> pause() async {
+    if (SoundHubClient.instance.roomTransport('pause')) return;
     final controller = car;
     if (controller != null) return controller.pause();
     await onPauseRequested?.call();
@@ -219,6 +222,7 @@ class AudioBackgroundService extends BaseAudioHandler
 
   @override
   Future<void> stop() async {
+    if (SoundHubClient.instance.roomTransport('pause')) return;
     final controller = car;
     if (controller != null) return controller.stop();
     await onStopRequested?.call();
@@ -226,6 +230,7 @@ class AudioBackgroundService extends BaseAudioHandler
 
   @override
   Future<void> skipToNext() async {
+    if (SoundHubClient.instance.roomTransport('next')) return;
     final controller = car;
     if (controller != null) return controller.next();
     await onSkipNextRequested?.call();
@@ -233,6 +238,7 @@ class AudioBackgroundService extends BaseAudioHandler
 
   @override
   Future<void> skipToPrevious() async {
+    if (SoundHubClient.instance.roomTransport('prev')) return;
     final controller = car;
     if (controller != null) return controller.previous();
     await onSkipPreviousRequested?.call();
@@ -240,6 +246,12 @@ class AudioBackgroundService extends BaseAudioHandler
 
   @override
   Future<void> seek(Duration position) async {
+    if (SoundHubClient.instance.roomTransport(
+      'seek',
+      positionMs: position.inMilliseconds,
+    )) {
+      return;
+    }
     final controller = car;
     if (controller != null) return controller.seek(position);
     await onSeekRequested?.call(position);

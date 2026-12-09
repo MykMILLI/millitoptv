@@ -358,7 +358,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
                         child: OutlinedButton.icon(
                           onPressed: () async {
                             final opened = await NfcTagWriter.openCastSettings();
-                            if (!opened && mounted) {
+                            if (!opened && context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Open Cast screen from your phone\'s quick settings.')));
                             }
                           },
