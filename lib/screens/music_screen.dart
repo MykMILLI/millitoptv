@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:millitop_tv/services/web_proxy.dart';
 import 'rooms_screen.dart';
 import '../services/sound/sound_hub_client.dart';
+import '../services/cast/cast_service.dart';
+import '../widgets/cast_button.dart';
 import 'watch_party_panel.dart';
 import 'dart:async';
 import 'dart:io';
@@ -853,6 +855,49 @@ class _MusicScreenState extends State<MusicScreen>
       return const <_QueueEntry>[];
     }
     return [for (final i in order.skip(at + 1)) activeQueue[i]];
+  }
+
+  /// What the Cast button sends: the song playing now, then what plays next
+  /// in this queue's order (shuffle included), from where it is now.
+  CastRequest? _castRequest() {
+    if (activeQueue.isEmpty ||
+        activeQueueIndex < 0 ||
+        activeQueueIndex >= activeQueue.length) {
+      return null;
+    }
+    final entries = <_QueueEntry>[
+      activeQueue[activeQueueIndex],
+      ..._upcomingEntries.take(49),
+    ];
+    final items = <CastItem>[];
+    for (final entry in entries) {
+      final url = entry.track.streamUrl?.trim() ?? '';
+      if (url.isEmpty) {
+        if (items.isEmpty) {
+          // The current song has no address a speaker can fetch.
+          return null;
+        }
+        continue;
+      }
+      items.add(
+        CastItem(
+          url: url,
+          title: entry.track.title,
+          subtitle: entry.track.artist,
+          artist: entry.track.artist,
+          album: entry.track.album,
+          posterUrl: _coverArtUrl(entry.track),
+          audioOnly: true,
+          duration: entry.track.durationSeconds > 0
+              ? Duration(seconds: entry.track.durationSeconds)
+              : null,
+        ),
+      );
+    }
+    if (items.isEmpty) {
+      return null;
+    }
+    return CastRequest(items: items, position: position);
   }
 
   /// Moves an Up next item; with shuffle on it reorders the shuffle order.
@@ -7743,6 +7788,7 @@ class _MusicScreenState extends State<MusicScreen>
                                       unawaited(_clearQueueAndStop()),
                                   icon: const Icon(Icons.stop_circle_outlined),
                                 ),
+                                CastButton(requestBuilder: _castRequest),
                                 IconButton(
                                   tooltip: 'Favorite',
                                   onPressed: () =>
@@ -7903,6 +7949,7 @@ class _MusicScreenState extends State<MusicScreen>
                                       ),
                                       icon: const Icon(Icons.graphic_eq),
                                     ),
+                                    CastButton(requestBuilder: _castRequest),
                                   ],
                                 ),
                               ),
@@ -9050,6 +9097,7 @@ class _MusicScreenState extends State<MusicScreen>
               onPressed: () => unawaited(MavaeAccess.show()),
               icon: const MavaeMark(size: 24),
             ),
+          CastButton(requestBuilder: _castRequest),
           const Spacer(),
           IconButton(
             onPressed: () => unawaited(_playPreviousTrackInQueue()),
@@ -9285,6 +9333,7 @@ class _MusicScreenState extends State<MusicScreen>
                         : _MusicPaint.accent,
                   ),
                 ),
+                CastButton(requestBuilder: _castRequest),
                 PopupMenuButton<String>(
                   itemBuilder: (context) => const [
                     PopupMenuItem(value: 'share', child: Text('Share')),

@@ -618,6 +618,11 @@ class WatchPartyService extends ChangeNotifier {
   bool get hasLocalPlayback => _local != null;
   String? get localTitle => _local?.media.title;
 
+  /// What this device is playing right now, for features (such as Cast) that
+  /// hand the same stream to another screen.
+  Player? get localPlayer => _local?.player;
+  WatchPartyMedia? get localMedia => _local?.media;
+
   /// Call when a player starts (or switches) media. Safe to call often; only
   /// a change of title/stream is sent to tvadmin.
   void registerLocalPlayback(Player player, WatchPartyMedia media) {

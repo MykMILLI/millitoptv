@@ -19,6 +19,23 @@ never plays while driving; that is an Android Auto rule.
 
    This was the usual reason MILLITOP TV "didn't show up" in the car before.
 
+## What the car screen looks like
+
+The car draws its own screen; the app controls what goes in it and how each
+section is laid out.
+
+- **Tab bar**: every tab has an icon (Listen now, Library, Podcasts, Mavae).
+- **Listen now**: "Shuffle my favourites" and "Shuffle my library" as rows with an
+  icon, then Recently played as a **grid of album art**.
+- **Library**: Playlists (grid of covers), Favourites and Stations as icon rows.
+- **Podcasts**: Continue listening and Up next as list rows, followed shows as a
+  **grid of cover art**.
+- **Mavae**: one-tap questions as rows with an icon.
+
+Icons are white vector drawables (`android/app/src/main/res/drawable/ic_auto_*.xml`)
+that the car tints. Layout hints are set in `lib/car/car_library.dart`; a car that
+does not support a hint falls back to its normal list.
+
 ## What you get in the car
 
 | Tab | Contents |

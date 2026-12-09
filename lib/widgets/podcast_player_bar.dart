@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../services/podcast_playback.dart';
+import 'cast_button.dart';
 import '../theme/millitop_visual_theme.dart';
 
 String podcastTime(Duration value) {
@@ -165,6 +166,7 @@ class PodcastPlayerBar extends StatelessWidget {
                   onPressed: onOpenQueue,
                   icon: const Icon(Icons.queue_music),
                 ),
+                const CastButton(),
                 const WatchPartyIconButton(),
                 PopupMenuButton<int>(
                   tooltip: playback.sleepUntil == null
