@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import '../android_tv_platform.dart';
 import '../app_log.dart';
 import '../watch_party/watch_party_service.dart';
 import 'cast_backend.dart';
@@ -42,7 +41,8 @@ class CastService extends ChangeNotifier {
   static const _channel = MethodChannel('millitop/android_tv');
 
   final CastBackend _backend;
-  bool _initialized = false;
+  Future<void>? _starting;
+  String? _initError;
   bool _localNetworkDenied = false;
   bool _enabled = false;
   bool _connected = false;
@@ -64,9 +64,19 @@ class CastService extends ChangeNotifier {
   /// controller sheet rebuilds every second.
   final ValueNotifier<Duration> position = ValueNotifier(Duration.zero);
 
-  /// True when this device can send to a receiver and the Cast button should
-  /// be shown. Android TVs are receivers, not senders, so they never show it.
+  /// True once the Cast service has started and can send to a receiver.
   bool get enabled => _enabled;
+
+  /// True when this device could cast, so the button is shown. It stays
+  /// visible if starting failed: tapping it tries again and says why not,
+  /// instead of the button silently being missing.
+  bool get supported => _backend.available;
+
+  /// True where the platform shows its own device dialog (the browser).
+  bool get usesNativePicker => _backend is NativePickerBackend;
+
+  /// Why Cast could not start, in plain words, or null.
+  String? get initError => _initError;
   bool get connected => _connected;
   String? get deviceName => _deviceName;
   String? get error => _error;
@@ -88,14 +98,18 @@ class CastService extends ChangeNotifier {
   /// doesn't start empty.
   List<CastDeviceInfo> get lastDevices => _lastDevices;
 
-  /// Call once at startup. Never throws: a phone without Google Play
-  /// services simply has no Cast button.
-  Future<void> initialize() async {
-    if (_initialized) {
-      return;
-    }
-    _initialized = true;
-    if (!_backend.available || AndroidTvPlatform.instance.isTv) {
+  /// Call at startup, and again from the button if it failed. Never throws.
+  Future<void> initialize() =>
+      _starting ??= _initialize().whenComplete(() => _starting = null);
+
+  /// Starts Cast if it is not running yet. True when it is ready to use.
+  Future<bool> ensureReady() async {
+    await initialize();
+    return _enabled;
+  }
+
+  Future<void> _initialize() async {
+    if (_enabled || !_backend.available) {
       return;
     }
     try {
@@ -104,6 +118,7 @@ class CastService extends ChangeNotifier {
       _connectionSub = _backend.connectionChanges.listen(_onConnection);
       _remoteSub = _backend.remoteState.listen(_onRemote);
       WatchPartyService.instance.addListener(_followLocalPlayback);
+      _initError = null;
       _onConnection(_backend.connected);
       notifyListeners();
     } catch (error, stack) {
@@ -114,7 +129,16 @@ class CastService extends ChangeNotifier {
         details: {'stack': stack.toString().split('\n').first},
       );
       _enabled = false;
+      _initError = _describe(error);
+      notifyListeners();
     }
+  }
+
+  static String _describe(Object error) {
+    final text = (error is PlatformException ? error.message : null) ??
+        error.toString().replaceFirst(RegExp(r'^[A-Za-z]*(Error|Exception): '), '');
+    final clean = text.trim();
+    return clean.length > 160 ? '${clean.substring(0, 160)}...' : clean;
   }
 
   Future<void> startDiscovery() async {
@@ -165,7 +189,8 @@ class CastService extends ChangeNotifier {
     try {
       final started = await _backend.connect(device);
       if (!started) {
-        _error = 'Could not start a session with ${device.name}.';
+        // In the browser the person may simply have closed the dialog.
+        _error = usesNativePicker ? null : 'Could not start a session with ${device.name}.';
         return false;
       }
       // The session reports "connected" a moment after it is requested.
@@ -176,7 +201,7 @@ class CastService extends ChangeNotifier {
         }
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
-      _deviceName = device.name;
+      _deviceName = _backend.connectedName ?? device.name;
       _connected = true;
       notifyListeners();
       return await castNow(request: request);
@@ -191,6 +216,12 @@ class CastService extends ChangeNotifier {
       _setBusy(false);
     }
   }
+
+  /// Browser: opens the browser's own Cast dialog. Call straight from a tap.
+  Future<bool> castWithNativePicker({CastRequest? request}) => connectAndCast(
+    const CastDeviceInfo(id: 'browser', name: 'Cast device'),
+    request: request,
+  );
 
   /// Sends [request], or whatever this device is playing, to the receiver.
   Future<bool> castNow({CastRequest? request}) async {

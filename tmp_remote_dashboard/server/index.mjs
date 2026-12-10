@@ -585,7 +585,7 @@ function noEdgeCache(res) {
 // CanvasKit and blob: for the HLS player's media source and workers.
 const webAppCsp = [
   "default-src 'self'",
-  "script-src 'self' 'wasm-unsafe-eval'",
+  "script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob:",

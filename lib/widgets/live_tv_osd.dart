@@ -710,7 +710,7 @@ class _LiveTvOsdState extends State<LiveTvOsd> {
           onPressed: () => _perform(widget.onAudio!),
         ),
       ],
-      if (CastService.instance.enabled) ...[
+      if (CastService.instance.supported) ...[
         const SizedBox(width: 8),
         // Keep the OSD alive while the picker is open, like other controls.
         _OsdCastControl(onInteraction: widget.onInteraction),

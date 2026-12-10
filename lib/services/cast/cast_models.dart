@@ -55,10 +55,16 @@ class CastRemoteState {
   final Duration position;
 }
 
+/// Marks a backend whose list of receivers is the platform's own picker (the
+/// browser's Cast dialog), so the app has no device list to show and must
+/// call [CastBackend.connect] straight from a tap.
+abstract interface class NativePickerBackend {}
+
 /// The only layer that touches the Cast plugin, so the rest of the app (and
 /// the web and Windows builds) never import it.
 abstract class CastBackend {
-  /// False where the platform has no Cast sender (web, desktop, iOS, TV).
+  /// False where the platform has no Cast sender (desktop, iOS, or a browser
+  /// that is not Chromium based).
   bool get available;
 
   Future<void> initialize();
