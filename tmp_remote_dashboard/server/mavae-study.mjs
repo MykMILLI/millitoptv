@@ -9,13 +9,13 @@
 // Home Hub, the TV app and Drive's Study section all call run() through
 // mavae-study-routes.mjs.
 import { randomUUID } from 'node:crypto';
-import { excerpt, ingestBook, passages } from './mavae-books.mjs';
+import { decodeEntities, excerpt, ingestBook, passages, readZip } from './mavae-books.mjs';
 import {
   LINE_MOODS, answerStoryQuestion, bookSegments, partsFor, planStory, segmentsText, writePart
 } from './mavae-stories.mjs';
 import {
   gradeQuiz, gradeSubmission, makeAssignment, makeQuiz, nextPace, planCourse, reportCard, syllabusText,
-  teachLesson, tutor, updateMastery, levelOf
+  teachLesson, tutor, updateMastery, levelOf, classTalk
 } from './mavae-teacher.mjs';
 import {
   FRAMEWORK_QUESTION, LESSON_MINUTES, bookSpans, coachLab, collegeLessons, frameworkDetails, frameworkFor, frameworkText, gradeOf, lessonPlanText,
@@ -294,8 +294,10 @@ const VOICE_RATE = Math.min(4, Math.max(0.2, Number(process.env.MAVAE_VOICE_RATE
 const PART_SECONDS = 220;
 
 export class StudyService {
-  constructor({ store, model, voice = null, voiceRate = VOICE_RATE, standards = new OhioStandards(), search = null, now = () => new Date(), log = console }) {
+  constructor({ store, model, voice = null, voiceRate = VOICE_RATE, standards = new OhioStandards(), search = null, hub = null, now = () => new Date(), log = console }) {
     this.now = now;
+    // Home Hub (to-dos and the family calendar) for homework due dates; null when not set up.
+    this.hub = hub;
     this.store = store; this.model = model; this.voice = voice; this.voiceRate = voiceRate; this.log = log;
     this.standards = standards; this.search = search;
     this.making = new Map();
@@ -532,6 +534,56 @@ export class StudyService {
     };
   }
 
+  /** Homework from an earlier lesson that this student hasn't handed in yet (asked about at the start of class). */
+  async homeworkOwed(course, lesson, email) {
+    const earlier = new Set(course.lessons.filter(l => l.position < lesson.position).map(l => l.id));
+    const [assignments, submissions] = await Promise.all([this.store.listAssignments(course.id), this.store.listSubmissions(course.id, email)]);
+    const handed = new Set(submissions.map(s => s.assignment_id));
+    const owed = assignments.filter(a => a.lesson_id && earlier.has(a.lesson_id) && a.due_at && !handed.has(a.id));
+    return owed.sort((a, b) => new Date(b.due_at) - new Date(a.due_at))[0] ?? null;
+  }
+
+  /**
+   * Sets this lesson's homework (once per lesson), due when the next class meets (or in two days
+   * with no class times), and puts the due date on the student's Home Hub to-dos and the family
+   * calendar. Returns what she tells the student.
+   */
+  async assignHomework(who, course, lesson, request) {
+    const existing = (await this.store.listAssignments(course.id)).find(a => a.lesson_id === lesson.id);
+    if (existing) return null;
+    const made = await makeAssignment(this.model, { course, lessons: [lesson], request });
+    const now = this.now();
+    const schedule = course.syllabus?.schedule;
+    const tz = schedule?.tz || 'America/New_York';
+    let due = nextMeeting(schedule, new Date(now.getTime() + 3600000));
+    if (!due) {
+      due = meetingOn(new Date(now.getTime() + 2 * 86400000), '20:00', tz);
+    }
+    const row = { id: randomUUID(), course_id: course.id, lesson_id: lesson.id, ...made, title: `Homework: ${made.title}`.slice(0, 200), due_at: due.toISOString() };
+    await this.store.addAssignment(row);
+    const posted = this.hub ? await this.hub.homework({ email: who.email, course: course.title, title: row.title, due, tz }).catch(error => {
+      this.log.warn?.(`Homework not added to Home Hub: ${error?.message ?? error}`);
+      return { todo: false, calendar: false };
+    }) : { todo: false, calendar: false };
+    const when = due.toLocaleString('en-US', { weekday: 'long', hour: 'numeric', minute: '2-digit', timeZone: tz });
+    const where = posted.todo && posted.calendar ? ' I\'ve put it on your to-dos and the family calendar, so the family will see it there.'
+      : posted.todo ? ' I\'ve put it on your to-dos.'
+        : posted.calendar ? ' I\'ve put it on the family calendar, so the family will see it there.' : '';
+    return {
+      id: row.id, title: row.title, due_at: row.due_at, todo: posted.todo, calendar: posted.calendar,
+      say: `For homework: ${made.title}. It's due ${when}, and you'll find it under Assignments.${where}`
+    };
+  }
+
+  /**
+   * Work handed in as a file (PDF, Word, or a text or code file): its text is read out, then it is
+   * graded like typed work.
+   */
+  async submitFile(who, { assignmentId, name = '', bytes }) {
+    const body = await submissionText(name, bytes);
+    return ACTIONS['assignment.submit'].call(this, who, { assignmentId, body, fileName: String(name).slice(0, 300) });
+  }
+
   /** D: the live-class slides for a lesson (written once; needs its plan). */
   async ensureSlides(course, lesson, material = undefined) {
     if (lesson.content?.slides) return lesson.content.slides;
@@ -540,7 +592,9 @@ export class StudyService {
       const job = (async () => {
         const plan = lesson.content?.plan ?? await this.ensurePlan(course, lesson, material);
         const technical = subjectOf(`${course.subject} ${course.title}`) === 'cs' || /\b(python|javascript|programming|coding|sql|html|css)\b/i.test(`${course.subject} ${course.title}`);
-        const slides = await writeSlides(this.model, { course, lesson, plan, technical });
+        const previous = course.lessons.find(l => l.position === lesson.position - 1) ?? null;
+        const following = course.lessons.find(l => l.position === lesson.position + 1) ?? null;
+        const slides = await writeSlides(this.model, { course, lesson, plan, technical, previous, following });
         await this.store.setLessonSlides(lesson.id, slides);
         // Her voice for every slide is prepared now, so no slide waits for her to get ready to speak.
         this.prepareClassVoice(slides);
@@ -774,12 +828,14 @@ export const CLASS_LINES = [
   'Let me take a look at your work.'
 ];
 
-export function classGreeting({ who, lesson, slides, schedule, slot, now, resumed, attendance }) {
+export function classGreeting({ who, lesson, slides, schedule, slot, now, resumed, attendance, homework = null }) {
   // Drive sends the email's first part ("mykal.mills"): greet them as "Mykal".
   const first = String(who.name || '').split(/[\s._@-]+/).find(Boolean) ?? '';
   const name = first ? first[0].toUpperCase() + first.slice(1) : 'there';
   const title = String(lesson.title).trim();
-  const intro = `Today is lesson ${lesson.position + 1}: ${title}${/[.?!]$/.test(title) ? '' : '.'} We'll take about ${slides.minutes} minutes.`;
+  // Like a professor, she asks about the homework before starting something new.
+  const due = homework ? ` Before we start: how did the homework go, "${String(homework.title).trim()}"? If it's done, hand it in under Assignments and I'll grade it.` : '';
+  const intro = `Today is lesson ${lesson.position + 1}: ${title}${/[.?!]$/.test(title) ? '' : '.'} We'll take about ${slides.minutes} minutes.${due}`;
   if (resumed) return `Welcome back, ${name}! Let's pick up right where we left off. ${intro}`;
   if (!slot) return `Hi ${name}, welcome to class! ${intro}`;
   const late = Math.round((now - slot) / 60000);
@@ -1016,7 +1072,8 @@ const ACTIONS = {
     if (following && !following.content?.slides) {
       inBackground(() => this.ensureSlides(course, following)).catch(error => this.log.warn?.(`Slides failed (${following.id}): ${error?.message ?? error}`));
     }
-    const greeting = classGreeting({ who, lesson, slides, schedule, slot: session.scheduled_for ? new Date(session.scheduled_for) : null, now, resumed, attendance });
+    const homework = resumed ? null : await this.homeworkOwed(course, lesson, who.email).catch(() => null);
+    const greeting = classGreeting({ who, lesson, slides, schedule, slot: session.scheduled_for ? new Date(session.scheduled_for) : null, now, resumed, attendance, homework });
     this.prepareClassVoice(slides, [greeting]);
     return {
       session: { id: session.id, scheduled_for: session.scheduled_for, late_minutes: session.late_minutes, attendance, resumed, started_at: session.started_at },
@@ -1053,15 +1110,19 @@ const ACTIONS = {
   /** A raised hand: Mavae answers about what is on the board, then the class carries on. */
   async 'class.ask'(who, args) {
     const { session, course, lesson, slides } = await this.inClass(who, args.sessionId);
-    const slide = slides.slides[Math.max(0, Math.min(slides.slides.length - 1, Number(args.slide) || 0))];
-    const answer = await tutor(this.model, {
-      course, lesson, content: { summary: `On the board now, "${slide.title}":\n${slide.board}\n(What you just said: ${slide.say})`
-        + (slide.check ? `\n(Quick check on the board: ${slide.check.question} The answer: ${slide.check.answer}. If they answered it, tell them kindly whether they are right and why.)` : '') },
-      question: text(args.question, 4000, 'A question'), student: who.name,
-      history: Array.isArray(args.history) ? args.history.filter(m => m && typeof m.text === 'string').slice(-6) : [],
-      excerpt: await this.courseExcerpt(course, lesson.chapter, 5000)
+    const position = Math.max(0, Math.min(slides.slides.length - 1, Number(args.slide) || 0));
+    const slide = slides.slides[position];
+    const said = text(args.question, 4000, 'A question');
+    // What has been said in this class (kept with the session, so a reload or another device has it too).
+    const kept = Array.isArray(session.state?.talk) ? session.state.talk : [];
+    const sent = Array.isArray(args.history) ? args.history.filter(m => m && typeof m.text === 'string').slice(-16) : [];
+    const history = kept.length ? kept : sent;
+    const answer = await classTalk(this.model, {
+      course, lesson, slide, next: slides.slides[position + 1] ?? null, position, total: slides.slides.length,
+      said, history, student: who.name, excerpt: await this.courseExcerpt(course, lesson.chapter, 5000)
     });
-    await this.store.updateSession(session.id, { state: { ...session.state, questions: (session.state?.questions ?? 0) + 1 } });
+    const talk = [...history, { role: 'student', text: said.slice(0, 1000), slide: position }, { role: 'assistant', text: String(answer).slice(0, 1500), slide: position }].slice(-30);
+    await this.store.updateSession(session.id, { state: { ...session.state, talk, questions: (session.state?.questions ?? 0) + 1 } });
     return { answer };
   },
 
@@ -1093,6 +1154,17 @@ const ACTIONS = {
     const { session, course, lesson, slides } = await this.inClass(who, args.sessionId);
     const result = await this.checkUnderstanding(who, course, lesson, slides.exit_ticket, args.answers, 'class.start');
     await this.store.updateSession(session.id, { status: 'done', ended_at: this.now(), state: { ...session.state, score: result.score } });
+    // Homework, when the lesson calls for it (and only once the lesson is learned: a re-teach comes first).
+    if (result.status === 'done' && slides.homework) {
+      const homework = await this.assignHomework(who, course, lesson, slides.homework).catch(error => {
+        this.log.warn?.(`Homework not set (${lesson.id}): ${error?.message ?? error}`);
+        return null;
+      });
+      if (homework) {
+        result.homework = homework;
+        result.next = { ...result.next, say: `${result.next?.say ?? ''} ${homework.say}`.trim() };
+      }
+    }
     return result;
   },
 
@@ -1329,6 +1401,44 @@ const ACTIONS = {
 };
 
 const LINE_MOOD_SET = new Set(LINE_MOODS);
+const MAX_SUBMISSION_BYTES = 25 * 1024 * 1024;
+const TEXT_FILE = /\.(txt|md|markdown|csv|tsv|json|ya?ml|xml|html?|css|js|mjs|cjs|ts|tsx|jsx|py|java|c|h|cpp|hpp|cs|go|rs|rb|php|sql|sh|ps1|r|swift|kt|tex|rtf)$/i;
+
+/** The text of a handed-in file. Pictures can't be read yet: she asks for a PDF, Word or text file. */
+export async function submissionText(name, bytes) {
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes ?? []);
+  if (!buf.length) throw new StudyError(400, 'That file is empty.');
+  if (buf.length > MAX_SUBMISSION_BYTES) throw new StudyError(413, 'That file is too large to hand in (25 MB at most).');
+  const lower = String(name).toLowerCase();
+  let out = '';
+  if (buf.subarray(0, 5).toString('latin1') === '%PDF-' || lower.endsWith('.pdf')) {
+    const book = await ingestBook({ name: name || 'work.pdf', bytes: buf }).catch(() => null);
+    out = (book?.chapters ?? []).map(c => c.text).join('\n\n');
+    if (!out.trim()) throw new StudyError(400, 'I couldn\'t read any text in that PDF (is it a scan?). Hand in a Word or text file, or type it in.');
+  } else if (lower.endsWith('.docx') || lower.endsWith('.odt')) {
+    let xml = null;
+    try {
+      const entry = readZip(buf).get(lower.endsWith('.odt') ? 'content.xml' : 'word/document.xml');
+      xml = entry ? entry().toString('utf8') : null;
+    } catch { xml = null; }
+    if (!xml) throw new StudyError(400, 'That document couldn\'t be opened. Save it again as .docx or PDF.');
+    // Words can be split across runs, so tags are removed without adding spaces; paragraphs become lines.
+    out = decodeEntities(String(xml).replace(/<\/(w:p|text:p|text:h)>/g, '\n').replace(/<(w:tab|text:tab)\b[^>]*\/>/g, '\t')
+      .replace(/<(w:br|text:line-break)\b[^>]*\/>/g, '\n').replace(/<[^>]+>/g, ''));
+  } else if (lower.endsWith('.doc')) {
+    throw new StudyError(400, 'Old .doc files can\'t be read. Save it as .docx or PDF and hand it in again.');
+  } else if (/\.(png|jpe?g|gif|webp|heic|bmp|tiff?)$/.test(lower)) {
+    throw new StudyError(400, 'I can\'t read pictures of work yet. Hand in a PDF, Word or text file, or type it in.');
+  } else if (TEXT_FILE.test(lower) || !buf.subarray(0, 4096).includes(0)) {
+    out = buf.toString('utf8');
+  } else {
+    throw new StudyError(400, 'I can\'t read that kind of file. Hand in a PDF, Word (.docx) or text file.');
+  }
+  out = out.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (!out) throw new StudyError(400, 'That file has no text in it.');
+  return `[Handed in as the file ${String(name || 'work').slice(0, 200)}]\n\n${out.slice(0, 199000)}`;
+}
+
 function speakableLines(raw) {
   return (Array.isArray(raw) ? raw : []).slice(0, 150)
     .filter(s => s && typeof s.text === 'string' && s.text.trim())

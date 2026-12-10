@@ -1,4 +1,5 @@
 import { readDriveKey, registerMavaeStudyRoutes } from './mavae-study-routes.mjs';
+import { createStudyHub } from './mavae-study-hub.mjs';
 import { registerMavaeCoachRoutes } from './mavae-coach.mjs';
 import { createVisionModel, registerMavaeFoodRoutes } from './mavae-food.mjs';
 import { registerHubTvRoutes } from './hub-tv-routes.mjs';
@@ -441,7 +442,9 @@ registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeK
 const mavaeStudy = new StudyService({
   store: new PgStudyStore(pool), model: createStudyModel(),
   voice: { prepare: segments => mavaeVoice.prepare(segments), ready: segments => mavaeVoice.expressive() ? mavaeVoice.ready(segments) : null },
-  search: studySearchEnabled() ? (query, options) => studyWebSearch(query, options) : null
+  search: studySearchEnabled() ? (query, options) => studyWebSearch(query, options) : null,
+  // Homework due dates go on the student's Home Hub to-dos and the family calendar.
+  hub: createStudyHub({ bridgeKey: readBridgeKey, access: appAccess })
 });
 registerMavaeStudyRoutes(app, {
   pool, limiter: rateLimit, bridgeKey: readBridgeKey, sameKey: mavaeSameKey,

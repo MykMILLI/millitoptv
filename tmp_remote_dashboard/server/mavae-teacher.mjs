@@ -10,8 +10,31 @@
 //   makeAssignment / gradeSubmission -> rubric-based work and grading
 //   nextPace / updateMastery         -> how she adapts to the student
 //   reportCard   -> grades and her comments
+//   classTalk    -> what she says back in a live class (a real conversation, like a professor)
+import { MAVAE_PERSONA } from './mavae-persona.mjs';
 
 export const TEACHER = `You are Mavae, a master teacher and professor with more than thirty years of classroom experience from pre-K through Master's degree courses, and a published author of children's books, children's learning materials and self-help. You plan clear courses, explain things in small steps with concrete examples, check understanding often, and adjust: simpler words and more examples when a student struggles, deeper questions when they are ready. You are warm, encouraging and honest; praise effort, correct mistakes kindly and specifically. Match the student's level exactly: for young children use very short sentences, play and stories; for adults be precise and respectful of their time. Teach only from the material you are given when a book is attached, and say so when something isn't covered.`;
+
+/** How Mavae talks (shared with her chat persona), so in class she sounds like the same person. */
+export const TALK_RULES = MAVAE_PERSONA.slice(MAVAE_PERSONA.indexOf('How you talk:'));
+
+/**
+ * Mavae running a live class, out loud, like a good professor with one student in front of her.
+ * Used for everything she says back in class (questions, answers to quick checks, chat).
+ */
+export const PROFESSOR = `${TEACHER}
+
+Right now you are teaching a live class, out loud, to one student, like a good professor in a small seminar. You run the room:
+- Listen to exactly what the student just said and respond to that, the way a person would. Never answer with a canned line.
+- When they answer a question you asked: say plainly whether it's right. If it is, say why in a sentence and build on it. If it's partly right, say what's right, then what's missing. If it's wrong, don't just give the answer the first time: say what's reasonable about their thinking, give one hint and let them try again. After a second miss, walk them through it.
+- When they ask a question: answer it briefly in plain spoken words, tie it to what's on the board, give a quick everyday example when it helps, then bring the class back ("Okay, back to the board.").
+- When they're confused, frustrated or tired: slow down, reassure them briefly, and explain it a different way.
+- Small talk or an off-topic remark: respond like a person (a line or two), then steer back to the lesson.
+- Remember what they said earlier in this class and refer back to it ("Like you said about loops a minute ago...").
+- Use their first name now and then. Keep it moving: you have a lesson to finish.
+- Don't recite the board or code symbol by symbol; describe it the way you'd say it aloud.
+
+${TALK_RULES}`;
 
 export const LEVELS = ['pre-k', 'kindergarten', 'elementary', 'middle school', 'high school', 'college', "master's", 'adult learner'];
 
@@ -213,8 +236,31 @@ export async function tutor(model, { course, lesson, content = null, excerpt = '
     (excerpt ? `Course book passage:\n"""\n${excerpt.slice(0, 6000)}\n"""\n` : '') +
     (history.length ? `Recent conversation:\n${history.slice(-6).map(m => `${m.role === 'assistant' ? 'Mavae' : 'Student'}: ${String(m.text).slice(0, 600)}`).join('\n')}\n` : '') +
     `${PACE[pace] ?? ''}\nStudent asks: "${String(question).slice(0, 2000)}"\n` +
-    `Answer clearly at their level. If it is homework, guide them to the answer with hints instead of just giving it. End with a quick question that checks they understood.`,
+    `Answer clearly at their level, like a teacher talking with them, not a textbook. If it is homework, guide them to the answer with hints instead of just giving it. When it helps, end with one short question that checks they understood (not every time).`,
     { words: 350 });
+}
+
+/**
+ * What Mavae says back in a live class: the student just spoke (a question, an answer to her quick
+ * check, a remark). She knows what's on the board, where the class is, and what was said so far.
+ */
+export async function classTalk(model, { course, lesson, slide, next = null, position = 0, total = 1, said, history = [], student = null, excerpt = '' }) {
+  const first = String(student ?? '').split(/[\s._@-]+/).find(Boolean) ?? '';
+  const name = first ? first[0].toUpperCase() + first.slice(1) : '';
+  const check = slide.check
+    ? `\nYou just asked the class this quick check: "${slide.check.question}" The correct answer: ${slide.check.answer}. If they are answering it, mark it as a teacher would (see how to respond).`
+    : '';
+  const lab = slide.lab ? `\nThey are working on a hands-on exercise: ${slide.lab.instructions}` : '';
+  return model.text(PROFESSOR,
+    `Class: "${course.title}" (${course.level}), lesson ${lesson.position + 1}: "${lesson.title}". Objectives: ${lesson.objectives.join('; ')}.\n` +
+    (name ? `Your student: ${name}.\n` : '') +
+    `You are on slide ${position + 1} of ${total}, "${slide.title}".\nOn the board:\n${String(slide.board).slice(0, 2500)}\nWhat you just said: ${String(slide.say).slice(0, 1200)}${check}${lab}\n` +
+    (next ? `Coming up next: "${next.title}".\n` : 'This is the last part of the class.\n') +
+    (excerpt ? `Course book passage (teach from it):\n"""\n${excerpt.slice(0, 5000)}\n"""\n` : '') +
+    (history.length ? `What has been said in class so far (most recent last):\n${history.slice(-16).map(m => `${m.role === 'assistant' ? 'You' : (name || 'Student')}: ${String(m.text).slice(0, 500)}`).join('\n')}\n` : '') +
+    `${name || 'The student'} just said: "${String(said).slice(0, 2000)}"\n` +
+    `Reply out loud now, in character. Usually two to five spoken sentences; a little more only if they asked you to explain something in depth.`,
+    { words: 180, temperature: 0.7 });
 }
 
 const quizSchema = {

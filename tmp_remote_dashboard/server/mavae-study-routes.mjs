@@ -7,6 +7,7 @@
 //   POST /api/device/mavae/study/upload  TV app; raw file body; ?profileId=&profileName=&name=&audience=
 //   POST /api/drive/mavae/study          Drive server (x-drive-key) {user:{email,name}, action, args}
 //   POST /api/drive/mavae/study/upload   Drive server; raw file body; ?name=&audience=; user in x-mavae-member
+//   POST /api/drive/mavae/study/submit   Drive server; raw file body (handed-in work); ?assignmentId=&name=; user in x-mavae-member
 //
 // Action names and arguments are documented in mavae-study.mjs (ACTIONS).
 import { createHash } from 'node:crypto';
@@ -140,5 +141,15 @@ export function registerMavaeStudyRoutes(app, {
     let who;
     try { who = await driveWho(req, memberFromHeader(req)); } catch (error) { return fail(res, error); }
     return upload(req, res, who);
+  });
+  // Work handed in as a file (uploaded, or picked from the person's Drive): read, then graded.
+  app.post('/api/drive/mavae/study/submit', limit, raw, async (req, res) => {
+    let who;
+    try { who = await driveWho(req, memberFromHeader(req)); } catch (error) { return fail(res, error); }
+    res.set('Cache-Control', 'no-store');
+    try {
+      if (!Buffer.isBuffer(req.body) || !req.body.length) throw new StudyError(400, 'No file was sent.');
+      res.json(await study.submitFile(who, { assignmentId: String(req.query.assignmentId ?? ''), name: String(req.query.name ?? 'work').slice(0, 300), bytes: req.body }));
+    } catch (error) { fail(res, error); }
   });
 }

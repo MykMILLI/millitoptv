@@ -243,3 +243,68 @@ test('her voice for a whole class is prepared ahead, and class.prepare says how 
   const cls = await study.run(adult, 'class.start', { lessonId, v: 2 });
   assert.ok(queued.has(cls.greeting), 'her greeting is voiced as the class opens');
 });
+
+test('like a professor: she talks with the student in class, sets homework when the lesson calls for it, and asks about it next class', async () => {
+  // Wednesday 7:05 PM: class time.
+  let now = new Date('2026-12-03T00:05:00Z');
+  const withHomework = scriptedModel(call => {
+    const need = call.schema?.required ?? [];
+    if (need.includes('assessment_plan')) {
+      return { title: 'Course', description: 'A course.', outcomes: ['Analyze', 'Apply', 'Evaluate'], grading: [{ part: 'Tests', percent: 100 }], assessment_plan: 'Tests.',
+        credit: 0, graduation_competency: 'Builds toward the math competency.', readiness_seals: [], credit_hours: 3, program_fit: 'Core', general_education: 'Mathematics, statistics and logic',
+        specialized_accreditor: 'None', contact_hours: 12, credential: 'None', units: [{ title: 'Fractions', topics: ['unit fractions'], lessons: 2, standards: ['3.NF.1'] }] };
+    }
+    if (need.includes('unit_title')) {
+      const n = Number(/exactly (\d+) lessons/.exec(call.prompt)[1]);
+      return { unit_title: 'Unit', lessons: Array.from({ length: n }, (_, i) => ({ title: `Lesson ${i + 1}`, objectives: ['Partition a whole', 'Name the fraction'], standards: ['3.NF.1'] })) };
+    }
+    if (need.includes('teaching_notes')) return { ...plan, sources_used: call.schema.properties.sources_used.items.enum ?? [] };
+    if (need.includes('exit_ticket')) return { ...SLIDES, homework_needed: true, homework: 'Practice naming halves and quarters with 5 shapes.' };
+    if (need.includes('rubric')) return { title: 'Fraction practice', instructions: 'Name the fraction for each shape.', rubric: [{ criterion: 'Accuracy', points: 100, description: 'Correct names' }] };
+    if (need.includes('results')) return { results: [] };
+    if (call.kind === 'text') return 'Close! Think about how many equal parts there are. Try again?';
+    throw new Error(`unexpected: ${call.prompt.slice(0, 60)}`);
+  });
+  const posted = [];
+  const hub = { homework: async (h) => { posted.push(h); return { todo: true, calendar: true }; } };
+  const study = service(withHomework, { now: () => now, hub });
+  const made = await study.run(adult, 'course.create', { subject: 'Fractions', level: '3rd grade' });
+  await study.building;
+  const course = await study.run(adult, 'course.schedule', { courseId: made.course.id, days: ['mon', 'wed'], time: '19:00', tz: 'America/New_York' });
+  const slidesCall = withHomework.calls.find(c => c.schema?.required?.includes('exit_ticket'));
+  assert.match(slidesCall.prompt, /good professor runs a class/, 'slides are written to be taught like a professor');
+  assert.match(slidesCall.prompt, /homework_needed/);
+
+  const cls = await study.run(adult, 'class.start', { lessonId: course.lessons[0].id, v: 2 });
+  assert.doesNotMatch(cls.greeting, /homework/i, 'no homework to ask about in the first class');
+  await study.run(adult, 'class.ask', { sessionId: cls.session.id, slide: 2, question: 'Is it 3?' });
+  const talk = withHomework.calls.at(-1);
+  assert.match(talk.system, /How you talk:/, 'in class she talks the way she does everywhere else');
+  assert.match(talk.system, /good professor/);
+  assert.match(talk.prompt, /The correct answer: 4/, 'she knows the answer to her own quick check');
+  assert.match(talk.prompt, /Mykal just said: "Is it 3\?"/);
+  await study.run(adult, 'class.ask', { sessionId: cls.session.id, slide: 2, question: 'Oh, 4!' });
+  assert.match(withHomework.calls.at(-1).prompt, /Mykal: Is it 3\?[\s\S]*You: Close!/, 'she remembers what was said earlier in class');
+
+  const checked = await study.run(adult, 'class.check', { sessionId: cls.session.id, answers: { q1: '1/2', q2: 'true', q3: '1/4' } });
+  assert.equal(checked.homework.title, 'Homework: Fraction practice');
+  assert.equal(checked.homework.due_at, '2026-12-08T00:00:00.000Z', 'due when the next class meets (Monday 7 PM)');
+  assert.match(checked.next.say, /For homework: Fraction practice\. It's due Monday[\s\S]*to-dos and the family calendar/);
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].email, 'mykal@example.com');
+  const again = await study.run(adult, 'class.check', { sessionId: cls.session.id, answers: { q1: '1/2', q2: 'true', q3: '1/4' } });
+  assert.equal(again.homework, undefined, 'homework is set once per lesson');
+
+  now = new Date('2026-12-08T00:02:00Z');
+  const next = await study.run(adult, 'class.start', { lessonId: course.lessons[1].id, v: 2 });
+  assert.match(next.greeting, /how did the homework go, "Homework: Fraction practice"/);
+});
+
+test('work handed in as a file is read before grading; pictures and old Word files are turned away kindly', async () => {
+  const { submissionText } = await import('./mavae-study.mjs');
+  assert.match(await submissionText('essay.md', Buffer.from('# My essay\n\nFractions are parts.')), /^\[Handed in as the file essay\.md\]\n\n# My essay/);
+  assert.match(await submissionText('lab.py', Buffer.from('print(1 / 2)\n')), /print\(1 \/ 2\)/);
+  await assert.rejects(submissionText('photo.jpg', Buffer.from([0xff, 0xd8, 0xff, 0x00])), /can't read pictures/);
+  await assert.rejects(submissionText('old.doc', Buffer.from('x')), /Save it as \.docx/);
+  await assert.rejects(submissionText('empty.txt', Buffer.alloc(0)), /empty/);
+});

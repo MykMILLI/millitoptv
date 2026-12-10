@@ -466,7 +466,10 @@ const slidesSchema = (lab) => ({
         question: str, answer: str, instructions: str, starter: str, expected: str, hints: { type: 'array', items: str }
       }
     }, 4),
-    exit_ticket: list(questionSchema, 3)
+    exit_ticket: list(questionSchema, 3),
+    // Homework only when the lesson calls for it (practice to finish, a reading, a project step).
+    homework_needed: { type: 'boolean' },
+    homework: str
   }
 });
 
@@ -475,7 +478,7 @@ const slidesSchema = (lab) => ({
  * what she says), worked examples, hands-on labs (Python labs run in the student's browser), quick
  * checks, a summary, and an exit ticket. Built from the lesson plan, timed to it.
  */
-export async function writeSlides(model, { course, lesson, plan, technical = false }) {
+export async function writeSlides(model, { course, lesson, plan, technical = false, previous = null, following = null }) {
   const minutes = plan?.minutes ?? 45;
   const made = await model.json(TEACHER,
     `Turn this lesson plan into the live class you will teach now: "${lesson.title}" in "${course.title}" (${course.level}), ${minutes} minutes.\n` +
@@ -486,13 +489,23 @@ export async function writeSlides(model, { course, lesson, plan, technical = fal
     `Make 6 to 14 slides in teaching order, following the timed plan. Each slide: kind (teach, example, lab, check or summary), a short title, ` +
     `"board" = exactly what you write on the whiteboard (short lines, key terms, formulas, diagrams in text${technical ? ', and code in plain text with correct indentation' : ''}), ` +
     `"say" = what you say out loud while pointing at the board (2 to 6 natural spoken sentences, warm, like a great teacher in front of the class; do not read the board word for word), and minutes.\n` +
+    'Teach it the way a good professor runs a class, out loud: talk with the student, not at them. ' +
+    (previous
+      ? `Open the first slide with a quick recap of last class ("${previous.title}": ${(previous.objectives ?? []).slice(0, 3).join('; ')}) in a sentence or two, then say what we're doing today and why it matters. `
+      : 'Open the first slide by welcoming them to the course, saying what we\'ll do today and why it matters. ') +
+    'Link each slide to the one before it with a natural spoken transition ("So now that we can..., let\'s..."). Ask the student questions as you go, the way you would in a room ("What do you think happens if...?"), and use a real-life example on teach slides. ' +
+    'Never say the student\'s name (the same class is taught to different students). ' +
+    (following ? `On the summary slide, wrap up the key points and say that next time we'll do "${following.title}". ` : 'On the summary slide, wrap up the key points of the course so far. ') +
+    'Write for the ear: no markdown, lists or symbols in "say".\n' +
     (technical
       ? 'Include at least one worked example and at least one hands-on lab. A lab gives clear instructions (what to do, not the answer), "starter" code the student completes (Python 3, standard library only, no input() calls, no files or network), what correct output looks like ("expected"), and 2 or 3 hints from gentle to specific.\n'
       : 'Include at least one worked example and one hands-on practice activity (kind lab: instructions the student answers in writing, expected = what a good answer includes, and hints).\n') +
     'Every slide has the fields question, answer, instructions, starter, expected and hints: fill question and answer only on check slides, and instructions, starter, expected and hints only on lab slides; leave them empty (" or []) on other slides. ' +
     'Add a quick check slide after each new idea (question = the question, answer = its answer); ' +
     'on a check slide the board shows only the question and you only ask it (never write or say the answer: the student answers first). End with a summary slide. Then write the exit ticket: 3 to 5 questions on the objectives ' +
-    '(type "choice" with the answer exactly one of the choices, "truefalse", or "short" with a model answer), each tied to one objective. ' + HONESTY,
+    '(type "choice" with the answer exactly one of the choices, "truefalse", or "short" with a model answer), each tied to one objective. ' +
+    'Finally decide on homework like a professor would: set homework_needed true only when this lesson calls for it (practice the student must do on their own to master it, a reading or a project step that the next class builds on); ' +
+    'otherwise false. When true, "homework" says in one or two sentences what to do (it becomes a written assignment with a rubric); when false, leave it "". ' + HONESTY,
     slidesSchema(technical), { words: 3600, temperature: 0.4 });
   const raw = (made.slides ?? []).filter(s => String(s.title ?? '').trim() || String(s.board ?? '').trim()).slice(0, 18).map(s => repairSlide(s, technical));
   const total = raw.reduce((n, s) => n + Math.max(1, Number(s.minutes) || 1), 0) || 1;
@@ -511,7 +524,8 @@ export async function writeSlides(model, { course, lesson, plan, technical = fal
     if (kind === 'check' && s.check) slide.check = { question: String(s.check.question ?? '').slice(0, 800), answer: String(s.check.answer ?? '').slice(0, 800) };
     return slide;
   });
-  return { slides, exit_ticket: normalizeQuestions(made.exit_ticket, lesson.objectives), minutes, technical };
+  const homework = made.homework_needed === true && String(made.homework ?? '').trim() ? String(made.homework).trim().slice(0, 1000) : null;
+  return { slides, exit_ticket: normalizeQuestions(made.exit_ticket, lesson.objectives), minutes, technical, homework };
 }
 
 /**

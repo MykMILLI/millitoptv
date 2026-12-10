@@ -60,6 +60,7 @@ $added = @(
   'server/mavae-study.mjs', 'server/mavae-study-routes.mjs', 'server/mavae-study-model.mjs', 'server/mavae-study.test.mjs',
   'server/mavae-books.mjs', 'server/mavae-books.test.mjs', 'server/mavae-stories.mjs', 'server/mavae-stories.test.mjs',
   'server/mavae-teacher.mjs', 'server/mavae-teacher.test.mjs', 'server/mavae-study-schema.sql', 'server/verify-mavae-study-schema.mjs',
+  'server/mavae-study-hub.mjs', 'server/mavae-study-hub.test.mjs',
   # Coach Mavae (Home Hub Fitness page).
   'server/mavae-coach.mjs', 'server/mavae-coach.test.mjs', 'server/mavae-food.mjs', 'server/mavae-food.test.mjs', 'server/hub-tv-routes.mjs', 'server/hub-tv-routes.test.mjs', 'server/hub-tv-routes-vod.mjs', 'server/hub-tv-routes-vod.test.mjs', 'server/hub-tv-routes-sports.mjs', 'server/hub-tv-routes-sports.test.mjs', 'server/hub-tv-routes-calls.mjs', 'server/hub-tv-routes-calls.test.mjs', 'server/live-tv-routes.mjs',
   # Standards-aligned classes (Ohio K-12 / HLC college / professional) and the verified Ohio standards catalog.
