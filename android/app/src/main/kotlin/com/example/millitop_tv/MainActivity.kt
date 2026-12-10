@@ -4,6 +4,8 @@ import android.util.Log
 import android.os.SystemClock
 import android.view.KeyEvent
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -42,6 +44,48 @@ class MainActivity : AudioServiceActivity() {
         } finally {
             Log.i("MillitopTvInput", "end action=${event.action} keyCode=${event.keyCode} elapsedMs=${SystemClock.elapsedRealtime() - started}")
         }
+    }
+
+    /// Why this app's earlier processes ended (Android 11+): crash, native
+    /// crash, ANR, killed for memory and so on. The OS keeps the last few, so
+    /// a crash that happened while nobody could look is still readable on the
+    /// next launch.
+    private fun recentExitReasons(): List<Map<String, Any?>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        return try {
+            val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            manager.getHistoricalProcessExitReasons(packageName, 0, 10).map { info ->
+                mapOf(
+                    "timestamp" to info.timestamp,
+                    "reason" to exitReasonName(info.reason),
+                    "description" to info.description,
+                    "process" to info.processName,
+                    "importance" to info.importance,
+                    "pssKb" to info.pss,
+                    "rssKb" to info.rss,
+                    "status" to info.status
+                )
+            }
+        } catch (e: Exception) {
+            Log.w("MillitopExit", "Could not read exit reasons", e)
+            emptyList()
+        }
+    }
+
+    private fun exitReasonName(reason: Int): String = when (reason) {
+        ApplicationExitInfo.REASON_ANR -> "ANR"
+        ApplicationExitInfo.REASON_CRASH -> "CRASH"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "DEPENDENCY_DIED"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
+        ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "PERMISSION_CHANGE"
+        ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+        ApplicationExitInfo.REASON_USER_STOPPED -> "USER_STOPPED"
+        else -> "OTHER_$reason"
     }
 
     private fun televisionDevice(): Boolean {
@@ -131,6 +175,7 @@ class MainActivity : AudioServiceActivity() {
                         }
                     }
                     "requestLocalNetwork" -> requestLocalNetworkPermission(result)
+                    "exitReasons" -> result.success(recentExitReasons())
                     else -> result.notImplemented()
                 }
             }

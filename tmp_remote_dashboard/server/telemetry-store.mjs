@@ -89,19 +89,30 @@ export class PgTelemetryStore {
     category = null,
     level = null,
     limit = 100,
+    latest = false,
+    search = null,
   } = {}) {
     const bounded = Math.min(500, Math.max(1, Number(limit) || 100));
-    const params = [sinceId, householdId, category, level, bounded];
+    const params = [sinceId, householdId, category, level, bounded, search];
+    // Oldest first from sinceId (live tail), or the newest `limit` rows,
+    // still returned oldest first, when asked for the latest.
+    const pick = latest && sinceId === null ? 'DESC' : 'ASC';
     const r = await this.pool.query(
-      `SELECT id, occurred_at, received_at, level, category, message, error, hint,
-              details, platform, app_version, device_id, session_id, profile_id
-         FROM ${T}.app_telemetry
-        WHERE ($1::bigint IS NULL OR id > $1::bigint)
-          AND ($2::uuid IS NULL OR household_id = $2::uuid)
-          AND ($3::text IS NULL OR category = $3::text)
-          AND ($4::text IS NULL OR level = $4::text)
-        ORDER BY id ASC
-        LIMIT $5`,
+      `SELECT * FROM (
+         SELECT id, occurred_at, received_at, level, category, message, error, hint,
+                details, platform, app_version, device_id, session_id, profile_id
+           FROM ${T}.app_telemetry
+          WHERE ($1::bigint IS NULL OR id > $1::bigint)
+            AND ($2::uuid IS NULL OR household_id = $2::uuid)
+            AND ($3::text IS NULL OR category = $3::text)
+            AND ($4::text IS NULL OR level = $4::text)
+            AND ($6::text IS NULL
+                 OR message ILIKE '%' || $6::text || '%'
+                 OR error ILIKE '%' || $6::text || '%'
+                 OR platform ILIKE '%' || $6::text || '%')
+          ORDER BY id ${pick}
+          LIMIT $5
+       ) recent ORDER BY id ASC`,
       params
     );
     return r.rows;

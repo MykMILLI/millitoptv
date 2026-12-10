@@ -130,12 +130,18 @@ export function registerTelemetryRoutes(app, { store, deviceLimit, options = {} 
       const limit = Math.min(500, Math.max(1, Number(req.query.limit ?? 100) || 100));
       const sinceIdRaw = req.query.sinceId == null ? null : Number(req.query.sinceId);
       const sinceId = Number.isSafeInteger(sinceIdRaw) && sinceIdRaw >= 0 ? sinceIdRaw : null;
+      // ?latest=1 returns the newest events instead of the oldest; ?q= matches
+      // the message, error or platform (for example q=shield or q=unexpectedly).
+      const latest = ['1', 'true'].includes(String(req.query.latest ?? '').toLowerCase());
+      const search = clip(req.query.q, 80);
       const events = await store.recentEvents({
         sinceId,
         householdId,
         category: categoryRaw,
         level,
         limit,
+        latest,
+        search,
       });
       const nextSinceId = events.length ? events[events.length - 1].id : sinceId;
       res.json({ events, nextSinceId });

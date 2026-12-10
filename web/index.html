@@ -33,6 +33,9 @@
   <link rel="manifest" href="manifest.json">
   <!-- Must load before media_kit injects hls.js (see the file). -->
   <script src="hls_lifecycle.js"></script>
+  <!-- Google Cast: cast_web.js defines the callback the sender script calls. -->
+  <script src="cast_web.js"></script>
+  <script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1" async></script>
 </head>
 <body>
   <!--

@@ -140,6 +140,16 @@ class _CornerPipOverlayState extends State<CornerPipOverlay> {
                   _reveal(focus: true),
               const SingleActivator(LogicalKeyboardKey.contextMenu): () =>
                   _reveal(focus: true),
+              // Remote-control keys, so a TV viewer can reach the window
+              // without moving focus into it: Info shows its buttons, Play
+              // and Pause control it, Stop closes it. Screens that handle
+              // these keys themselves still get them first.
+              const SingleActivator(LogicalKeyboardKey.info): () =>
+                  _reveal(focus: true),
+              const SingleActivator(LogicalKeyboardKey.mediaPlayPause): () =>
+                  unawaited(_run(widget.onPlayPause)),
+              const SingleActivator(LogicalKeyboardKey.mediaStop): () =>
+                  unawaited(_run(widget.onClose)),
             },
       child: LayoutBuilder(
         builder: (context, constraints) {

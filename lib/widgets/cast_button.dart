@@ -8,7 +8,9 @@ import '../services/cast/cast_service.dart';
 /// buttons, shows the connected state, and opens the device picker (or the
 /// casting controls once connected).
 ///
-/// Hidden on devices that can't cast (web, desktop, Android TV).
+/// Shown on phones, tablets, Android TV and Chromium browsers. Hidden only
+/// where casting is impossible (desktop apps, iOS, other browsers). If Cast
+/// failed to start the button stays, and tapping it retries and says why.
 ///
 /// [requestBuilder] describes what to send when the person picks a device,
 /// for example a whole music queue. Without it, whatever this device is
@@ -33,7 +35,7 @@ class CastButton extends StatelessWidget {
     return ListenableBuilder(
       listenable: service,
       builder: (context, _) {
-        if (!service.enabled) {
+        if (!service.supported) {
           return const SizedBox.shrink();
         }
         final connected = service.connected;
@@ -47,16 +49,86 @@ class CastButton extends StatelessWidget {
           padding: padding,
           color: connected ? accent : color,
           icon: Icon(connected ? Icons.cast_connected : Icons.cast),
-          onPressed: () {
-            if (connected) {
-              unawaited(showCastControls(context));
-            } else {
-              unawaited(showCastDevicePicker(context, requestBuilder));
-            }
-          },
+          onPressed: () => unawaited(handleCastPress(context, requestBuilder)),
         );
       },
     );
+  }
+}
+
+/// What pressing Cast does: controls when connected, otherwise pick a device
+/// (the browser's own dialog on web). Also used by TV remote menus that have
+/// a text action instead of an icon.
+Future<void> handleCastPress(
+  BuildContext context,
+  CastRequest? Function()? requestBuilder,
+) {
+  final service = CastService.instance;
+  if (service.connected) {
+    return showCastControls(context);
+  }
+  if (service.enabled && service.usesNativePicker) {
+    // The browser's dialog must open straight from this click.
+    return _castWithBrowserPicker(context, requestBuilder);
+  }
+  if (service.enabled) {
+    return showCastDevicePicker(context, requestBuilder);
+  }
+  return _startThenPick(context, requestBuilder);
+}
+
+/// Cast could not start earlier: try again, and say why if it still can't.
+Future<void> _startThenPick(
+  BuildContext context,
+  CastRequest? Function()? requestBuilder,
+) async {
+  final service = CastService.instance;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  messenger?.showSnackBar(
+    const SnackBar(
+      content: Text('Starting Cast...'),
+      duration: Duration(seconds: 2),
+    ),
+  );
+  final ready = await service.ensureReady();
+  messenger?.hideCurrentSnackBar();
+  if (!ready) {
+    messenger?.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 8),
+        content: Text(
+          'Cast could not start on this device'
+          '${service.initError == null ? '.' : ': ${service.initError}'}',
+        ),
+      ),
+    );
+    return;
+  }
+  if (!context.mounted) {
+    return;
+  }
+  if (service.usesNativePicker) {
+    // A browser only opens its dialog from a fresh click; ask for one.
+    messenger?.showSnackBar(
+      const SnackBar(content: Text('Cast is ready. Press the Cast button again.')),
+    );
+    return;
+  }
+  await showCastDevicePicker(context, requestBuilder);
+}
+
+/// Browser build: the browser's own device dialog, then cast.
+Future<void> _castWithBrowserPicker(
+  BuildContext context,
+  CastRequest? Function()? requestBuilder,
+) async {
+  final service = CastService.instance;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final ok = await service.castWithNativePicker(request: requestBuilder?.call());
+  final message = service.error;
+  if (!ok && message != null) {
+    service.clearError();
+    messenger?.showSnackBar(SnackBar(content: Text(message)));
   }
 }
 

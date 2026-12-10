@@ -33,6 +33,8 @@ import '../widgets/mavae_mark.dart';
 import '../services/viewing_sessions.dart';
 import '../theme/millitop_visual_theme.dart';
 import '../widgets/live_tv_osd.dart';
+import '../widgets/cast_button.dart';
+import '../services/cast/cast_service.dart';
 import '../widgets/redesign/live_tv_browse.dart';
 import 'sleep_mode_panel.dart';
 import 'sports_schedule_screen.dart';
@@ -1107,6 +1109,14 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   }
 
   Future<void> _minimizeToPipAndGoHome() async {
+    // A TV remote cannot reach the corner window, so on Android TV leaving the
+    // player stops playback instead of leaving it running out of reach.
+    if (AndroidTvPlatform.instance.isTv) {
+      if (mounted) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+      return;
+    }
     final current = player;
     final currentVideo = video;
     final channel = selected;
@@ -3771,6 +3781,13 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           TvRemoteAction('Sleep timer', () async {
             await showSleepModeSheet(context, profileId: widget.profileId);
           }),
+          if (CastService.instance.supported)
+            TvRemoteAction(
+              CastService.instance.connected
+                  ? 'Casting to ${CastService.instance.deviceName ?? 'device'}'
+                  : 'Cast to a device',
+              () => handleCastPress(context, null),
+            ),
           if (MavaeAccess.available)
             TvRemoteAction('Ask Mavae', MavaeAccess.show),
         ],

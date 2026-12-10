@@ -12914,6 +12914,14 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     if (fullscreen != _fullscreenOnEntry) {
       await _setFullscreen(_fullscreenOnEntry);
     }
+    // A TV remote cannot reach the corner window, so on Android TV leaving the
+    // player stops playback instead of leaving it running out of reach.
+    if (AndroidTvPlatform.instance.isTv) {
+      if (mounted) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+      return;
+    }
     final current = player;
     final controller = video;
     if (current == null || controller == null) {

@@ -15,11 +15,14 @@ class _FakeBackend implements CastBackend {
   var disconnects = 0;
   var failLoad = false;
   var connectResult = true;
+  var failInit = false;
 
   @override
   bool get available => true;
   @override
-  Future<void> initialize() async {}
+  Future<void> initialize() async {
+    if (failInit) throw StateError('Cast service unavailable');
+  }
   @override
   Stream<List<CastDeviceInfo>> get devices => devicesController.stream;
   @override
@@ -73,6 +76,9 @@ class _FakeBackend implements CastBackend {
   @override
   Stream<CastRemoteState> get remoteState => remote.stream;
 }
+
+/// A browser-style backend: the platform shows its own device dialog.
+class _PickerBackend extends _FakeBackend implements NativePickerBackend {}
 
 const _tv = CastDeviceInfo(id: 'tv', name: 'Living Room TV');
 
@@ -170,6 +176,42 @@ void main() {
       expect(CastService.contentTypeFor(at('https://a/play/9', live: true)),
           'application/x-mpegURL');
       expect(CastService.contentTypeFor(at('https://a/play/9')), 'video/mp4');
+    });
+  });
+
+  group('starting', () {
+    test('a failed start keeps the button available and can be retried', () async {
+      final backend = _FakeBackend()..failInit = true;
+      final service = CastService.forTesting(backend);
+      await service.initialize();
+      expect(service.enabled, isFalse);
+      expect(service.supported, isTrue, reason: 'the button must not vanish');
+      expect(service.initError, contains('Cast service unavailable'));
+
+      backend.failInit = false;
+      expect(await service.ensureReady(), isTrue);
+      expect(service.enabled, isTrue);
+      expect(service.initError, isNull);
+    });
+
+    test('a browser-style backend uses its own picker and a closed dialog is silent', () async {
+      final backend = _PickerBackend();
+      final service = CastService.forTesting(backend);
+      await service.initialize();
+      expect(service.usesNativePicker, isTrue);
+
+      backend.connectResult = false; // the person closed the dialog
+      expect(await service.castWithNativePicker(), isFalse);
+      expect(service.error, isNull);
+      expect(service.connected, isFalse);
+
+      backend.connectResult = true;
+      final ok = await service.castWithNativePicker(
+        request: CastRequest(items: [_song('a')]),
+      );
+      expect(ok, isTrue);
+      expect(service.deviceName, 'Living Room TV');
+      expect(backend.loads.single.title, isNotEmpty);
     });
   });
 

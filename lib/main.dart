@@ -45,6 +45,7 @@ import 'services/device_connection.dart';
 import 'services/live_tv_control.dart';
 import 'screens/device_setup_screen.dart';
 import 'profiles/profile_gate.dart';
+import 'services/exit_report.dart';
 import 'services/pip_playback.dart';
 import 'services/music_mini_player.dart';
 import 'services/audio_background_service.dart';
@@ -125,6 +126,7 @@ Future<void> _main() async {
   };
   await AppLog.instance.init();
   unawaited(_describeAppForLog());
+  unawaited(ExitReport.reportPreviousRun());
   AppLog.instance.uploader = _uploadTelemetry;
   if (kIsWeb) {
     WebUpdateChecker.instance.start();
@@ -143,7 +145,7 @@ Future<void> _main() async {
   }
 
   await AndroidTvPlatform.instance.initialize();
-  // After TV detection: a TV is a Cast receiver, not a sender.
+  // After TV detection, so a TV remote gets the same Cast button.
   unawaited(CastService.instance.initialize());
   runApp(const MillitopApp());
   unawaited(DeviceConnection.instance.start());
