@@ -24,6 +24,9 @@ import {
 import { OhioStandards } from './ohio-standards.mjs';
 import { inBackground } from './model-priority.mjs';
 
+/** How many lessons ahead Mavae keeps fully scripted and voiced. */
+export const AHEAD = 3;
+
 export class StudyError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -450,6 +453,15 @@ export class StudyService {
     }
     await this.store.updateSyllabus(courseId, { ...course.syllabus, build: { ...build, state: 'plans' } });
     course = await this.store.getCourse(householdId, courseId);
+    // The first lessons are fully scripted first (plan, then her slides and lines), so class can
+    // start before the rest of the course is written.
+    for (const lesson of course.lessons.slice(0, AHEAD)) {
+      if (!lesson.content?.plan) await this.ensurePlan(course, lesson, material);
+      course = await this.store.getCourse(householdId, courseId);
+      const fresh = course.lessons.find(l => l.id === lesson.id);
+      if (!fresh.content?.slides) await this.ensureSlides(course, fresh, material).catch(error => this.log.warn?.(`Slides failed (${lesson.id}): ${error?.message ?? error}`));
+    }
+    course = await this.store.getCourse(householdId, courseId);
     for (const lesson of course.lessons) {
       if (lesson.content?.plan) continue;
       await this.ensurePlan(course, lesson, material);
@@ -532,6 +544,27 @@ export class StudyService {
         : following ? { action: startAction, lessonId: following.id, title: following.title, say: `Great work! Next up: ${following.title}.` }
           : { action: 'final', say: 'That was the last lesson. You\'re ready for the final exam!' }
     };
+  }
+
+  /**
+   * Keeps the next AHEAD lessons for this student fully scripted and voiced (slides written, every
+   * line she says ready to play), so class just plays and her attention goes to questions.
+   * One background job per course at a time.
+   */
+  prepareAhead(course, fromPosition) {
+    const key = `ahead|${course.id}`;
+    if (this.planning.has(key)) return;
+    const upcoming = course.lessons.filter(l => l.position >= fromPosition).sort((a, b) => a.position - b.position).slice(0, AHEAD);
+    if (!upcoming.length || !course.syllabus?.framework) return;
+    for (const l of upcoming) if (l.content?.slides) this.prepareClassVoice(l.content.slides);
+    const missing = upcoming.filter(l => !l.content?.slides);
+    if (!missing.length) return;
+    const job = inBackground(async () => {
+      for (const lesson of missing) {
+        await this.ensureSlides(course, lesson).catch(error => this.log.warn?.(`Slides failed (${lesson.id}): ${error?.message ?? error}`));
+      }
+    }).catch(() => {}).finally(() => this.planning.delete(key));
+    this.planning.set(key, job);
   }
 
   /** Homework from an earlier lesson that this student hasn't handed in yet (asked about at the start of class). */
@@ -916,6 +949,9 @@ const ACTIONS = {
       this.store.listAssignments(course.id), this.store.listQuizzes(course.id), this.store.listProgress(course.id, who.email)
     ]);
     const status = new Map(progress.map(p => [p.lesson_id, p]));
+    const upNext = course.lessons.find(l => status.get(l.id)?.status !== 'done');
+    // Once the course is written, the next lessons stay scripted and voiced ahead of this student.
+    if (upNext && (course.syllabus?.build?.state ?? 'done') === 'done') this.prepareAhead(course, upNext.position);
     const plan = { title: course.title, level: course.level, weeks: course.syllabus?.weeks, description: course.description, goals: course.syllabus?.goals ?? [],
       grading: course.syllabus?.grading ?? [], units: [], framework: course.syllabus?.framework ?? null, assessment_plan: course.syllabus?.assessment_plan ?? '',
       minutes: course.syllabus?.minutes ?? null, sources: course.syllabus?.sources ?? [] };
@@ -1068,10 +1104,8 @@ const ACTIONS = {
     }
     if (!(await this.store.getProgress(lesson.id, who.email))) await this.store.setProgress(lesson.id, who.email, { status: 'started', pace: 'steady', questions: 0 });
     // While this class runs, she gets the next lesson's whiteboard ready so it starts straight away.
-    const following = course.lessons.find(l => l.position === lesson.position + 1);
-    if (following && !following.content?.slides) {
-      inBackground(() => this.ensureSlides(course, following)).catch(error => this.log.warn?.(`Slides failed (${following.id}): ${error?.message ?? error}`));
-    }
+    // While this class runs, she has the next lessons scripted and voiced so they start straight away.
+    this.prepareAhead(course, lesson.position + 1);
     const homework = resumed ? null : await this.homeworkOwed(course, lesson, who.email).catch(() => null);
     const greeting = classGreeting({ who, lesson, slides, schedule, slot: session.scheduled_for ? new Date(session.scheduled_for) : null, now, resumed, attendance, homework });
     this.prepareClassVoice(slides, [greeting]);

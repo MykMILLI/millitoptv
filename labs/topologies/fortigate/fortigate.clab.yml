@@ -1,0 +1,58 @@
+# Mavae's FortiGate practice network (NSE 4 labs). Stays deployed: the FortiGate keeps its
+# FortiCloud trial license inside its container, so labs reset its settings instead of
+# rebuilding it. Never "containerlab destroy" this lab (that would lose the license).
+#
+#   pc1 (LAN) --- port2 [ FortiGate ] port3 --- r1 (ISP) --- r2 (remote site) --- pc2
+#   192.168.10.0/24          100.64.0.0/30        100.64.1.0/30      172.16.20.0/24
+#
+# The free trial allows 3 interfaces: port1 (management), port2 (LAN) and port3 (WAN).
+name: mavae-fgt
+
+mgmt:
+  network: mavae-lab-mgmt
+  ipv4-subnet: 172.31.250.0/24
+
+topology:
+  nodes:
+    fgt:
+      kind: fortinet_fortigate
+      image: vrnetlab/vr-fortios:7.6.9
+      mgmt-ipv4: 172.31.250.10
+      # A fixed VM identity: FortiCloud ties the trial license to it, and vrnetlab would
+      # otherwise make up a new one each time the container starts (losing the license).
+      env:
+        UUID: 8c4be4ce-c845-4c59-be37-3f2107f8233f
+    r1:
+      kind: linux
+      image: quay.io/frrouting/frr:10.2.1
+      mgmt-ipv4: 172.31.250.21
+      binds:
+        - frr-daemons:/etc/frr/daemons
+        - r1.conf:/etc/frr/frr.conf
+    r2:
+      kind: linux
+      image: quay.io/frrouting/frr:10.2.1
+      mgmt-ipv4: 172.31.250.22
+      binds:
+        - frr-daemons:/etc/frr/daemons
+        - r2.conf:/etc/frr/frr.conf
+    pc1:
+      kind: linux
+      image: ghcr.io/hellt/network-multitool:latest
+      mgmt-ipv4: 172.31.250.31
+      exec:
+        - ip addr add 192.168.10.10/24 dev eth1
+        - ip route replace default via 192.168.10.1 dev eth1
+    pc2:
+      kind: linux
+      image: ghcr.io/hellt/network-multitool:latest
+      mgmt-ipv4: 172.31.250.32
+      exec:
+        - ip addr add 172.16.20.10/24 dev eth1
+        - ip route replace default via 172.16.20.1 dev eth1
+
+  links:
+    - endpoints: ["fgt:port2", "pc1:eth1"]
+    - endpoints: ["fgt:port3", "r1:eth1"]
+    - endpoints: ["r1:eth2", "r2:eth1"]
+    - endpoints: ["r2:eth2", "pc2:eth1"]

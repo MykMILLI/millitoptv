@@ -63,3 +63,8 @@ tmp_remote_dashboard/dist/
 tmp_remote_dashboard/web-app/*
 !tmp_remote_dashboard/web-app/README.md
 /.web-port/
+
+# Vendor images for the practice labs (licensed; never committed)
+labs/*.zip
+labs/*.qcow2
+labs/fgt/
