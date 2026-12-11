@@ -535,7 +535,7 @@ function playbackKey(deviceId) {
   return `${playbackPrefix}${deviceId}`;
 }
 
-async function authenticateDevice(connection, req) {
+export async function authenticateDevice(connection, req) {
   const authorization = req.get('authorization') ?? '';
   if (!authorization.startsWith('Bearer ')) {
     return null;

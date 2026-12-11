@@ -28,6 +28,10 @@ Duration? _stamp(String raw) {
 /// Anything it cannot read is skipped, so a damaged file gives fewer cues, not
 /// an error.
 List<SubtitleCue> parseSubtitleCues(String text) {
+  if (text.contains('[Events]')) {
+    final ass = _parseAss(text);
+    if (ass.isNotEmpty) return ass;
+  }
   final cues = <SubtitleCue>[];
   final blocks = text
       .replaceAll('\r\n', '\n')
@@ -79,4 +83,50 @@ String? subtitleTextAt(List<SubtitleCue> cues, Duration at) {
     if (at < cues[i].end) return cues[i].text;
   }
   return null;
+}
+
+/// Reads the dialogue lines of an ASS/SSA file. Styling is dropped.
+List<SubtitleCue> _parseAss(String text) {
+  final cues = <SubtitleCue>[];
+  var startAt = 1, endAt = 2, textAt = 9, fields = 10;
+  var inEvents = false;
+  for (final raw in text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n')) {
+    final line = raw.trim();
+    if (line.startsWith('[')) {
+      inEvents = line.toLowerCase() == '[events]';
+      continue;
+    }
+    if (!inEvents) continue;
+    if (line.toLowerCase().startsWith('format:')) {
+      final names = line
+          .substring(7)
+          .split(',')
+          .map((name) => name.trim().toLowerCase())
+          .toList();
+      fields = names.length;
+      startAt = names.indexOf('start');
+      endAt = names.indexOf('end');
+      textAt = names.indexOf('text');
+      if (startAt < 0 || endAt < 0 || textAt < 0) return const [];
+      continue;
+    }
+    if (!line.toLowerCase().startsWith('dialogue:')) continue;
+    final parts = line.substring(9).trim().split(',');
+    if (parts.length < fields) continue;
+    final start = _stamp(parts[startAt].trim());
+    final end = _stamp(parts[endAt].trim());
+    if (start == null || end == null) continue;
+    final body = parts
+        .sublist(textAt)
+        .join(',')
+        .replaceAll(RegExp(r'\{[^}]*\}'), '')
+        .replaceAll('\\N', '\n')
+        .replaceAll('\\n', '\n')
+        .replaceAll('\\h', ' ')
+        .trim();
+    if (body.isEmpty) continue;
+    cues.add(SubtitleCue(start, end, body));
+  }
+  cues.sort((a, b) => a.start.compareTo(b.start));
+  return cues;
 }

@@ -62,6 +62,8 @@ import '../widgets/tv_media_title_dialog.dart';
 import 'playlists_screen.dart';
 import 'sleep_mode_panel.dart';
 import '../services/subtitle_provider_service.dart';
+import '../services/subtitle_query.dart';
+import '../services/online_subtitles.dart';
 import '../services/video_playback_memory.dart';
 import '../theme/millitop_visual_theme.dart';
 import '../widgets/redesign/media_library_shell.dart';
@@ -8203,6 +8205,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   // Browsers: the lines of the chosen subtitle file, drawn over the video by
   // the app itself (the browser player cannot show a subtitle file of its own).
   List<SubtitleCue> _webCues = const [];
+
+  /// The video an automatic online subtitle lookup was already tried for.
+  String? _autoSubtitleFor;
   late final String _viewingSessionKey =
       'media-player:${identityHashCode(this)}';
   bool autoplayNext = true;
@@ -9249,6 +9254,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
           _selectedServerSubtitle = null;
         });
       }
+      unawaited(_autoOnlineSubtitles(target));
       return;
     }
     try {
@@ -12425,11 +12431,16 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     }
     final platform = current.platform;
     if (platform is! NativePlayer) {
-      if (mounted) {
-        setState(() {
-          error =
-              'User-provided subtitle files are not supported on this platform.';
-        });
+      // The web player draws subtitles itself, from the file's text.
+      try {
+        await _applySubtitleText(
+          utf8.decode(await file.readAsBytes(), allowMalformed: true),
+          file.name,
+        );
+      } catch (e) {
+        if (mounted) {
+          setState(() => error = '$e'.replaceFirst('Bad state: ', ''));
+        }
       }
       return;
     }
@@ -12497,9 +12508,107 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     await memory.savePrefs(widget.profileKey, merged);
   }
 
-  Future<void> _subtitleSearchAuthorizedWorkflow() async {
+  /// Shows subtitle text in the player: drawn over the picture on the web,
+  /// added as a track on the apps.
+  Future<void> _applySubtitleText(String text, String label) async {
+    if (kIsWeb) {
+      final cues = parseSubtitleCues(text);
+      if (cues.isEmpty) {
+        throw StateError('That subtitle file had no readable lines.');
+      }
+      if (!mounted) return;
+      setState(() {
+        _webCues = cues;
+        _selectedServerSubtitle = null;
+        subtitlesEnabled = true;
+        statusMessage = 'Subtitles: $label';
+      });
+      return;
+    }
+    final platform = player?.platform;
+    if (platform is! NativePlayer) {
+      throw StateError('Subtitles cannot be loaded into this player.');
+    }
+    final path = await subtitleProviders.saveTextToTemp(
+      text,
+      baseName: _activeMedia.title,
+    );
+    await platform.setProperty('sub-files-append', path);
+    if (mounted) {
+      setState(() => statusMessage = 'Subtitles: $label');
+    }
+  }
+
+  Future<void> _useOnlineSubtitle(
+    OnlineSubtitle item,
+    Map<String, dynamic> prefs,
+  ) async {
+    final text = await OnlineSubtitles().download(
+      item,
+      keys: OnlineSubtitles.keysFrom(prefs),
+    );
+    await _applySubtitleText(
+      text,
+      '${item.release.isNotEmpty ? item.release : item.title} · ${item.providerLabel}',
+    );
+  }
+
+  /// When a video has no subtitles of its own (most provider files), look
+  /// one up and load the best match, so they show up without any steps.
+  /// Runs once per video, and only if subtitles are switched on.
+  Future<void> _autoOnlineSubtitles(Player target) async {
+    final url = _activeMedia.streamUrl;
+    if (_autoSubtitleFor == url) return;
+    _autoSubtitleFor = url;
+    if (!subtitlesEnabled) return;
+    // Give the file time to report any subtitles it carries.
+    await Future<void>.delayed(const Duration(seconds: 4));
+    if (!mounted ||
+        (player != null && !identical(player, target)) ||
+        _activeMedia.streamUrl != url) {
+      return;
+    }
+    if (_realSubtitles.isNotEmpty ||
+        _webCues.isNotEmpty ||
+        _pickableServerSubtitles.isNotEmpty) {
+      return;
+    }
+    try {
+      final prefs = await _loadSubtitleProviderPrefs();
+      final results = await OnlineSubtitles().search(
+        SubtitleQuery.fromMedia(
+          _activeMedia.title,
+          _activeMedia.subtitle ?? '',
+        ),
+        language: preferredSubtitleLanguage,
+        keys: OnlineSubtitles.keysFrom(prefs),
+      );
+      final pick = OnlineSubtitle.best(
+        results,
+        language: preferredSubtitleLanguage,
+      );
+      if (pick == null || !mounted || _activeMedia.streamUrl != url) return;
+      await _useOnlineSubtitle(pick, prefs);
+    } on SubtitleKeysMissing {
+      // Nothing set up yet: the picker's "Find subtitles online" explains.
+    } catch (error) {
+      AppLog.warn(
+        LogCategory.playback,
+        'Automatic subtitle lookup failed',
+        error: error,
+      );
+    }
+  }
+
+  /// "Find subtitles online": search OpenSubtitles / SubDL for this video
+  /// and load the one the viewer picks.
+  Future<void> _findSubtitlesOnline() async {
     final prefs = await _loadSubtitleProviderPrefs();
-    final query = TextEditingController(text: _activeMedia.title);
+    final parsed = SubtitleQuery.fromMedia(
+      _activeMedia.title,
+      _activeMedia.subtitle ?? '',
+    );
+    final query = TextEditingController(text: parsed.title);
     final openApiKey = TextEditingController(
       text: prefs['openSubtitlesApiKey']?.toString() ?? '',
     );
@@ -12514,192 +12623,194 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     );
     var busy = false;
     var localError = '';
-    var results = <SubtitleSearchResult>[];
+    var showKeys = false;
+    var results = <OnlineSubtitle>[];
+    StateSetter? setDialog;
 
-    String providerName(SubtitleProvider provider) {
-      switch (provider) {
-        case SubtitleProvider.openSubtitles:
-          return 'OpenSubtitles';
-        case SubtitleProvider.subdl:
-          return 'SubDL';
+    Map<String, dynamic> typedKeys() => {
+      'openSubtitlesApiKey': openApiKey.text.trim(),
+      'openSubtitlesUsername': openUser.text.trim(),
+      'openSubtitlesPassword': openPass.text.trim(),
+      'subdlApiKey': subdlKey.text.trim(),
+    };
+
+    Future<void> doSearch() async {
+      busy = true;
+      localError = '';
+      setDialog?.call(() {});
+      final keys = typedKeys();
+      try {
+        results = await OnlineSubtitles().search(
+          SubtitleQuery(
+            title: query.text.trim(),
+            season: parsed.season,
+            episode: parsed.episode,
+            year: parsed.year,
+          ),
+          language: preferredSubtitleLanguage,
+          keys: OnlineSubtitles.keysFrom(keys),
+        );
+        if (OnlineSubtitles.keysFrom(keys).isNotEmpty) {
+          await _saveSubtitleProviderPrefs(keys);
+        }
+        if (results.isEmpty) {
+          localError =
+              'No "$preferredSubtitleLanguage" subtitles found for that title.';
+        }
+      } on SubtitleKeysMissing catch (error) {
+        showKeys = true;
+        localError = '$error';
+      } catch (error) {
+        localError = '$error'.replaceFirst('Bad state: ', '');
+      } finally {
+        busy = false;
+        setDialog?.call(() {});
       }
     }
 
-    await showDialog<void>(
+    final dialog = showDialog<void>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setLocalState) => AlertDialog(
-          title: const Text('Subtitle search providers'),
-          content: SizedBox(
-            width: 720,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: query,
-                    decoration: const InputDecoration(
-                      labelText: 'Search query',
-                      hintText: 'Movie or episode title',
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setLocalState) {
+          setDialog = setLocalState;
+          return AlertDialog(
+            title: const Text('Find subtitles online'),
+            content: SizedBox(
+              width: 680,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (parsed.isEpisode)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          'Season ${parsed.season} · Episode ${parsed.episode}',
+                        ),
+                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: query,
+                            decoration: const InputDecoration(
+                              labelText: 'Title',
+                            ),
+                            onSubmitted: (_) => doSearch(),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        FilledButton.icon(
+                          onPressed: busy ? null : doSearch,
+                          icon: const Icon(Icons.search),
+                          label: const Text('Search'),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: openApiKey,
-                    decoration: const InputDecoration(
-                      labelText: 'OpenSubtitles API key',
+                    if (busy)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 12),
+                        child: LinearProgressIndicator(),
+                      ),
+                    if (localError.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(
+                          localError,
+                          style: TextStyle(color: _LiveTvMediaPaint.warning),
+                        ),
+                      ),
+                    ExpansionTile(
+                      key: ValueKey(showKeys),
+                      initiallyExpanded: showKeys,
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text('Provider accounts (free)'),
+                      subtitle: const Text(
+                        'OpenSubtitles and SubDL give a free API key at '
+                        'opensubtitles.com/consumers and subdl.com.',
+                      ),
+                      children: [
+                        TextField(
+                          controller: openApiKey,
+                          decoration: const InputDecoration(
+                            labelText: 'OpenSubtitles API key',
+                          ),
+                        ),
+                        TextField(
+                          controller: openUser,
+                          decoration: const InputDecoration(
+                            labelText: 'OpenSubtitles username (for downloads)',
+                          ),
+                        ),
+                        TextField(
+                          controller: openPass,
+                          obscureText: true,
+                          decoration: const InputDecoration(
+                            labelText: 'OpenSubtitles password',
+                          ),
+                        ),
+                        TextField(
+                          controller: subdlKey,
+                          decoration: const InputDecoration(
+                            labelText: 'SubDL API key (alternative)',
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: openUser,
-                    decoration: const InputDecoration(
-                      labelText: 'OpenSubtitles username',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: openPass,
-                    decoration: const InputDecoration(
-                      labelText: 'OpenSubtitles password',
-                    ),
-                    obscureText: true,
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: subdlKey,
-                    decoration: const InputDecoration(
-                      labelText: 'SubDL API key (optional second provider)',
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      FilledButton.icon(
-                        onPressed: busy
-                            ? null
-                            : () async {
-                                setLocalState(() {
+                    for (final item in results)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          item.release.isNotEmpty ? item.release : item.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          '${item.providerLabel} · ${item.language}'
+                          '${item.hearingImpaired ? ' · SDH' : ''}'
+                          '${item.downloads > 0 ? ' · ${item.downloads} downloads' : ''}',
+                        ),
+                        trailing: FilledButton(
+                          onPressed: busy
+                              ? null
+                              : () async {
                                   busy = true;
                                   localError = '';
-                                });
-                                final config = {
-                                  'openSubtitlesApiKey': openApiKey.text.trim(),
-                                  'openSubtitlesUsername': openUser.text.trim(),
-                                  'openSubtitlesPassword': openPass.text.trim(),
-                                  'subdlApiKey': subdlKey.text.trim(),
-                                };
-                                try {
-                                  results = await subtitleProviders.search(
-                                    query: query.text.trim(),
-                                    language: preferredSubtitleLanguage,
-                                    providerConfig: config,
-                                  );
-                                  await _saveSubtitleProviderPrefs(config);
-                                } catch (e) {
-                                  localError = e.toString().replaceFirst(
-                                    'Bad state: ',
-                                    '',
-                                  );
-                                } finally {
-                                  setLocalState(() => busy = false);
-                                }
-                              },
-                        icon: const Icon(Icons.search),
-                        label: const Text('Search providers'),
-                      ),
-                      const SizedBox(width: 10),
-                      if (busy) const CircularProgressIndicator(strokeWidth: 2),
-                    ],
-                  ),
-                  if (localError.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Text(
-                        localError,
-                        style: TextStyle(color: _LiveTvMediaPaint.warning),
-                      ),
-                    ),
-                  const SizedBox(height: 10),
-                  if (results.isNotEmpty)
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 300),
-                      child: ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: results.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (context, index) {
-                          final item = results[index];
-                          return ListTile(
-                            title: Text(item.title),
-                            subtitle: Text(
-                              '${providerName(item.provider)} · ${item.language}'
-                              '${item.release == null ? '' : ' · ${item.release}'}'
-                              '${item.forced ? ' · Forced' : ''}'
-                              '${item.hearingImpaired == null ? '' : ' · SDH ${item.hearingImpaired}'}',
-                            ),
-                            trailing: FilledButton(
-                              onPressed: () async {
-                                final current = player;
-                                if (current == null) {
-                                  return;
-                                }
-                                final platform = current.platform;
-                                if (platform is! NativePlayer) {
-                                  if (mounted) {
-                                    setState(
-                                      () => error =
-                                          'Subtitle injection is unavailable on this platform.',
+                                  setLocalState(() {});
+                                  try {
+                                    await _useOnlineSubtitle(item, typedKeys());
+                                    if (dialogContext.mounted) {
+                                      Navigator.pop(dialogContext);
+                                    }
+                                  } catch (error) {
+                                    localError = '$error'.replaceFirst(
+                                      'Bad state: ',
+                                      '',
                                     );
+                                    busy = false;
+                                    setLocalState(() {});
                                   }
-                                  return;
-                                }
-                                try {
-                                  final path = await subtitleProviders
-                                      .downloadSubtitleToTemp(
-                                        item,
-                                        baseName: _activeMedia.title,
-                                      );
-                                  await platform.setProperty(
-                                    'sub-files-append',
-                                    path,
-                                  );
-                                  if (mounted) {
-                                    setState(
-                                      () => statusMessage =
-                                          'Loaded subtitle from ${providerName(item.provider)}.',
-                                    );
-                                  }
-                                  if (context.mounted) {
-                                    Navigator.pop(context);
-                                  }
-                                } catch (e) {
-                                  setLocalState(
-                                    () => localError = e
-                                        .toString()
-                                        .replaceFirst('Bad state: ', ''),
-                                  );
-                                }
-                              },
-                              child: const Text('Use'),
-                            ),
-                          );
-                        },
+                                },
+                          child: const Text('Use'),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Close'),
+              ),
+            ],
+          );
+        },
       ),
     );
+    unawaited(doSearch());
+    await dialog;
   }
 
   Future<void> _translationAuthorizedWorkflow() async {
@@ -13048,6 +13159,15 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
               },
             ),
             ListTile(
+              leading: const Icon(Icons.travel_explore),
+              title: const Text('Find subtitles online'),
+              subtitle: const Text('Search OpenSubtitles and SubDL for this title'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await _findSubtitlesOnline();
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.tune),
               title: const Text('Subtitle appearance & timing'),
               subtitle: const Text(
@@ -13062,7 +13182,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
               const ListTile(
                 leading: Icon(Icons.info_outline),
                 title: Text('No embedded subtitle tracks'),
-                subtitle: Text('Import a subtitle file to continue.'),
+                subtitle: Text('Find subtitles online or import a file.'),
               ),
             if (_pickableServerSubtitles.isNotEmpty || options.isNotEmpty)
               ListTile(
