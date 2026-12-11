@@ -24,3 +24,5 @@ Android Auto: the car screen looks different. Each tab has an icon, Listen now s
 Cast: the Cast button now also appears on Android TV (in the Live TV menu and every player) and in the web app on Chrome and Edge. If Cast cannot start, the button stays and says why when you press it, instead of disappearing.
 Android TV: leaving Live TV or a movie with Back or Home now stops playback. Before, it left a small player in the corner that a remote could not reach. If one is ever on screen, Play/Pause and Stop on the remote control it and Info shows its buttons.
 Crash reports: when the app was killed or crashed last time (including native crashes and freezes), it now reports why the next time it opens, so it shows up in Diagnostics.
+Watch history now follows you between devices: the episode you are on and your position sync within seconds, and an older device can no longer overwrite newer progress.
+The theme you pick now sticks: the most recent choice always wins on every device.

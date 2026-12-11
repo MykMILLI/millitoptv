@@ -39,6 +39,7 @@ import '../services/device_connection.dart';
 import '../services/firefox_browser.dart';
 import '../services/continue_watching.dart';
 import '../services/home_preferences.dart';
+import '../services/profile_sync.dart';
 import '../services/jellyfin_client.dart';
 import '../services/live_tv_control.dart';
 import '../services/live_tv_playlist.dart';
@@ -10125,6 +10126,47 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     });
   }
 
+  DateTime _lastProgressPush = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Uploads the position so another device resumes where this one stopped.
+  /// While playing it is throttled to every 15 s; pausing, leaving, or moving
+  /// to another episode uploads right away.
+  void _pushProgressToServer({required bool urgent}) {
+    final now = DateTime.now();
+    if (!urgent &&
+        now.difference(_lastProgressPush) < const Duration(seconds: 15)) {
+      return;
+    }
+    _lastProgressPush = now;
+    ProfileSync.schedulePush(
+      _resolvedProfileId,
+      delay: urgent ? const Duration(milliseconds: 300) : const Duration(seconds: 1),
+    );
+  }
+
+  /// The player moved to another episode: record it in the watch history
+  /// (and upload) so other devices open this episode, not the previous one.
+  Future<void> _recordEpisodeChange({
+    required Set<String> fromUrls,
+    required String toUrl,
+    String? subtitle,
+  }) async {
+    try {
+      final moved = await HomePreferences().advanceLiveTvRecentMediaEpisode(
+        _resolvedProfileId,
+        episodeUrls: fromUrls,
+        streamUrl: toUrl,
+        subtitle: subtitle,
+      );
+      if (moved) {
+        ProfileSync.schedulePush(
+          _resolvedProfileId,
+          delay: const Duration(milliseconds: 300),
+        );
+      }
+    } catch (_) {}
+  }
+
   Future<void> _saveProgressSnapshot({
     _ActivePlaybackMedia? media,
     JellyfinPlaybackReporter? reporter,
@@ -10159,6 +10201,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       durationMs: durationMs,
       complete: complete,
     );
+    _pushProgressToServer(urgent: !playing || media != null);
     await memory.appendStatsEvent(
       widget.profileKey,
       type: 'progress',
@@ -10518,6 +10561,13 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       nextEpisodePrompted = false;
       return;
     }
+    unawaited(
+      _recordEpisodeChange(
+        fromUrls: {_activeMedia.streamUrl},
+        toUrl: nextStream,
+        subtitle: widget.nextEpisodeTitle,
+      ),
+    );
     jellyfin = widget.jellyfinFor?.call(nextStream);
     await current.open(
       Media(WebProxy.instance.media(jellyfin?.playUrl ?? nextStream)),
@@ -10812,6 +10862,16 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
             streamUrlCandidates: <String>[entry.streamUrl],
             posterUrl: entry.posterUrl ?? widget.posterUrl,
             description: entry.description ?? widget.description,
+          );
+          unawaited(
+            _recordEpisodeChange(
+              fromUrls: {
+                outgoingMedia.streamUrl,
+                for (final episode in _seriesEpisodes) episode.streamUrl,
+              },
+              toUrl: entry.streamUrl,
+              subtitle: 'S${entry.season}E${entry.episode} ${entry.title}',
+            ),
           );
           final incomingReporter = widget.jellyfinFor?.call(entry.streamUrl);
           var incomingResumeMs = incomingReporter?.resumeMs;
@@ -12931,6 +12991,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       return;
     }
     await _saveProgressSnapshot();
+    _pushProgressToServer(urgent: true);
     playbackStatusTimer?.cancel();
     playbackStatusTimer = null;
     for (final subscription in subscriptions) {

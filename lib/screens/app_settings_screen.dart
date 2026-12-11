@@ -822,6 +822,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                     MillitopThemeController.toStorage(draft),
                   );
                   MillitopThemeController.instance.setTheme(draft);
+                  ProfileSync.schedulePush(widget.profileId);
                   if (!mounted) {
                     return;
                   }

@@ -13,6 +13,7 @@ import 'services/sleep_mode.dart';
 import 'services/web_proxy.dart';
 import 'services/web_update_checker.dart';
 import 'services/home_preferences.dart';
+import 'services/profile_sync.dart';
 import 'screens/sleep_mode_panel.dart';
 import 'screens/home_app_tiles.dart';
 import 'screens/global_search_screen.dart';
@@ -688,6 +689,14 @@ class _LauncherState extends State<Launcher>
         );
       }
       MillitopThemeController.instance.setTheme(savedThemeId);
+      // A theme chosen on another device repaints this screen once synced.
+      HomePreferences.themeApplied = (profile, themeId) {
+        if (profile == widget.profileId && mounted) {
+          MillitopThemeController.instance.setTheme(
+            MillitopThemeController.fromStorage(themeId),
+          );
+        }
+      };
       if (_sharedFamilyAlbumEnabled) {
         await _refreshSharedFamilyAssets();
       } else {
@@ -2982,6 +2991,7 @@ class _LauncherState extends State<Launcher>
         MillitopThemeController.toStorage(selected),
       );
       MillitopThemeController.instance.setTheme(selected);
+      ProfileSync.schedulePush(widget.profileId);
       setState(() {});
     } catch (_) {}
   }

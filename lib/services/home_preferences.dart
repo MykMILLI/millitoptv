@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import '../profiles/avatar_image.dart';
 import '../profiles/household_store.dart';
 import 'live_tv_source.dart';
+import 'sync_merge.dart';
+import 'video_playback_memory.dart';
 import 'music_service.dart';
 import 'playback_performance.dart';
 import 'jellyfin_client.dart';
@@ -354,17 +356,78 @@ class HomePreferences {
       ) ??
       'millitop-midnight';
 
-  Future<void> setVisualTheme(int profile, String value) async {
+  /// Called after a theme arrived from another device and was applied, so the
+  /// open screen can repaint. Set by the profile's home screen.
+  static void Function(int profile, String themeId)? themeApplied;
+
+  /// When the theme was last chosen (UTC ISO-8601), or null if never chosen
+  /// on any device. Sync compares this, so the newest choice always wins.
+  Future<String?> visualThemeStamp(int profile) async =>
+      (await SharedPreferences.getInstance()).getString(
+        'home.visualTheme.updatedAt.v1.$profile',
+      );
+
+  /// Saves the theme. A choice made by the user is stamped "now"; a theme
+  /// received from another device keeps that device's stamp.
+  Future<void> setVisualTheme(
+    int profile,
+    String value, {
+    String? updatedAtUtc,
+  }) async {
     final normalized = value.trim();
     if (normalized.isEmpty) {
       throw const FormatException('Theme id cannot be empty.');
     }
-    if (!await (await SharedPreferences.getInstance()).setString(
-      'home.visualTheme.v1.$profile',
-      normalized,
-    )) {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setString('home.visualTheme.v1.$profile', normalized)) {
       throw StateError('Could not save app theme.');
     }
+    await prefs.setString(
+      'home.visualTheme.updatedAt.v1.$profile',
+      updatedAtUtc ?? DateTime.now().toUtc().toIso8601String(),
+    );
+  }
+
+  /// Applies a theme from the server only if it was chosen after the one on
+  /// this device. Returns true when it changed.
+  Future<bool> applyRemoteVisualTheme(
+    int profile,
+    Object? theme,
+    Object? updatedAtUtc,
+  ) async {
+    final value = theme?.toString().trim() ?? '';
+    if (value.isEmpty) {
+      return false;
+    }
+    final localStamp = await visualThemeStamp(profile);
+    final remoteStamp = SyncMerge.parseUtc(updatedAtUtc);
+    if (remoteStamp == null) {
+      // An older app version pushed this with no timestamp: it may only fill
+      // in a theme the user has never chosen on this device.
+      if (localStamp != null) {
+        return false;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString('home.visualTheme.v1.$profile') == value) {
+        return false;
+      }
+      await prefs.setString('home.visualTheme.v1.$profile', value);
+      themeApplied?.call(profile, value);
+      return true;
+    }
+    if (!SyncMerge.isNewer(updatedAtUtc, localStamp)) {
+      return false;
+    }
+    final changed = await visualTheme(profile) != value;
+    await setVisualTheme(
+      profile,
+      value,
+      updatedAtUtc: remoteStamp.toIso8601String(),
+    );
+    if (changed) {
+      themeApplied?.call(profile, value);
+    }
+    return changed;
   }
 
   Future<int?> lastActiveProfileId() async {
@@ -1147,6 +1210,39 @@ class HomePreferences {
     await _saveLiveTvRecentMedia(profile, merged);
   }
 
+  /// The player moved on to another episode of the title that was already in
+  /// the history: point that entry at the new episode, so another device
+  /// opens the episode being watched rather than one already finished.
+  /// Returns false when no history entry belonged to [episodeUrls].
+  Future<bool> advanceLiveTvRecentMediaEpisode(
+    int profile, {
+    required Set<String> episodeUrls,
+    required String streamUrl,
+    String? subtitle,
+  }) async {
+    final current = await liveTvRecentMedia(profile);
+    final index = current.indexWhere(
+      (item) => item.streamUrl != null && episodeUrls.contains(item.streamUrl),
+    );
+    if (index < 0) {
+      return false;
+    }
+    final old = current[index];
+    final updated = LiveTvRecentMedia(
+      sourceId: old.sourceId,
+      sourceName: old.sourceName,
+      mediaType: old.mediaType,
+      mediaId: old.mediaId,
+      title: old.title,
+      subtitle: (subtitle ?? '').trim().isEmpty ? old.subtitle : subtitle,
+      posterUrl: old.posterUrl,
+      streamUrl: streamUrl,
+      watchedAtUtc: DateTime.now().toUtc(),
+    );
+    await upsertLiveTvRecentMedia(profile, updated);
+    return true;
+  }
+
   Future<void> removeLiveTvRecentMedia(
     int profile, {
     required String sourceId,
@@ -1163,6 +1259,100 @@ class HomePreferences {
         )
         .toList();
     await _saveLiveTvRecentMedia(profile, filtered);
+    // Remember the removal so another device's older copy can't bring it back.
+    final removed = await _recentMediaRemoved(profile);
+    removed['$sourceId|$mediaType|$mediaId'] = DateTime.now()
+        .toUtc()
+        .toIso8601String();
+    await _saveRecentMediaRemoved(profile, removed);
+  }
+
+  Future<Map<String, dynamic>> _recentMediaRemoved(int profile) async {
+    final raw = (await SharedPreferences.getInstance()).getString(
+      'home.liveTvRecentMediaRemoved.v1.$profile',
+    );
+    if (raw == null || raw.trim().isEmpty) {
+      return <String, dynamic>{};
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map
+          ? Map<String, dynamic>.from(decoded)
+          : <String, dynamic>{};
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
+
+  Future<void> _saveRecentMediaRemoved(
+    int profile,
+    Map<String, dynamic> removed,
+  ) async {
+    await (await SharedPreferences.getInstance()).setString(
+      'home.liveTvRecentMediaRemoved.v1.$profile',
+      jsonEncode(SyncMerge.mergeRemoved(removed, const {})),
+    );
+  }
+
+  /// Folds another device's watch history, playback positions and removals
+  /// into this device, newest-wins per item. Never discards newer local data.
+  Future<void> _mergeHistoryState(
+    int profile,
+    Map<String, dynamic> state,
+  ) async {
+    final remoteRemoved = state['recentMediaRemoved'];
+    final removed = SyncMerge.mergeRemoved(
+      await _recentMediaRemoved(profile),
+      remoteRemoved is Map
+          ? Map<String, dynamic>.from(remoteRemoved)
+          : const <String, dynamic>{},
+    );
+    await _saveRecentMediaRemoved(profile, removed);
+
+    final local = await liveTvRecentMedia(profile);
+    final remoteRecent = state['recentMedia'];
+    final remoteEntries = <Map<String, dynamic>>[
+      if (remoteRecent is List)
+        for (final entry in remoteRecent)
+          if (entry is Map) Map<String, dynamic>.from(entry),
+    ];
+    final mergedRaw = SyncMerge.mergeRecentMedia(
+      local.map((item) => item.toJson()),
+      remoteEntries,
+      removed: removed,
+    );
+    final merged = <LiveTvRecentMedia>[];
+    for (final entry in mergedRaw) {
+      try {
+        merged.add(LiveTvRecentMedia.fromJson(entry));
+      } catch (_) {}
+    }
+    await _saveLiveTvRecentMedia(profile, merged);
+
+    final remotePlayback = state['libraryPlayback'];
+    if (remotePlayback is Map) {
+      await _applyLibraryPlaybackState(
+        profile,
+        Map<String, dynamic>.from(remotePlayback),
+      );
+    }
+
+    final remoteProgress = state['videoProgress'];
+    if (remoteProgress is Map) {
+      await VideoPlaybackMemory().importProgress(
+        merged.map((item) => item.streamUrl ?? ''),
+        Map<String, dynamic>.from(remoteProgress),
+      );
+    }
+  }
+
+  /// Saved playback positions for this profile's history, keyed by
+  /// [SyncMerge.urlKey], so another device can resume at the same spot.
+  Future<Map<String, dynamic>> _videoProgressSyncState(int profile) async {
+    final history = await liveTvRecentMedia(profile);
+    return VideoPlaybackMemory().exportProgress(
+      history.map((item) => item.streamUrl ?? ''),
+    );
   }
 
   Future<void> _saveLiveTvRecentChannels(
@@ -1510,6 +1700,8 @@ class HomePreferences {
     final libraryFolders = await _libraryFolderSyncPayload(profile);
     return {
       'visualTheme': await visualTheme(profile),
+      if (await visualThemeStamp(profile) case final stamp?)
+        'visualThemeUpdatedAtUtc': stamp,
       'appOrder': await order(profile),
       'hiddenApps': (await hiddenApps(profile)).toList()..sort(),
       'recentChannels': (await liveTvRecentChannels(
@@ -1541,6 +1733,8 @@ class HomePreferences {
       'globalPlaylists': (await GlobalPlaylistStore().load(profile)).toJson(),
       if (libraryFolders.isNotEmpty) 'libraryFolders': libraryFolders,
       'libraryPlayback': await libraryPlaybackState(profile),
+      'videoProgress': await _videoProgressSyncState(profile),
+      'recentMediaRemoved': await _recentMediaRemoved(profile),
       if (profileIdentity != null) 'profileIdentity': profileIdentity,
       if (jellyfinAccount != null) 'jellyfinAccount': jellyfinAccount,
       'syncedAtUtc': DateTime.now().toUtc().toIso8601String(),
@@ -1552,14 +1746,30 @@ class HomePreferences {
     'youtube': (await TubeStore().load(profile)).toJson(),
     'globalPlaylists': (await GlobalPlaylistStore().load(profile)).toJson(),
     'podcasts': (await PodcastStore().load(profile)).toJson(),
+    'recentMedia': (await liveTvRecentMedia(
+      profile,
+    )).map((item) => item.toJson()).toList(),
+    'recentMediaRemoved': await _recentMediaRemoved(profile),
+    'libraryPlayback': await libraryPlaybackState(profile),
+    'videoProgress': await _videoProgressSyncState(profile),
+    'visualTheme': await visualTheme(profile),
+    if (await visualThemeStamp(profile) case final stamp?)
+      'visualThemeUpdatedAtUtc': stamp,
   };
 
-  /// Merges only the timestamped collections from [state]; settings that are
-  /// last-writer-wins (theme, sources, ...) are left untouched.
+  /// Merges only the per-item, timestamped parts of [state]: collections,
+  /// watch history and positions, and the theme (applied only if it was
+  /// chosen after this device's). Other settings are left untouched.
   Future<void> mergeCollectionSyncState(
     int profile,
     Map<String, dynamic> state,
   ) async {
+    await _mergeHistoryState(profile, state);
+    await applyRemoteVisualTheme(
+      profile,
+      state['visualTheme'],
+      state['visualThemeUpdatedAtUtc'],
+    );
     final globalPlaylistsRaw = state['globalPlaylists'];
     if (globalPlaylistsRaw is Map) {
       await GlobalPlaylistStore().applySync(
@@ -1587,13 +1797,11 @@ class HomePreferences {
     int profile,
     Map<String, dynamic> state,
   ) async {
-    final visualThemeRaw = state['visualTheme'];
-    if (visualThemeRaw != null) {
-      final value = visualThemeRaw.toString().trim();
-      if (value.isNotEmpty) {
-        await setVisualTheme(profile, value);
-      }
-    }
+    await applyRemoteVisualTheme(
+      profile,
+      state['visualTheme'],
+      state['visualThemeUpdatedAtUtc'],
+    );
 
     final appOrderRaw = state['appOrder'];
     if (appOrderRaw is List) {
@@ -1643,22 +1851,7 @@ class HomePreferences {
       await setShowAdultContent(profile, showAdultRaw);
     }
 
-    final recentMediaRaw = state['recentMedia'];
-    if (recentMediaRaw is List) {
-      final media = <LiveTvRecentMedia>[];
-      for (final entry in recentMediaRaw) {
-        if (entry is! Map) {
-          continue;
-        }
-        try {
-          media.add(
-            LiveTvRecentMedia.fromJson(Map<String, dynamic>.from(entry)),
-          );
-        } catch (_) {}
-      }
-      media.sort((a, b) => b.watchedAtUtc.compareTo(a.watchedAtUtc));
-      await _saveLiveTvRecentMedia(profile, media.take(80).toList());
-    }
+    await _mergeHistoryState(profile, state);
 
     final favoritesRaw = state['favorites'];
     if (favoritesRaw is List) {
@@ -1795,14 +1988,6 @@ class HomePreferences {
     final libraryFoldersRaw = state['libraryFolders'];
     if (libraryFoldersRaw is List) {
       await _applyLibraryFolderSyncPayload(profile, libraryFoldersRaw);
-    }
-
-    final libraryPlaybackRaw = state['libraryPlayback'];
-    if (libraryPlaybackRaw is Map) {
-      await _applyLibraryPlaybackState(
-        profile,
-        Map<String, dynamic>.from(libraryPlaybackRaw),
-      );
     }
 
     final identityRaw = state['profileIdentity'];
@@ -2004,17 +2189,22 @@ class HomePreferences {
         'positionMs': int.tryParse(map['positionMs']?.toString() ?? '') ?? 0,
         'durationMs': int.tryParse(map['durationMs']?.toString() ?? '') ?? 0,
         'complete': map['complete'] == true,
+        // No stamp means an old client: it loses to anything stamped.
         'updatedAtUtc':
-            map['updatedAtUtc']?.toString() ??
-            DateTime.now().toUtc().toIso8601String(),
+            map['updatedAtUtc']?.toString() ?? '1970-01-01T00:00:00.000Z',
       };
       if (normalized.length >= 1000) {
         break;
       }
     }
+    // Per file, the newest position wins: never replace the whole map.
+    final merged = SyncMerge.mergeStampedMaps(
+      await libraryPlaybackState(profile),
+      normalized,
+    );
     await (await SharedPreferences.getInstance()).setString(
       'library.playback.v1.$profile',
-      jsonEncode(normalized),
+      jsonEncode(merged),
     );
   }
 

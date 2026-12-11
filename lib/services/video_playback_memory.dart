@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'sync_merge.dart';
+
 class VideoPlaybackMemory {
   static const _progressPrefix = 'video.progress.v1.';
   static const _prefsPrefix = 'video.prefs.v1.';
@@ -10,9 +12,62 @@ class VideoPlaybackMemory {
   static const _handoffPrefix = 'video.handoff.v1.';
   static const _statsPrefix = 'video.stats.v1.';
 
+  /// Storage key for a stream. Short URLs keep their original key so saved
+  /// progress survives the update. Longer ones used to be cut at 120
+  /// characters, which made two episodes with a shared URL prefix overwrite
+  /// each other's position; those now use a hash of the whole URL.
   String _safeKey(String streamUrl) {
     final encoded = base64UrlEncode(utf8.encode(streamUrl));
-    return encoded.length > 120 ? encoded.substring(0, 120) : encoded;
+    return encoded.length > 120 ? 'h${SyncMerge.urlKey(streamUrl)}' : encoded;
+  }
+
+  /// Saved progress for each of [urls], keyed by [SyncMerge.urlKey] (the full
+  /// URL never leaves the device), for syncing to the other devices.
+  Future<Map<String, dynamic>> exportProgress(Iterable<String> urls) async {
+    final out = <String, dynamic>{};
+    for (final url in urls.toSet()) {
+      if (url.trim().isEmpty) {
+        continue;
+      }
+      final record = await loadProgress(url);
+      if (record.isNotEmpty && record['updatedAtUtc'] != null) {
+        out[SyncMerge.urlKey(url)] = record;
+      }
+    }
+    return out;
+  }
+
+  /// Applies progress received from another device, per stream, only where
+  /// it is newer than what this device has. Returns how many were applied.
+  Future<int> importProgress(
+    Iterable<String> urls,
+    Map<String, dynamic> remote,
+  ) async {
+    final prefs = await SharedPreferences.getInstance();
+    var applied = 0;
+    for (final url in urls.toSet()) {
+      final incoming = remote[SyncMerge.urlKey(url)];
+      if (url.trim().isEmpty || incoming is! Map) {
+        continue;
+      }
+      final local = await loadProgress(url);
+      if (!SyncMerge.isNewer(incoming['updatedAtUtc'], local['updatedAtUtc'])) {
+        continue;
+      }
+      final payload = {
+        'positionMs': max(0, (incoming['positionMs'] as num?)?.toInt() ?? 0),
+        'durationMs': max(0, (incoming['durationMs'] as num?)?.toInt() ?? 0),
+        'complete': incoming['complete'] == true,
+        'updatedAtUtc': incoming['updatedAtUtc'].toString(),
+      };
+      if (await prefs.setString(
+        '$_progressPrefix${_safeKey(url)}',
+        jsonEncode(payload),
+      )) {
+        applied++;
+      }
+    }
+    return applied;
   }
 
   Future<Map<String, dynamic>> loadProgress(String streamUrl) async {
@@ -52,10 +107,15 @@ class VideoPlaybackMemory {
   /// Marks something watched or unwatched by hand (works for every source).
   /// Watched keeps any known length and counts as finished; unwatched clears it.
   Future<void> setWatched(String streamUrl, bool watched) async {
-    final prefs = await SharedPreferences.getInstance();
-    final key = '$_progressPrefix${_safeKey(streamUrl)}';
     if (!watched) {
-      await prefs.remove(key);
+      // A fresh "nothing watched" record instead of deleting the key, so the
+      // reset wins over older progress still held by other devices.
+      await saveProgress(
+        streamUrl,
+        positionMs: 0,
+        durationMs: 0,
+        complete: false,
+      );
       return;
     }
     final current = await loadProgress(streamUrl);

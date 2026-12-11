@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { normalizeProviderHost } from './provider-host-config.mjs';
 import { probeProviderHost } from './provider-host-probe.mjs';
+import { mergeProfileState } from './profile-state-merge.mjs';
 
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1409,7 +1410,7 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
              AND kind = 'preference'
              AND NOT deleted
              AND entity_key IN ($3, $4)
-           ORDER BY CASE WHEN entity_key = $3 THEN 0 ELSE 1 END, updated_at DESC
+           ORDER BY updated_at DESC
            LIMIT 1`,
           [
             device.household_id,
@@ -1435,7 +1436,32 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
       }
       const sources = parseSources(req.body?.sources ?? []);
       const tmdbApiKey = parseTmdbApiKey(req.body?.tmdbApiKey);
-      const profileState = parseProfileState(req.body?.profileState);
+      const incomingState = parseProfileState(req.body?.profileState);
+      // Serialize uploads for the household, then fold the upload into what
+      // is stored so a stale or concurrent device can't erase newer history,
+      // playback positions or a newer theme.
+      await lockHead(connection, device.household_id);
+      const existing = await connection.query(
+        `SELECT payload
+         FROM millitop_tv.profile_sync_entities
+         WHERE household_id = $1
+           AND profile_id = $2
+           AND kind = 'preference'
+           AND NOT deleted
+           AND entity_key IN ($3, $4)
+         ORDER BY updated_at DESC
+         LIMIT 1`,
+        [
+          device.household_id,
+          stateProfileId,
+          deviceConfigKey(profileId, device.id),
+          householdConfigKey(profileId)
+        ]
+      );
+      const profileState = mergeProfileState(
+        existing.rows[0]?.payload?.profileState ?? null,
+        incomingState
+      );
       await upsertPreferenceEntity(connection, {
         householdId: device.household_id,
         entityKey: householdConfigKey(profileId),
