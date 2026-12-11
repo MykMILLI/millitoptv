@@ -1,12 +1,25 @@
 # Builds Mavae for Android: the family assistant on the phone (alarms, timers, calls, texts,
-# directions, apps, flashlight, volume, music, Do Not Disturb) plus Galaxy Watch health sync.
+# directions, apps, flashlight, volume, music, Do Not Disturb), Home Hub in tabs (Messages, Hub,
+# Fitness), video calls and messages that reach you with the app closed, a walkie-talkie, and
+# Galaxy Watch health sync.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\build-mavae-health.ps1
+#   powershell -ExecutionPolicy Bypass -File tools\build-mavae-health.ps1 -NoPublish   (build only)
+#
+# Each build gets the next build number, and is then published to Home Hub (over the same SSH
+# connection the Hub deploy uses): every phone with Mavae sees "Mavae has an update" and installs it
+# on a yes. Release notes: -Notes "What changed".
 #
 # First run creates the Android project with `flutter create`, then this script sets
 # the Health Connect permissions, the launcher name and Android versions it needs.
 # The APK is copied to your Desktop as Mavae.apk. Upload it in Home Hub (Fitness → ⚙️ Connect)
 # and everyone downloads it from there.
+param(
+  [switch]$NoPublish,
+  [string]$Notes = '',
+  [string]$HostAlias = 'mfin-225',              # Home Hub's server (scripts\deploy-225.ps1 in the Hub repo)
+  [string]$RemoteDir = '/opt/homehub'
+)
 $ErrorActionPreference = 'Stop'
 $app = Join-Path $PSScriptRoot '..\mavae_health'
 $app = (Resolve-Path $app).Path
@@ -28,8 +41,18 @@ $perms = @('INTERNET', 'health.READ_EXERCISE', 'health.READ_STEPS', 'health.READ
   'health.READ_BODY_WATER_MASS', 'health.READ_LEAN_BODY_MASS', 'health.READ_BONE_MASS', 'health.READ_HEIGHT', 'health.READ_BASAL_METABOLIC_RATE',
   'health.READ_OXYGEN_SATURATION', 'health.READ_HEART_RATE_VARIABILITY', 'health.READ_RESPIRATORY_RATE', 'health.READ_VO2_MAX', 'health.READ_BODY_TEMPERATURE',
   'health.READ_BLOOD_PRESSURE', 'health.READ_BLOOD_GLUCOSE', 'health.READ_HYDRATION', 'health.READ_FLOORS_CLIMBED', 'RECORD_AUDIO', 'READ_CONTACTS', 'CALL_PHONE', 'ACCESS_NOTIFICATION_POLICY',
-  'MODIFY_AUDIO_SETTINGS', 'VIBRATE') | ForEach-Object { "    <uses-permission android:name=`"android.permission.$_`"/>" }
+  'MODIFY_AUDIO_SETTINGS', 'VIBRATE', 'CAMERA', 'POST_NOTIFICATIONS', 'USE_FULL_SCREEN_INTENT', 'FOREGROUND_SERVICE',
+  'FOREGROUND_SERVICE_SPECIAL_USE', 'RECEIVE_BOOT_COMPLETED', 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS', 'WAKE_LOCK',
+  'REQUEST_INSTALL_PACKAGES') | ForEach-Object { "    <uses-permission android:name=`"android.permission.$_`"/>" }
 $perms += '    <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>'
+$perms += '    <uses-feature android:name="android.hardware.camera" android:required="false"/>'
+# Bluetooth for the treadmill and heart-rate straps (Home Hub Fitness in the app; android_src\BleBridge.kt)
+$perms += '    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation"/>'
+$perms += '    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>'
+$perms += '    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>'
+$perms += '    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>'
+$perms += '    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30"/>'
+$perms += '    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>'
 $utf8 = New-Object System.Text.UTF8Encoding $false   # UTF-8 without a BOM (Kotlin and Gradle files)
 $xml = @"
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -84,6 +107,20 @@ $($perms -join "`n")
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/mavae_files"/>
         </provider>
+        <!-- Home Hub calls ring the phone when Mavae is closed (android_src\CallWatchService.kt). -->
+        <service
+            android:name=".CallWatchService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Rings the phone for family video and voice calls from the family's own Home Hub server"/>
+        </service>
+        <receiver android:name=".CallWatchBoot" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
         <meta-data android:name="flutterEmbedding" android:value="2"/>
     </application>
     <queries>
@@ -109,7 +146,7 @@ $($perms -join "`n")
 [IO.File]::WriteAllText($manifest, $xml, $utf8)
 $xmlDir = Join-Path $app 'android\app\src\main\res\xml'
 New-Item -ItemType Directory -Force -Path $xmlDir | Out-Null
-[IO.File]::WriteAllText((Join-Path $xmlDir 'mavae_files.xml'), "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<paths><cache-path name=`"photos`" path=`"photos/`"/></paths>`n", $utf8)
+[IO.File]::WriteAllText((Join-Path $xmlDir 'mavae_files.xml'), "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<paths><cache-path name=`"photos`" path=`"photos/`"/><cache-path name=`"updates`" path=`"updates/`"/></paths>`n", $utf8)
 
 # Mavae's hands on the phone (and the FragmentActivity Health Connect needs): android_src\MainActivity.kt
 $main = Get-ChildItem -Path (Join-Path $app 'android\app\src\main') -Recurse -Filter 'MainActivity.kt' | Select-Object -First 1
@@ -117,6 +154,11 @@ if (-not $main) { throw 'MainActivity.kt not found' }
 $pkg = (Select-String -Path $main.FullName -Pattern '^package\s+(\S+)').Matches[0].Groups[1].Value
 $kt = [IO.File]::ReadAllText((Join-Path $app 'android_src\MainActivity.kt'), $utf8) -replace '__PACKAGE__', $pkg
 [IO.File]::WriteAllText($main.FullName, $kt, $utf8)
+# The rest sits next to it: the call / walkie-talkie / notices watcher, and Home Hub requests, recording and updates.
+Get-ChildItem -Path (Join-Path $app 'android_src') -Filter '*.kt' | Where-Object { $_.Name -ne 'MainActivity.kt' } | ForEach-Object {
+  $code = [IO.File]::ReadAllText($_.FullName, $utf8) -replace '__PACKAGE__', $pkg
+  [IO.File]::WriteAllText((Join-Path $main.DirectoryName $_.Name), $code, $utf8)
+}
 
 # Mavae's own launcher icon (not Flutter's default): android_src\icons\mipmap-*\ic_launcher.png
 $iconSrc = Join-Path $app 'android_src\icons'
@@ -147,6 +189,17 @@ if ((Test-Path $props) -and -not (Select-String -Path $props -Pattern 'suppressU
   Add-Content -Path $props -Value 'android.suppressUnsupportedCompileSdk=37'   # this Android Gradle plugin only "recommends" up to 36
 }
 
+# Every build gets the next build number, so phones know it's newer.
+$pubspec = Join-Path $app 'pubspec.yaml'
+$spec = [IO.File]::ReadAllText($pubspec, $utf8)
+$m = [regex]::Match($spec, '(?m)^version:\s*([0-9.]+)\+(\d+)\s*$')
+if (-not $m.Success) { throw 'pubspec.yaml needs a version like 1.4.0+5' }
+$versionName = $m.Groups[1].Value
+$build = [int]$m.Groups[2].Value + 1
+$spec = $spec.Substring(0, $m.Index) + "version: $versionName+$build" + $spec.Substring($m.Index + $m.Length)
+[IO.File]::WriteAllText($pubspec, $spec, $utf8)
+Write-Host "== Version $versionName (build $build)"
+
 Write-Host '== Building'
 flutter pub get | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'flutter pub get failed - paste this to Claude' }
@@ -160,5 +213,33 @@ $apk = Join-Path $app 'build\app\outputs\flutter-apk\app-release.apk'
 $dest = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Mavae.apk'
 Copy-Item $apk $dest -Force
 Write-Host ''
-Write-Host "Done: $dest"
-Write-Host 'Upload it in Home Hub: Fitness -> Connect -> Upload the app. Then everyone downloads it there (or scans the QR code).'
+Write-Host "Built: $dest"
+
+if ($NoPublish) {
+  Write-Host 'Not published (-NoPublish). Upload it in Home Hub: Fitness -> Connect -> Upload the app.'
+  return
+}
+Write-Host "== Publishing to Home Hub ($HostAlias)"
+$sha = (Get-FileHash -Algorithm SHA256 $dest).Hash.ToLower()
+$size = (Get-Item $dest).Length
+$meta = Join-Path $env:TEMP 'mavae-android.json'
+$info = [ordered]@{ version = $versionName; build = $build; sha256 = $sha; size = $size; notes = $Notes; built_at = (Get-Date).ToUniversalTime().ToString('o') }
+[IO.File]::WriteAllText($meta, ($info | ConvertTo-Json -Compress), $utf8)
+$ErrorActionPreference = 'Continue'
+scp $dest "$HostAlias`:/tmp/mavae-android.apk"
+$up1 = $LASTEXITCODE
+scp $meta "$HostAlias`:/tmp/mavae-android.json"
+$up2 = $LASTEXITCODE
+if ($up1 -eq 0 -and $up2 -eq 0) {
+  # The app first, then its version: phones only see the update once the file it describes is in place.
+  ssh $HostAlias "set -e; d=$RemoteDir/uploads/apps; mkdir -p `$d; mv /tmp/mavae-android.apk `$d/mavae-android.apk.part; mv `$d/mavae-android.apk.part `$d/mavae-android.apk; mv /tmp/mavae-android.json `$d/mavae-android.json; ls -l `$d"
+  $up3 = $LASTEXITCODE
+}
+$ErrorActionPreference = 'Stop'
+if ($up1 -ne 0 -or $up2 -ne 0 -or $up3 -ne 0) {
+  Write-Host "Publishing didn't finish - paste this to Claude. (The app is on your Desktop; you can upload it in Home Hub: Fitness -> Connect.)"
+  exit 1
+}
+Write-Host ''
+Write-Host "Done: Mavae $versionName (build $build) is on Home Hub. Phones with Mavae will offer the update."
+Write-Host 'First time only: install this one by hand (Fitness -> Connect, or the QR code). After that, updates come by themselves.'

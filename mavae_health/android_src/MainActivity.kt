@@ -51,6 +51,12 @@ class MainActivity : FlutterFragmentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private var channel: MethodChannel? = null
     private var pendingLink: String? = null   // a pairing link (mavae://connect?...) the app hasn't read yet
+    private var pendingCall: Map<String, Any?>? = null   // a call answered from the ringing notification
+    private var pendingOpen: Map<String, Any?>? = null   // a notification tap: a page, a walkie-talkie reply, an update
+    private var tts: android.speech.tts.TextToSpeech? = null
+    private var ble: BleBridge? = null                    // the phone's Bluetooth for Home Hub pages (treadmill, heart-rate straps)
+    private var blePerm: MethodChannel.Result? = null
+    private var mediaResult: MethodChannel.Result? = null   // the page asked for the camera / microphone
 
     // Food photos: the camera app or the gallery hands a picture back here.
     private var photoResult: MethodChannel.Result? = null
@@ -67,12 +73,150 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         keepLink(intent)
+        keepCall(intent)
+        keepOpen(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (keepLink(intent)) channel?.invokeMethod("link", null)
+        if (keepCall(intent)) channel?.invokeMethod("call", null)
+        if (keepOpen(intent)) channel?.invokeMethod("open", null)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        CallWatchService.appVisible = true
+        CallWatchService.silence(this)            // the page rings (and answers) on screen
+    }
+
+    override fun onPause() {
+        CallWatchService.appVisible = false
+        try { android.webkit.CookieManager.getInstance().flush() } catch (_: Exception) {}   // the call watcher signs in with these
+        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(false); setTurnScreenOn(false) }
+        super.onPause()
+    }
+
+    // Answer (or a tap) on the ringing notification: open over the lock screen and pick up.
+    private fun keepCall(i: Intent?): Boolean {
+        if (i?.action != CallWatchService.ACTION_ANSWER) return false
+        val room = i.getStringExtra(CallWatchService.EXTRA_ROOM) ?: return false
+        pendingCall = mapOf("room" to room, "answer" to i.getBooleanExtra("answer", false))
+        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(CallWatchService.RING_ID)
+        CallWatchService.silence(this)
+        return true
+    }
+
+    private fun keepOpen(i: Intent?): Boolean {
+        if (i?.action != CallWatchService.ACTION_OPEN) return false
+        pendingOpen = mapOf("path" to i.getStringExtra("path"), "talk" to i.getStringExtra("talk"), "update" to i.getBooleanExtra("update", false))
+        return true
+    }
+
+    // Work that talks to Home Hub runs off the main thread; the answer goes back on it.
+    private fun background(result: MethodChannel.Result, work: () -> Map<String, Any?>) {
+        Thread {
+            val out = try { work() } catch (e: Exception) { fail("Something went wrong: ${e.message ?: e.javaClass.simpleName}") }
+            main.post { result.success(out) }
+        }.start()
+    }
+
+    private fun speak(text: String) {
+        val t = tts
+        if (t != null) { t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "mavae"); return }
+        tts = android.speech.tts.TextToSpeech(this) { st -> if (st == android.speech.tts.TextToSpeech.SUCCESS) tts?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "mavae") }
+    }
+
+    // Bluetooth for the page (static/js/mavae_ble.js in Home Hub): each step answers when the device does.
+    private fun blePermissions(): Array<String> = if (Build.VERSION.SDK_INT >= 31)
+        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+
+    private fun bleCall(action: String, a: Map<*, *>, result: MethodChannel.Result) {
+        val b = ble ?: return result.success(fail("Bluetooth isn't ready."))
+        val dev = str(a, "device"); val svc = str(a, "service").lowercase(); val ch = str(a, "char").lowercase()
+        val reply: (Map<String, Any?>) -> Unit = { r -> main.post { result.success(r) } }
+        when (action) {
+            "ble_perms" -> {
+                val missing = blePermissions().filter { !has(it) }
+                if (missing.isEmpty()) return result.success(ok())
+                blePerm?.success(fail("Asked again."))
+                blePerm = result
+                ActivityCompat.requestPermissions(this, missing.toTypedArray(), 45)
+            }
+            "ble_scan" -> result.success(b.startScan((a["filters"] as? List<*>) ?: emptyList<Any>(), bool(a, "acceptAll")))
+            "ble_scan_stop" -> { b.stopScan(); result.success(ok()) }
+            "ble_connect" -> b.connect(dev, reply)
+            "ble_disconnect" -> result.success(b.disconnect(dev))
+            "ble_service" -> result.success(b.service(dev, svc))
+            "ble_char" -> result.success(b.characteristic(dev, svc, ch))
+            "ble_notify" -> b.subscribe(dev, svc, ch, bool(a, "on", true), reply)
+            "ble_write" -> b.write(dev, svc, ch, str(a, "data"), bool(a, "response", true), reply)
+            "ble_read" -> b.read(dev, svc, ch, reply)
+            else -> result.success(fail("Unknown Bluetooth step."))
+        }
+    }
+
+    override fun onDestroy() {
+        try { ble?.disconnectAll() } catch (_: Exception) {}
+        super.onDestroy()
+    }
+
+    // Video calls: Android must allow the camera and microphone before the Mavae page can use them.
+    private fun mediaAccess(a: Map<*, *>, result: MethodChannel.Result) {
+        val want = mutableListOf<String>()
+        if (bool(a, "camera")) want += Manifest.permission.CAMERA
+        if (bool(a, "mic", true)) want += Manifest.permission.RECORD_AUDIO
+        val missing = want.filter { !has(it) }
+        if (missing.isEmpty()) { result.success(ok("", mapOf("camera" to has(Manifest.permission.CAMERA), "mic" to has(Manifest.permission.RECORD_AUDIO)))); return }
+        mediaResult?.success(fail("Asked again."))
+        mediaResult = result
+        ActivityCompat.requestPermissions(this, missing.toTypedArray(), 43)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 45) {
+            val r = blePerm; blePerm = null
+            r?.success(if (blePermissions().all { has(it) }) ok() else fail("Allow Nearby devices (Bluetooth) for Mavae to connect the treadmill or a heart-rate strap."))
+        }
+        if (requestCode == 43) {
+            val r = mediaResult; mediaResult = null
+            val cam = has(Manifest.permission.CAMERA); val mic = has(Manifest.permission.RECORD_AUDIO)
+            r?.success(mapOf("ok" to permissions.all { has(it) }, "camera" to cam, "mic" to mic,
+                "message" to if (permissions.all { has(it) }) "" else "Allow the camera and microphone for Mavae in Settings to make video calls."))
+        }
+    }
+
+    // Calls ring the phone even when Mavae is closed (CallWatchService). Turned on by the app.
+    private fun callsWatch(a: Map<*, *>): Map<String, Any?> {
+        val on = bool(a, "on", true)
+        if (!on) { CallWatchService.stop(this); return ok("Calls won't ring this phone when Mavae is closed.") }
+        val hub = str(a, "hub")
+        if (hub.isEmpty()) return fail("No Home Hub address.")
+        if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 44)
+        }
+        CallWatchService.start(this, hub)
+        return ok("", callsStatus())
+    }
+
+    private fun callsStatus(): Map<String, Any?> {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        return mapOf("on" to CallWatchService.isOn(this),
+            "notifications" to (Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS)),
+            "full_screen" to (if (Build.VERSION.SDK_INT >= 34) nm.canUseFullScreenIntent() else true),
+            "battery_ok" to pm.isIgnoringBatteryOptimizations(packageName))
+    }
+
+    // Settings screens that let calls ring reliably: battery (so Android doesn't pause the watcher) and full-screen alerts.
+    private fun callsSettings(which: String): Map<String, Any?> = when (which) {
+        "battery" -> start(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")), "open battery settings")
+        "full_screen" -> if (Build.VERSION.SDK_INT >= 34) start(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")), "open that setting") else ok()
+        else -> start(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName), "open notification settings")
     }
 
     private fun keepLink(i: Intent?): Boolean {
@@ -86,6 +230,12 @@ class MainActivity : FlutterFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mavae/device")
         channel = ch
+        CallWatchService.onTalk = { m -> channel?.invokeMethod("talk", m) }
+        ble = BleBridge(this) { m, a -> channel?.invokeMethod(m, a) }.also { b ->
+            // a workout on the treadmill or with a strap keeps the screen on
+            b.onCountChanged = { n -> if (n > 0) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        }
         ch.setMethodCallHandler { call, result ->
             val args = (call.arguments as? Map<*, *>) ?: emptyMap<Any, Any>()
             if (call.method != "run") { result.notImplemented(); return@setMethodCallHandler }
@@ -93,6 +243,20 @@ class MainActivity : FlutterFragmentActivity() {
             if (action == "listen") { listen(result); return@setMethodCallHandler }
             if (action == "scan_barcode") { scanBarcode(result); return@setMethodCallHandler }
             if (action == "take_photo" || action == "pick_photo") { photo(action, result); return@setMethodCallHandler }
+            if (action == "media_access") { mediaAccess(args, result); return@setMethodCallHandler }
+            if (action.startsWith("ble_")) { bleCall(action, args, result); return@setMethodCallHandler }
+            (args["hub"] as? String)?.let { MavaeHub.setHub(this, it) }
+            when (action) {
+                "hub_get" -> { val path = str(args, "path"); background(result) {
+                    val (code, text) = MavaeHub.request(this, path)
+                    val body = try { MavaeHub.plain(org.json.JSONObject(text)) } catch (_: Exception) { null }
+                    mapOf("ok" to (code in 200..299), "status" to code, "data" to body) }; return@setMethodCallHandler }
+                "talk_stop" -> { val send = bool(args, "send", true); val to = (args["to"] as? List<*>)?.map { "$it" } ?: emptyList()
+                    background(result) { MavaeHub.stopAndSend(this, send, to) }; return@setMethodCallHandler }
+                "talk_play" -> { val id = int(args, "id"); background(result) { MavaeHub.play(this, id, markHeard = false); ok() }; return@setMethodCallHandler }
+                "update_check" -> { background(result) { MavaeHub.updateInfo(this) }; return@setMethodCallHandler }
+                "update_install" -> { background(result) { MavaeHub.installUpdate(this) }; return@setMethodCallHandler }
+            }
             val out = try { run(action, args) } catch (e: Exception) { fail("Something went wrong: ${e.message ?: e.javaClass.simpleName}") }
             result.success(out)
         }
@@ -120,6 +284,15 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun run(action: String, a: Map<*, *>): Map<String, Any?> = when (action) {
         "take_link" -> { val link = pendingLink; pendingLink = null; ok("", mapOf("url" to link)) }
+        "take_call" -> { val c = pendingCall; pendingCall = null; ok("", mapOf("call" to c)) }
+        "take_open" -> { val o = pendingOpen; pendingOpen = null; ok("", mapOf("open" to o)) }
+        "talk_start" -> if (!has(Manifest.permission.RECORD_AUDIO)) fail("Allow the microphone to talk.")
+            else MavaeHub.startRecording(this)?.let { fail(it) } ?: ok()
+        "speak" -> { speak(str(a, "text")); ok() }
+        "app_version" -> { val (n, c) = MavaeHub.version(this); ok("", mapOf("version" to n, "build" to c)) }
+        "calls_watch" -> callsWatch(a)
+        "calls_status" -> ok("", callsStatus())
+        "calls_settings" -> callsSettings(str(a, "which"))
         "device_info" -> ok("", mapOf("model" to "${Build.MANUFACTURER} ${Build.MODEL}", "android" to Build.VERSION.RELEASE, "sdk" to Build.VERSION.SDK_INT))
         "capabilities" -> ok("", mapOf("actions" to listOf("alarm", "timer", "call", "sms", "navigate", "open_app", "open_url", "torch",
             "volume", "media", "dnd", "ring", "battery", "panel", "listen", "scan_barcode", "take_photo", "pick_photo")))

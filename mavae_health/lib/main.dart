@@ -1,10 +1,16 @@
-// Mavae for Android: the family assistant on your phone.
-//  - "Mavae" tab: her Home Hub app page, wired to this phone (alarms, timers, calls,
+// Mavae for Android: the family assistant on your phone, and Home Hub in your pocket.
+//  - "Mavae": her Home Hub app page, wired to this phone (alarms, timers, calls,
 //    texts, directions, apps, flashlight, volume, music, Do Not Disturb, find my phone,
-//    and the phone's own speech recognition for the mic).
-//  - "Health" tab: Galaxy Watch -> Samsung Health -> Health Connect -> Home Hub Fitness.
+//    and the phone's own speech recognition for the mic). Calls ring here.
+//  - "Messages" and "Hub": Home Hub's own pages (links to another tab's page open in that tab).
+//  - 🎙️ in the middle: the walkie-talkie (talk.dart).
+//  - "Fitness": Home Hub Fitness (workouts, progress, music, TV, the treadmill and heart-rate straps over
+//    this phone's Bluetooth, ble.dart) and watch sync:
+//    Galaxy Watch -> Samsung Health -> Health Connect -> Home Hub Fitness.
+//  - Updates: Home Hub has the latest app; Mavae offers it and installs on a yes (updates.dart).
 //    Pairing needs no typing: tap "Connect with Home Hub" (uses the Home Hub sign-in in
 //    the Mavae tab), or scan the QR code on the Fitness page (opens mavae://connect?...).
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -16,6 +22,10 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:workmanager/workmanager.dart';
 
 import 'sync.dart';
+
+part 'ble.dart';
+part 'talk.dart';
+part 'updates.dart';
 
 const _task = 'mavae-health-hourly';
 const _device = MethodChannel('mavae/device');
@@ -63,6 +73,26 @@ class MavaeApp extends StatelessWidget {
   }
 }
 
+// ------------------------------------------------------------------ the app: five places along the bottom
+// Mavae · Messages · 🎙️ (walkie-talkie) · Hub · Fitness. Every tab is a Home Hub page signed in the same
+// way; a link to another tab's page opens in that tab (so Mavae never shows up twice).
+const tMavae = 0, tMessages = 1, tHub = 2, tFitness = 3;
+const _startPath = {tMavae: '/mavae/app', tMessages: '/messages', tHub: '/', tFitness: '/fitness'};
+
+/// Which tab a Home Hub page belongs in, or null to open it where you are (sign-in, files, sub-pages).
+int? tabForPath(String path) {
+  if (path == '/mavae/app' || path.startsWith('/mavae/app/')) return tMavae;
+  if (path == '/messages') return tMessages;
+  if (path == '/fitness') return tFitness;
+  const stay = ['/login', '/logout', '/api/', '/static/', '/download/', '/fitness/', '/connect/', '/auth', '/member-',
+    '/s/', '/p/', '/supabase', '/invite', '/messages/'];
+  if (stay.any(path.startsWith)) return null;
+  return tHub;
+}
+
+/// Tells the walkie-talkie screen when a clip arrived (it refreshes its list).
+final talkTick = ValueNotifier<int>(0);
+
 class Shell extends StatefulWidget {
   const Shell({super.key});
 
@@ -71,9 +101,12 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
-  int _tab = 0;
-  final _mavae = GlobalKey<_MavaePageState>();
+  int _tab = tMavae;
+  bool _watch = false;                      // Fitness tab: the watch sync page instead of the Fitness page
+  int _unread = 0;
+  final _views = {for (final t in _startPath.keys) t: GlobalKey<HubViewState>()};
   final _health = GlobalKey<_HealthPageState>();
+  Timer? _badge;
 
   @override
   void initState() {
@@ -81,21 +114,38 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _device.setMethodCallHandler((call) async {
       if (call.method == 'link') await _takeLink();
+      if (call.method == 'call') await _takeCall();
+      if (call.method == 'open') await _takeOpen();
+      if (call.method == 'talk') _heard(Map<String, dynamic>.from((call.arguments as Map?) ?? {}));
+      if (call.method == 'ble_found') Ble.onFound(Map<String, dynamic>.from((call.arguments as Map?) ?? {}));
+      if (call.method == 'ble_event') Ble.onEvent(Map<String, dynamic>.from((call.arguments as Map?) ?? {}));
       return null;
     });
     _rememberDevice();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _takeLink());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _takeLink();
+      _takeCall();
+      _takeOpen();
+    });
+    _badge = Timer.periodic(const Duration(minutes: 1), (_) => _countUnread());
   }
 
   @override
   void dispose() {
+    _badge?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _takeLink();
+    if (state == AppLifecycleState.resumed) {
+      _takeLink();
+      _takeCall();
+      _takeOpen();
+      _countUnread();
+      Updates.check(context, quiet: true);
+    }
   }
 
   // The phone's name goes with each sync, so Home Hub's sync history says which phone it was.
@@ -118,34 +168,121 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         } else {
           await addLog('⚠️ The pairing link was incomplete: make a new QR code in Home Hub.');
           _health.currentState?.reload();
-          setState(() => _tab = 1);
+          _show(tFitness, watch: true);
         }
       }
     } catch (_) {}
   }
 
-  // Connected (from the QR code or the Connect button): show Health and sync straight away.
+  // The phone rang for a Home Hub call while Mavae was closed, and the person tapped the alert
+  // (or Answer): show the Mavae page; with Answer, it picks up as soon as the call shows there.
+  Future<void> _takeCall() async {
+    try {
+      final r = Map<String, dynamic>.from((await _device.invokeMethod('run', {'action': 'take_call'}) as Map?) ?? {});
+      final call = r['call'];
+      if (call is! Map) return;
+      _show(tMavae);
+      if (call['answer'] == true) await _views[tMavae]!.currentState?.answerCall('${call['room'] ?? ''}');
+    } catch (_) {}
+  }
+
+  // A tap on one of Mavae's notifications: a Home Hub page, a walkie-talkie reply, or an update.
+  Future<void> _takeOpen() async {
+    try {
+      final r = Map<String, dynamic>.from((await _device.invokeMethod('run', {'action': 'take_open'}) as Map?) ?? {});
+      final o = r['open'];
+      if (o is! Map) return;
+      if (o['update'] == true) {
+        if (mounted) await Updates.check(context, force: true);
+      } else if ('${o['talk'] ?? ''}'.isNotEmpty) {
+        if (mounted) await openTalk(context, to: '${o['talk']}');
+      } else if ('${o['path'] ?? ''}'.startsWith('/')) {
+        await go('${o['path']}');
+      }
+    } catch (_) {}
+  }
+
+  // Someone talked on the walkie-talkie (it's already playing).
+  void _heard(Map<String, dynamic> m) {
+    talkTick.value++;
+    if (!mounted) return;
+    final from = '${m['from'] ?? 'Someone'}';
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text('🎙️ $from is talking'),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(label: 'Reply', onPressed: () => openTalk(context, to: from)),
+      ));
+  }
+
+  Future<void> _countUnread() async {
+    try {
+      final r = Map<String, dynamic>.from(
+          (await _device.invokeMethod('run', {'action': 'hub_get', 'path': '/api/messages/unread-count', 'hub': await hubAddress()}) as Map?) ?? {});
+      final d = r['data'];
+      final n = d is Map ? int.tryParse('${d['count'] ?? 0}') ?? 0 : 0;
+      if (mounted && n != _unread) setState(() => _unread = n);
+    } catch (_) {}
+  }
+
+  void _show(int tab, {bool? watch}) {
+    setState(() {
+      _tab = tab;
+      if (watch != null) _watch = watch;
+    });
+    _views[tab]?.currentState?.wake();
+    if (tab == tMessages) Future<void>.delayed(const Duration(seconds: 3), _countUnread);
+  }
+
+  /// Opens a Home Hub page (a path or a full address) in the tab it belongs to.
+  Future<void> go(String where) async {
+    final hub = await hubAddress();
+    final url = where.startsWith('/') ? '$hub$where' : where;
+    final tab = tabForPath(Uri.tryParse(url)?.path ?? '/') ?? _tab;
+    _show(tab, watch: tab == tFitness ? false : null);
+    await _views[tab]?.currentState?.load(url);
+  }
+
+  // Connected (from the QR code or the Connect button): show watch sync and sync straight away.
   Future<void> _connected() async {
-    setState(() => _tab = 1);
+    _show(tFitness, watch: true);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     await _health.currentState?.syncAfterConnect();
   }
 
   // "Connect with Home Hub": the Mavae tab is already signed in to Home Hub, so it makes the code.
   void _connectViaHub() {
-    setState(() => _tab = 0);
-    _mavae.currentState?.openPath('/fitness/connect-phone');
+    _show(tMavae);
+    _views[tMavae]?.currentState?.load('/fitness/connect-phone');
   }
+
+  HubView _view(int tab) => HubView(
+        key: _views[tab],
+        tab: tab,
+        path: _startPath[tab]!,
+        eager: tab == tMavae,
+        onRoute: go,
+        onIncomingCall: () => _show(tMavae),
+        onHealthLinked: _connected,
+        onSignedIn: () => Updates.check(context, quiet: true),
+      );
 
   @override
   Widget build(BuildContext context) {
+    const purple = Color(0xFF8B5CF6);
+    final nav = _tab < 2 ? _tab : _tab + 1;          // the walkie-talkie sits in the middle (index 2)
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
-        if (_tab == 0 && await (_mavae.currentState?.goBack() ?? Future.value(false))) return;
-        if (_tab != 0) {
-          setState(() => _tab = 0);
+        if (_tab == tFitness && _watch) {
+          setState(() => _watch = false);
+          return;
+        }
+        if (await (_views[_tab]?.currentState?.goBack() ?? Future.value(false))) return;
+        if (_tab != tMavae) {
+          _show(tMavae);
           return;
         }
         SystemNavigator.pop();
@@ -153,18 +290,67 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       child: Scaffold(
         body: SafeArea(
           child: IndexedStack(index: _tab, children: [
-            MavaePage(key: _mavae, onHealthLinked: _connected),
-            HealthPage(key: _health, onConnect: _connectViaHub),
+            _view(tMavae),
+            _view(tMessages),
+            _view(tHub),
+            Column(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                child: SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, icon: Icon(Icons.fitness_center), label: Text('Workouts')),
+                    ButtonSegment(value: true, icon: Icon(Icons.watch), label: Text('Watch sync')),
+                  ],
+                  selected: {_watch},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (s) => setState(() => _watch = s.first),
+                ),
+              ),
+              Expanded(
+                child: IndexedStack(index: _watch ? 1 : 0, children: [
+                  _view(tFitness),
+                  HealthPage(key: _health, onConnect: _connectViaHub),
+                ]),
+              ),
+            ]),
           ]),
         ),
         bottomNavigationBar: NavigationBar(
-          height: 64,
+          height: 70,
           backgroundColor: const Color(0xFF151029),
-          selectedIndex: _tab,
-          onDestinationSelected: (i) => setState(() => _tab = i),
-          destinations: const [
-            NavigationDestination(icon: Icon(Icons.auto_awesome), label: 'Mavae'),
-            NavigationDestination(icon: Icon(Icons.favorite), label: 'Health'),
+          selectedIndex: nav,
+          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+          onDestinationSelected: (i) {
+            if (i == 2) {
+              openTalk(context);
+              return;
+            }
+            final tab = i < 2 ? i : i - 1;
+            if (tab == _tab && tab != tFitness) {
+              _views[tab]?.currentState?.home();        // tap the tab you're on: back to its start page
+              return;
+            }
+            _show(tab);
+          },
+          destinations: [
+            const NavigationDestination(icon: Icon(Icons.auto_awesome), label: 'Mavae'),
+            NavigationDestination(
+              icon: Badge(isLabelVisible: _unread > 0, label: Text('$_unread'), child: const Icon(Icons.chat_bubble_outline)),
+              selectedIcon: Badge(isLabelVisible: _unread > 0, label: Text('$_unread'), child: const Icon(Icons.chat_bubble)),
+              label: 'Messages',
+            ),
+            NavigationDestination(
+              icon: Container(
+                width: 52,
+                height: 52,
+                decoration: const BoxDecoration(shape: BoxShape.circle, gradient: LinearGradient(colors: [purple, Color(0xFFEC4899)])),
+                child: const Icon(Icons.mic, color: Colors.white, size: 28),
+              ),
+              label: 'Talk',
+              tooltip: 'Walkie-talkie',
+            ),
+            const NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Hub'),
+            const NavigationDestination(icon: Icon(Icons.fitness_center), label: 'Fitness'),
           ],
         ),
       ),
@@ -172,69 +358,202 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   }
 }
 
-// ------------------------------------------------------------------ Mavae (her app page + this phone)
-class MavaePage extends StatefulWidget {
-  const MavaePage({super.key, required this.onHealthLinked});
+// ------------------------------------------------------------------ one Home Hub page (each tab) + this phone
+class HubView extends StatefulWidget {
+  const HubView({super.key, required this.tab, required this.path, required this.onRoute, required this.onIncomingCall,
+    required this.onHealthLinked, required this.onSignedIn, this.eager = false});
 
+  final int tab;
+  final String path;
+  final bool eager;                                    // the Mavae tab opens straight away (it answers calls)
+  final Future<void> Function(String url) onRoute;
+  final VoidCallback onIncomingCall;
   final Future<void> Function() onHealthLinked;
+  final VoidCallback onSignedIn;
 
   @override
-  State<MavaePage> createState() => _MavaePageState();
+  State<HubView> createState() => HubViewState();
 }
 
-class _MavaePageState extends State<MavaePage> {
+class HubViewState extends State<HubView> {
   WebViewController? _web;
   String _host = '';
   String _hub = '';
+  String _here = '';                                   // the page's path now
   bool _loading = true;
+  bool _afterLogin = false;
+  bool _signedIn = false;
 
   @override
   void initState() {
     super.initState();
-    _open();
+    if (widget.eager) _open();
   }
 
-  Future<void> _open() async {
+  /// The tab was shown: open its page the first time.
+  void wake() {
+    if (_web == null) _open();
+  }
+
+  bool _opening = false;
+  Future<void> _open({String? first}) async {
+    if (_web != null || _opening) return;
+    _opening = true;
     final hub = await hubAddress();
     _hub = hub;
     _host = Uri.parse(hub).host;
-    // The page keeps the microphone open during a conversation so you can talk over her.
+    // Calls need the microphone and camera: Android allows them for the app first, then the page gets them.
     final c = WebViewController(
-      onPermissionRequest: (request) {
-        if (request.types.contains(WebViewPermissionResourceType.microphone)) {
-          request.grant();
-        } else {
-          request.deny();
+      onPermissionRequest: (request) async {
+        final camera = request.types.contains(WebViewPermissionResourceType.camera);
+        final mic = request.types.contains(WebViewPermissionResourceType.microphone);
+        if (!camera && !mic) {
+          await request.deny();
+          return;
         }
+        try {
+          final r = Map<String, dynamic>.from(
+              (await _device.invokeMethod('run', {'action': 'media_access', 'camera': camera, 'mic': mic}) as Map?) ?? {});
+          if ((!camera || r['camera'] == true) && (!mic || r['mic'] == true)) {
+            await request.grant();
+            return;
+          }
+        } catch (_) {}
+        await request.deny();
       },
-    )
+    );
+    // Home Hub knows it's inside the app (no second Mavae bubble; only the Mavae tab rings for calls).
+    try {
+      final ua = await c.getUserAgent();
+      final v = Map<String, dynamic>.from((await _device.invokeMethod('run', {'action': 'app_version'}) as Map?) ?? {});
+      await c.setUserAgent('${ua ?? ''} MavaeApp/${v['version'] ?? '1'}'.trim());
+    } catch (_) {}
+    c
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(_bg)
       ..addJavaScriptChannel('MavaeAndroid', onMessageReceived: (m) => _fromPage(m.message))
       ..setNavigationDelegate(NavigationDelegate(
-        onPageFinished: (_) => setState(() => _loading = false),
-        onNavigationRequest: (req) {
-          final u = Uri.tryParse(req.url);
-          if (u == null || u.host == _host || u.scheme == 'about' || u.scheme == 'data' || u.scheme == 'blob') {
-            return NavigationDecision.navigate;
-          }
-          _device.invokeMethod('run', {'action': 'open_url', 'url': req.url}); // other sites open in their own app
-          return NavigationDecision.prevent;
-        },
+        onPageStarted: (url) => _here = Uri.tryParse(url)?.path ?? '',
+        onPageFinished: _finished,
+        onNavigationRequest: _navigate,
       ))
-      ..loadRequest(Uri.parse('$hub/mavae/app'));
+      ..loadRequest(Uri.parse(first ?? '$hub${widget.path}'));
     final p = c.platform;
     if (p is AndroidWebViewController) {
-      await p.setMediaPlaybackRequiresUserGesture(false); // she can speak her answers
+      await p.setMediaPlaybackRequiresUserGesture(false); // she speaks, workout music and videos play
     }
-    setState(() => _web = c);
+    _opening = false;
+    if (mounted) setState(() => _web = c);
   }
 
-  /// Opens a Home Hub page in this tab (signing in first if needed).
-  Future<void> openPath(String path) async {
-    final hub = _hub.isEmpty ? await hubAddress() : _hub;
-    setState(() => _loading = true);
-    await _web?.loadRequest(Uri.parse('$hub$path'));
+  NavigationDecision _navigate(NavigationRequest req) {
+    final u = Uri.tryParse(req.url);
+    if (u == null || u.scheme == 'about' || u.scheme == 'data' || u.scheme == 'blob' || u.scheme == 'javascript') {
+      return NavigationDecision.navigate;
+    }
+    if (u.host != _host) {
+      if (!req.isMainFrame) return NavigationDecision.navigate;            // videos and maps inside a page
+      _device.invokeMethod('run', {'action': 'open_url', 'url': req.url}); // other sites open in their own app
+      return NavigationDecision.prevent;
+    }
+    if (!req.isMainFrame) return NavigationDecision.navigate;
+    if (_here.startsWith('/login')) {                                       // signing in: finish here first
+      _afterLogin = true;
+      return NavigationDecision.navigate;
+    }
+    final tab = tabForPath(u.path);
+    if (tab == null || tab == widget.tab) return NavigationDecision.navigate;
+    widget.onRoute(req.url);                                                // that page lives in another tab
+    return NavigationDecision.prevent;
+  }
+
+  void _finished(String url) {
+    if (mounted) setState(() => _loading = false);
+    final path = Uri.tryParse(url)?.path ?? '';
+    _here = path;
+    if (path.startsWith('/login')) return;
+    if (_afterLogin) {
+      _afterLogin = false;
+      final tab = tabForPath(path);
+      if (tab != null && tab != widget.tab) {                               // signed in: back to this tab's page
+        load('$_hub${widget.path}');
+        return;
+      }
+    }
+    if (!_signedIn) {
+      _signedIn = true;
+      widget.onSignedIn();
+    }
+    if (widget.tab == tMavae) {
+      _watchCalls();
+      // A call rings on the Mavae page: bring it to the front from any tab.
+      _web?.runJavaScript("if(!window.__mavaeIncoming){window.__mavaeIncoming=1;document.addEventListener('familycall:incoming',"
+          "function(){try{MavaeAndroid.postMessage(JSON.stringify({id:'incoming',action:'incoming_call'}))}catch(e){}});}");
+    }
+  }
+
+  Future<void> load(String url) async {
+    if (_web == null) {
+      if (_opening) await Future<void>.delayed(const Duration(milliseconds: 600));
+      if (_web == null) {
+        await _open(first: url.startsWith('/') ? '${await hubAddress()}$url' : url);
+        return;
+      }
+    }
+    if (mounted) setState(() => _loading = true);
+    await _web?.loadRequest(Uri.parse(url.startsWith('/') ? '${_hub.isEmpty ? await hubAddress() : _hub}$url' : url));
+  }
+
+  /// Back to this tab's own page (tapping the tab you're already on).
+  Future<void> home() async => load('${_hub.isEmpty ? await hubAddress() : _hub}${widget.path}');
+
+  /// Answer a call the phone rang for: the page picks up once the call shows there (it may still be loading).
+  Future<void> answerCall(String room) async {
+    if (room.isEmpty) return;
+    final js = 'window.FamilyCall && window.FamilyCall.me ? (window.FamilyCall.answerWhenRinging(${jsonEncode(room)}), "ok") : "wait"';
+    for (var i = 0; i < 40; i++) {
+      try {
+        final r = await _web?.runJavaScriptReturningResult(js);
+        if ('$r'.contains('ok')) return;
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+  }
+
+  // Ring this phone for calls, walkie-talkie and Home Hub notices even when Mavae is closed (a small
+  // "Ready for calls" notification stays in the shade). The first time, offer the settings that make it reliable.
+  bool _watching = false;
+  Future<void> _watchCalls() async {
+    if (_watching) return;
+    _watching = true;
+    try {
+      final r = Map<String, dynamic>.from((await _device.invokeMethod('run', {'action': 'calls_watch', 'on': true, 'hub': _hub})) as Map? ?? {});
+      final p = await SharedPreferences.getInstance();
+      if (p.getBool('callsSetupShown') ?? false) return;
+      if (r['battery_ok'] == true && r['full_screen'] != false) return;
+      await p.setBool('callsSetupShown', true);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Ring this phone for calls'),
+          content: const Text('So family calls, walkie-talkie and messages reach you even when Mavae is closed:\n\n'
+              '• Battery: choose "Allow" (or "Unrestricted") so Android doesn\'t pause Mavae.\n'
+              '• Full-screen alerts: turn it on so a call shows over the lock screen.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Later')),
+            if (r['full_screen'] == false)
+              TextButton(
+                  onPressed: () => _device.invokeMethod('run', {'action': 'calls_settings', 'which': 'full_screen'}),
+                  child: const Text('Full-screen alerts')),
+            if (r['battery_ok'] != true)
+              FilledButton(
+                  onPressed: () => _device.invokeMethod('run', {'action': 'calls_settings', 'which': 'battery'}),
+                  child: const Text('Battery')),
+          ],
+        ),
+      );
+    } catch (_) {}
   }
 
   // The page asked the phone to do something: {id, action, ...}
@@ -245,12 +564,26 @@ class _MavaePageState extends State<MavaePage> {
     } catch (_) {
       return;
     }
+    if ('${req['action']}'.startsWith('ble_')) {          // Bluetooth for the treadmill / heart-rate strap
+      Map<String, dynamic> r;
+      try {
+        r = await Ble.step(this, req);
+      } catch (e) {
+        r = {'ok': false, 'message': '$e'};
+      }
+      await _web?.runJavaScript('window.__mavaeBle && window.__mavaeBle.reply(${jsonEncode(req['id'])}, ${jsonEncode(r)})');
+      return;
+    }
+    if (req['action'] == 'incoming_call') {
+      widget.onIncomingCall();
+      return;
+    }
     if (req['action'] == 'health_link') {
       // Home Hub's connect page made a sync code for whoever is signed in here.
       final ok = await saveConnection('${req['server'] ?? ''}', '${req['code'] ?? ''}');
       if (ok) {
         await widget.onHealthLinked();
-        await _web?.loadRequest(Uri.parse('${_hub.isEmpty ? await hubAddress() : _hub}/mavae/app'));
+        await load('${_hub.isEmpty ? await hubAddress() : _hub}${widget.path}');
       } else {
         await addLog('⚠️ Home Hub sent an incomplete sync code.');
       }
