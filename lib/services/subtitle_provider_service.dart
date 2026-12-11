@@ -281,6 +281,25 @@ class SubtitleProviderService {
     }
   }
 
+  /// Writes subtitle text to a temporary file (for players that load files).
+  Future<String> saveTextToTemp(String text, {String baseName = 'subtitle'}) async {
+    final tempDir = await getTemporaryDirectory();
+    final safeBase = baseName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]+'), '_').trim();
+    final ext = text.contains('[Events]')
+        ? '.ass'
+        : text.trimLeft().startsWith('WEBVTT')
+        ? '.vtt'
+        : '.srt';
+    final file = File(
+      p.join(
+        tempDir.path,
+        'subtitle_${DateTime.now().microsecondsSinceEpoch}_${safeBase.isEmpty ? 'track' : safeBase}$ext',
+      ),
+    );
+    await file.writeAsString(text, flush: true);
+    return file.path;
+  }
+
   Future<String> downloadSubtitleToTemp(
     SubtitleSearchResult item, {
     String? baseName,

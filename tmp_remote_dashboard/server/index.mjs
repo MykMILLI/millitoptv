@@ -18,7 +18,8 @@ import { registerWebAppRoutes } from './web-app-routes.mjs';
 import { registerUpdateRoutes } from './update-routes.mjs';
 import { registerMessageRoutes } from './message-routes.mjs';
 import { registerDeviceRoutes } from './device-routes.mjs';
-import { registerLiveTvRoutes } from './live-tv-routes.mjs';
+import { authenticateDevice, registerLiveTvRoutes } from './live-tv-routes.mjs';
+import { registerSubtitleRoutes } from './subtitle-routes.mjs';
 import { registerMediaLibraryRoutes } from './media-library-routes.mjs';
 import { registerListeningSessionRoutes } from './listening-session-routes.mjs';
 import { registerSoundRoutes } from './sound-routes.mjs';
@@ -477,6 +478,17 @@ registerLiveTvRoutes(
     standardHeaders: 'draft-8',
     legacyHeaders: false
   })
+);
+registerSubtitleRoutes(
+  app,
+  pool,
+  rateLimit({
+    windowMs: 60000,
+    limit: 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false
+  }),
+  { authenticateDevice }
 );
 registerMediaLibraryRoutes(
   app,

@@ -97,6 +97,8 @@ class DeviceConnection {
       '/api/device/live-tv/history',
       '/api/device/live-tv/dvr',
       '/api/device/live-tv/config',
+      '/api/device/subtitles/search',
+      '/api/device/subtitles/download',
       '/api/device/live-tv/providers',
       '/api/device/live-tv/playback',
       '/api/device/live-tv/queue',

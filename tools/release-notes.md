@@ -27,3 +27,4 @@ Crash reports: when the app was killed or crashed last time (including native cr
 Watch history now follows you between devices: the episode you are on and your position sync within seconds, and an older device can no longer overwrite newer progress.
 The theme you pick now sticks: the most recent choice always wins on every device.
 YouTube: Home no longer fails when a public Piped server is down (it tries other servers automatically), Subscriptions are grouped by creator with the newest first, channel pages have a Subscribe button and Latest/Popular sorting, and Home shows a Continue watching row.
+Subtitles: videos with no subtitles of their own now get one found automatically (OpenSubtitles or SubDL), there is a "Find subtitles online" option in the subtitle menu, and Import subtitle file now works in the web app. Add a free OpenSubtitles or SubDL API key once under Provider accounts.
