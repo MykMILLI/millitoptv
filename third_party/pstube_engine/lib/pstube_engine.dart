@@ -21,6 +21,10 @@ class TubeVideo {
   final int views, seconds;
   final bool live;
   final String published;
+
+  /// Upload time in milliseconds since the epoch, or 0 when unknown. Lets
+  /// lists be ordered newest first without parsing "3 days ago" text.
+  final int uploadedMs;
   const TubeVideo({
     required this.id,
     required this.title,
@@ -33,6 +37,7 @@ class TubeVideo {
     this.seconds = 0,
     this.live = false,
     this.published = '',
+    this.uploadedMs = 0,
   });
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -46,6 +51,7 @@ class TubeVideo {
     'seconds': seconds,
     'live': live,
     'published': published,
+    if (uploadedMs > 0) 'uploadedMs': uploadedMs,
   };
   factory TubeVideo.fromJson(Map<String, dynamic> value) => TubeVideo(
     id: value['id'] as String,
@@ -59,6 +65,7 @@ class TubeVideo {
     seconds: (value['seconds'] as num? ?? 0).toInt(),
     live: value['live'] == true,
     published: value['published'] as String? ?? '',
+    uploadedMs: (value['uploadedMs'] as num? ?? 0).toInt(),
   );
 }
 
@@ -142,15 +149,64 @@ class PsTubeEngine implements TubeEngine {
     webUrl(pipedUrl);
   }
 
-  Future<Object?> _piped(
-    String route, [
-    Map<String, String> query = const {},
-  ]) async {
+  /// Public Piped API servers tried, in order, after the one chosen in
+  /// settings. Public servers go down often, so one outage must not break
+  /// YouTube.
+  static const defaultFallbackServers = <String>[
+    'https://pipedapi.kavin.rocks',
+    'https://pipedapi.leptons.xyz',
+    'https://pipedapi.nosebs.ru',
+    'https://piped-api.privacy.com.de',
+    'https://pipedapi.adminforge.de',
+    'https://api.piped.yt',
+    'https://pipedapi.drgns.space',
+    'https://pipedapi.owo.si',
+    'https://pipedapi.ducks.party',
+    'https://piped-api.codespace.cz',
+    'https://pipedapi.reallyaweso.me',
+    'https://pipedapi.darkness.services',
+    'https://pipedapi.orangenet.cc',
+    'https://api.piped.private.coffee',
+  ];
+
+  /// Servers that failed recently and when to try them again.
+  final _cooldown = <String, DateTime>{};
+  static const _cooldownFor = Duration(minutes: 5);
+
+  /// The server that last answered, tried first on the next request.
+  String? _lastGood;
+
+  /// Optional replacement for [defaultFallbackServers] (tests, settings).
+  List<String>? fallbackServers;
+
+  String _base(String value) => webUrl(value).replaceFirst(RegExp(r'/+$'), '');
+
+  /// The servers to try for one request: the last one that worked, the one
+  /// chosen in settings, then the built-in list, skipping ones in cooldown
+  /// (unless every server is cooling down).
+  List<String> _servers() {
+    final ordered = <String>{
+      if (_lastGood != null) _lastGood!,
+      _base(pipedUrl),
+      ...(fallbackServers ?? defaultFallbackServers).map(_base),
+    }.toList();
+    final now = DateTime.now();
+    final ready = ordered
+        .where((server) => (_cooldown[server]?.isBefore(now) ?? true))
+        .toList();
+    return ready.isEmpty ? ordered : ready;
+  }
+
+  Future<Object?> _pipedFrom(
+    String server,
+    String route,
+    Map<String, String> query,
+  ) async {
     final uri = Uri.parse(
-      '${webUrl(pipedUrl).replaceFirst(RegExp(r'/+$'), '')}/$route',
+      '$server/$route',
     ).replace(queryParameters: query.isEmpty ? null : query);
-    if (_fetch != null) return _fetch(uri);
-    final response = await _http.get(uri).timeout(const Duration(seconds: 15));
+    if (_fetch != null) return _fetch(uri).timeout(const Duration(seconds: 15));
+    final response = await _http.get(uri).timeout(const Duration(seconds: 8));
     if (response.statusCode != 200) {
       throw http.ClientException('Piped HTTP ${response.statusCode}', uri);
     }
@@ -158,6 +214,41 @@ class PsTubeEngine implements TubeEngine {
       throw const FormatException('Piped response exceeds 8 MB.');
     }
     return jsonDecode(utf8.decode(response.bodyBytes));
+  }
+
+  Future<Object?> _piped(
+    String route, [
+    Map<String, String> query = const {},
+  ]) async {
+    final errors = <String>[];
+    var tried = 0;
+    for (final server in _servers()) {
+      if (tried >= 4) break;
+      tried++;
+      try {
+        final data = await _pipedFrom(server, route, query);
+        if (_lastGood != server) {
+          onFallback?.call('Piped: using $server');
+        }
+        _lastGood = server;
+        _cooldown.remove(server);
+        return data;
+      } catch (error) {
+        // A 4xx means the request itself is wrong (not found, bad id): the
+        // other servers would say the same, so don't hammer them.
+        final text = '$error';
+        if (RegExp(r'Piped HTTP 4(?!29)\d\d').hasMatch(text)) {
+          rethrow;
+        }
+        _cooldown[server] = DateTime.now().add(_cooldownFor);
+        if (_lastGood == server) _lastGood = null;
+        errors.add('$server: $text');
+      }
+    }
+    throw http.ClientException(
+      'No Piped server answered (${errors.join('; ')})',
+      Uri(path: route),
+    );
   }
 
   Future<T> _fallback<T>(
@@ -192,6 +283,7 @@ class PsTubeEngine implements TubeEngine {
       video.description.length.clamp(0, 2000),
     ),
     published: video.uploadDate?.toIso8601String() ?? '',
+    uploadedMs: video.uploadDate?.millisecondsSinceEpoch ?? 0,
     live: video.isLive,
   );
 
@@ -211,6 +303,7 @@ class PsTubeEngine implements TubeEngine {
     views: (item['views'] as num? ?? 0).toInt(),
     live: item['isLive'] == true,
     published: item['uploadedDate'] as String? ?? '',
+    uploadedMs: (item['uploaded'] as num? ?? 0).toInt().clamp(0, 1 << 62),
   );
 
   TubePage _page(
@@ -276,8 +369,28 @@ class PsTubeEngine implements TubeEngine {
   }
 
   @override
-  Future<TubePage> trending() async =>
-      _page(await _piped('trending', {'region': 'US'}), 'trending', const {});
+  Future<TubePage> trending() async {
+    // Piped has the real trending list, so it goes first. When every Piped
+    // server is down, a plain YouTube search keeps Home from being empty.
+    try {
+      return _page(
+        await _piped('trending', {'region': 'US'}),
+        'trending',
+        const {},
+      );
+    } catch (e) {
+      onFallback?.call('Trending: Piped unavailable; using YouTube search. $e');
+      try {
+        return await _searchPage(
+          await youtube.search.search('trending now'),
+        ).timeout(const Duration(seconds: 20));
+      } catch (secondary) {
+        throw StateError(
+          'Trending failed. Piped: $e. YouTubeExplode: $secondary',
+        );
+      }
+    }
+  }
 
   @override
   Future<TubePage> channel(String id) => _fallback(

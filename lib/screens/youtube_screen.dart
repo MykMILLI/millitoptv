@@ -74,6 +74,11 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   List<TubeVideo> videos = [];
   TubePage? page;
   String section = 'Home', category = 'All', error = '', status = '';
+
+  /// Subscriptions: 'By creator' (a shelf per channel) or 'Newest first'.
+  /// Channel pages: 'Latest' or 'Popular'.
+  String subscriptionView = 'By creator', channelSort = 'Latest';
+  List<_CreatorGroup> creatorGroups = [];
   bool loading = true, more = false, sidebar = true;
   int generation = 0, playbackGeneration = 0;
   Future<void> writes = Future.value();
@@ -243,7 +248,10 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
       error = '';
       page = null;
       videos = [];
+      creatorGroups = [];
     });
+    var loadedGroups = <_CreatorGroup>[];
+    var subscriptionNote = '';
     try {
       TubePage result;
       switch (targetSection) {
@@ -265,19 +273,53 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
           }
           if (!mounted || request != generation) return;
           final channels = library.list('subscriptions');
-          final results = <TubePage>[];
+          var failed = 0;
           for (var index = 0; index < channels.length; index += 4) {
-            results.addAll(
-              await Future.wait(
-                channels
-                    .skip(index)
-                    .take(4)
-                    .map((channel) => engine.channel(channel.channelId)),
-              ),
+            final batch = channels.skip(index).take(4).toList();
+            // One channel failing must not hide the others.
+            final pages = await Future.wait(
+              batch.map((channel) async {
+                try {
+                  return await engine.channel(channel.channelId);
+                } catch (e) {
+                  debugPrint('Channel ${channel.channelId} failed: $e');
+                  return null;
+                }
+              }),
             );
+            for (var i = 0; i < batch.length; i++) {
+              final channelPage = pages[i];
+              if (channelPage == null) {
+                failed++;
+                continue;
+              }
+              final items = _newestFirst(channelPage.videos);
+              if (items.isNotEmpty) {
+                loadedGroups.add(_CreatorGroup(batch[i], items));
+              }
+            }
             if (!mounted || request != generation) return;
           }
-          result = TubePage(results.expand((value) => value.videos).toList());
+          if (channels.isNotEmpty && loadedGroups.isEmpty && failed > 0) {
+            throw StateError(
+              'Could not reach any of your ${channels.length} subscribed channels.',
+            );
+          }
+          if (failed > 0) {
+            subscriptionNote =
+                '$failed of ${channels.length} channels could not be loaded. Pull Retry to try again.';
+          }
+          // Creators with the newest upload first; videos newest first inside.
+          final order = {
+            for (var i = 0; i < loadedGroups.length; i++) loadedGroups[i]: i,
+          };
+          loadedGroups.sort((a, b) {
+            final byDate = b.latest.compareTo(a.latest);
+            return byDate != 0 ? byDate : order[a]!.compareTo(order[b]!);
+          });
+          result = TubePage(
+            _newestFirst(loadedGroups.expand((group) => group.videos).toList()),
+          );
         case 'Search':
           result = await engine.search(search.text.trim());
         case 'Shorts':
@@ -320,6 +362,8 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
       setState(() {
         page = result;
         videos = filtered.where((video) => ids.add(video.id)).toList();
+        creatorGroups = loadedGroups;
+        if (targetSection == 'Subscriptions') status = subscriptionNote;
         loading = false;
       });
     } catch (e) {
@@ -331,6 +375,58 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         });
       }
     }
+  }
+
+  /// Newest upload first. Lists with no upload times keep their order.
+  List<TubeVideo> _newestFirst(List<TubeVideo> list) {
+    if (!list.any((video) => video.uploadedMs > 0)) return list;
+    final indexed = list.asMap().entries.toList()
+      ..sort((a, b) {
+        final byDate = b.value.uploadedMs.compareTo(a.value.uploadedMs);
+        return byDate != 0 ? byDate : a.key.compareTo(b.key);
+      });
+    return indexed.map((entry) => entry.value).toList();
+  }
+
+  /// "3 days ago" from the upload time, else whatever the server gave.
+  String _ago(TubeVideo video) {
+    if (video.uploadedMs <= 0) {
+      return video.published.isEmpty ? '' : video.published.split('T').first;
+    }
+    final age = DateTime.now().difference(
+      DateTime.fromMillisecondsSinceEpoch(video.uploadedMs),
+    );
+    String unit(int n, String word) => '$n $word${n == 1 ? '' : 's'} ago';
+    if (age.inDays >= 365) return unit(age.inDays ~/ 365, 'year');
+    if (age.inDays >= 30) return unit(age.inDays ~/ 30, 'month');
+    if (age.inDays >= 7) return unit(age.inDays ~/ 7, 'week');
+    if (age.inDays >= 1) return unit(age.inDays, 'day');
+    if (age.inHours >= 1) return unit(age.inHours, 'hour');
+    return 'Just now';
+  }
+
+  /// Videos shown in the grid; channel pages can be ordered by popularity.
+  List<TubeVideo> get _shown =>
+      section.startsWith('Channel:') && channelSort == 'Popular'
+      ? ([...videos]..sort((a, b) => b.views.compareTo(a.views)))
+      : videos;
+
+  /// Started but not finished videos, for the Home shelf.
+  List<TubeVideo> get _continueWatching {
+    final onPage = videos.map((video) => video.id).toSet();
+    final out = <TubeVideo>[];
+    for (final video in library.watched) {
+      final record = library.history[video.id];
+      if (record is! Map || onPage.contains(video.id)) continue;
+      final position = (record['positionMs'] as num?)?.toInt() ?? 0;
+      final total = (record['durationMs'] as num?)?.toInt() ?? 0;
+      if (position < 10000 || (total > 0 && position >= total * 0.95)) {
+        continue;
+      }
+      out.add(video);
+      if (out.length >= 12) break;
+    }
+    return out;
   }
 
   Future<void> _more() async {
@@ -843,7 +939,7 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         content: const Text(
           'Powered by the GPLv3 PsTube engine (YouTubeExplode + Piped). '
           'Subscriptions, favorites, history and playlists belong to this MILLITOPTV profile and sync to every device paired with your account. They are not read from your Google account. '
-          'Piped receives public search/video requests when used. Public server availability varies. '
+          'Piped receives public search/video requests when used. Public servers go down often, so others are tried automatically. '
           'Uploads, purchases and posting comments require the official YouTube app.',
         ),
         actions: [
@@ -1165,7 +1261,13 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _avatar(video.avatar, video.author),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: video.channelId.isEmpty
+                  ? null
+                  : () => _select('Channel:${video.channelId}'),
+              child: _avatar(video.avatar, video.author),
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -1181,17 +1283,23 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    video.author,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: context.millitopTheme.mutedColor,
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: video.channelId.isEmpty
+                        ? null
+                        : () => _select('Channel:${video.channelId}'),
+                    child: Text(
+                      video.author,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.millitopTheme.mutedColor,
+                      ),
                     ),
                   ),
                   Text(
-                    '${_views(video.views)} views${video.published.isEmpty ? '' : ' · ${video.published.split('T').first}'}',
+                    '${_views(video.views)} views${_ago(video).isEmpty ? '' : ' · ${_ago(video)}'}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1427,6 +1535,119 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
     );
   }
 
+  /// One creator's shelf on the Subscriptions page: who it is, then their
+  /// newest videos. Tapping the header opens the whole channel.
+  Widget _creatorSection(
+    _CreatorGroup group,
+    int columns,
+    double cardWidth,
+    double cardHeight,
+  ) => Padding(
+    padding: const EdgeInsets.only(bottom: 28),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: group.channel.channelId.isEmpty
+              ? null
+              : () => _select('Channel:${group.channel.channelId}'),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                _avatar(group.avatar, group.channel.author, size: 36),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    group.channel.author,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Text(
+                  'View channel',
+                  style: TextStyle(color: context.millitopTheme.mutedColor),
+                ),
+                const Icon(Icons.chevron_right),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 18,
+          runSpacing: 22,
+          children: [
+            for (final video in group.videos.take(columns))
+              SizedBox(
+                width: cardWidth,
+                height: cardHeight,
+                child: _videoCard(video),
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  /// Channel page header: picture, name and a Subscribe button.
+  Widget _channelHeader() {
+    final id = section.substring(8);
+    final known = library
+        .list('subscriptions')
+        .where((channel) => channel.channelId == id)
+        .toList();
+    final info = known.isNotEmpty
+        ? known.first
+        : (videos.isNotEmpty ? videos.first : null);
+    if (info == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Row(
+        children: [
+          _avatar(
+            info.avatar.isNotEmpty
+                ? info.avatar
+                : (videos.isNotEmpty ? videos.first.avatar : ''),
+            info.author,
+            size: 56,
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  info.author,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  '${videos.length} videos',
+                  style: TextStyle(color: context.millitopTheme.mutedColor),
+                ),
+              ],
+            ),
+          ),
+          FilledButton.tonal(
+            onPressed: () =>
+                unawaited(_action(() => _toggle('subscriptions', info))),
+            child: Text(known.isNotEmpty ? 'Subscribed' : 'Subscribe'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _content() => LayoutBuilder(
     builder: (context, constraints) {
       final columns = constraints.maxWidth >= 1250
@@ -1490,17 +1711,42 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (section != 'Home')
+                  if (section.startsWith('Channel:'))
+                    _channelHeader()
+                  else if (section != 'Home')
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
                       child: Text(
-                        section.startsWith('Channel:')
-                            ? 'Channel videos'
-                            : section,
+                        section,
                         style: const TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w600,
                         ),
+                      ),
+                    ),
+                  if (section == 'Subscriptions' || section.startsWith('Channel:'))
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final value in section == 'Subscriptions'
+                              ? const ['By creator', 'Newest first']
+                              : const ['Latest', 'Popular'])
+                            ChoiceChip(
+                              label: Text(value),
+                              selected: section == 'Subscriptions'
+                                  ? subscriptionView == value
+                                  : channelSort == value,
+                              onSelected: (_) => setState(() {
+                                if (section == 'Subscriptions') {
+                                  subscriptionView = value;
+                                } else {
+                                  channelSort = value;
+                                }
+                              }),
+                            ),
+                        ],
                       ),
                     ),
                   if (error.isNotEmpty)
@@ -1538,21 +1784,74 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
               ),
             ),
           ),
-          SliverPadding(
-            padding: const EdgeInsets.all(20),
-            sliver: SliverGrid(
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns,
-                crossAxisSpacing: 18,
-                mainAxisSpacing: 22,
-                mainAxisExtent: cardHeight,
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (context, index) => _videoCard(videos[index]),
-                childCount: videos.length,
+          if (section == 'Home' &&
+              category == 'All' &&
+              !loading &&
+              _continueWatching.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Continue watching',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: cardHeight,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          for (final video in _continueWatching)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 18),
+                              child: SizedBox(
+                                width: cardWidth,
+                                child: _videoCard(video),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
+          if (section == 'Subscriptions' &&
+              subscriptionView == 'By creator' &&
+              creatorGroups.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.all(20),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) => _creatorSection(
+                    creatorGroups[index],
+                    columns,
+                    cardWidth,
+                    cardHeight,
+                  ),
+                  childCount: creatorGroups.length,
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.all(20),
+              sliver: SliverGrid(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  crossAxisSpacing: 18,
+                  mainAxisSpacing: 22,
+                  mainAxisExtent: cardHeight,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) => _videoCard(_shown[index]),
+                  childCount: _shown.length,
+                ),
+              ),
+            ),
           if (page?.next != null)
             SliverToBoxAdapter(
               child: Center(
@@ -1769,6 +2068,20 @@ class _CommentsListState extends State<_CommentsList> {
         ),
     ],
   );
+}
+
+/// One subscribed creator and their recent videos, newest first.
+class _CreatorGroup {
+  final TubeVideo channel;
+  final List<TubeVideo> videos;
+  _CreatorGroup(this.channel, this.videos);
+
+  String get avatar => channel.avatar.isNotEmpty
+      ? channel.avatar
+      : (videos.isNotEmpty ? videos.first.avatar : '');
+
+  /// Upload time of the newest video (0 when unknown), for ordering creators.
+  int get latest => videos.fold(0, (a, v) => v.uploadedMs > a ? v.uploadedMs : a);
 }
 
 /// Browsers block cross-origin Piped requests, so on web they go through the
