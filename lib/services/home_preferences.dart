@@ -26,12 +26,22 @@ class LiveTvRecentChannel {
   final String channelId;
   final String channelName;
   final DateTime watchedAtUtc;
+
+  /// The address the channel last played from, so Home can start it at once
+  /// instead of waiting for the whole channel list to load. Optional: older
+  /// entries do not have it.
+  final String? streamUrl;
+  final String? logo;
+  final String? group;
   const LiveTvRecentChannel({
     required this.sourceId,
     required this.sourceName,
     required this.channelId,
     required this.channelName,
     required this.watchedAtUtc,
+    this.streamUrl,
+    this.logo,
+    this.group,
   });
 
   Map<String, dynamic> toJson() => {
@@ -40,6 +50,9 @@ class LiveTvRecentChannel {
     'channelId': channelId,
     'channelName': channelName,
     'watchedAtUtc': watchedAtUtc.toIso8601String(),
+    if (streamUrl != null && streamUrl!.isNotEmpty) 'streamUrl': streamUrl,
+    if (logo != null && logo!.isNotEmpty) 'logo': logo,
+    if (group != null && group!.isNotEmpty) 'group': group,
   };
 
   static LiveTvRecentChannel fromJson(Map<String, dynamic> json) {
@@ -60,7 +73,15 @@ class LiveTvRecentChannel {
       channelId: channelId,
       channelName: channelName,
       watchedAtUtc: watchedAt,
+      streamUrl: _optional(json['streamUrl']),
+      logo: _optional(json['logo']),
+      group: _optional(json['group']),
     );
+  }
+
+  static String? _optional(Object? value) {
+    final text = value?.toString().trim() ?? '';
+    return text.isEmpty ? null : text;
   }
 }
 
