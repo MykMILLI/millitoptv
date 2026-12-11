@@ -97,8 +97,28 @@ void main() {
       await memory.saveProgress('u',
           positionMs: 500, durationMs: 1000, complete: true);
       await memory.setWatched('u', false);
+      expect(await memory.loadProgress('u'), isEmpty);
       final exported = await memory.exportProgress(['u']);
-      expect((exported[SyncMerge.urlKey('u')] as Map)['complete'], false);
+      final record = exported[SyncMerge.urlKey('u')] as Map;
+      expect(record['complete'], false);
+      expect(record['cleared'], true);
+    });
+
+    test('a newer unwatched reset from another device clears progress', () async {
+      final memory = VideoPlaybackMemory();
+      await memory.saveProgress('u',
+          positionMs: 500, durationMs: 1000, complete: true);
+      final reset = {
+        SyncMerge.urlKey('u'): {
+          'positionMs': 0,
+          'durationMs': 0,
+          'complete': false,
+          'cleared': true,
+          'updatedAtUtc': '2999-01-01T00:00:00Z',
+        },
+      };
+      expect(await memory.importProgress(['u'], reset), 1);
+      expect(await memory.loadProgress('u'), isEmpty);
     });
   });
 

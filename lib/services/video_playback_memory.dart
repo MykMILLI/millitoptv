@@ -7,6 +7,7 @@ import 'sync_merge.dart';
 
 class VideoPlaybackMemory {
   static const _progressPrefix = 'video.progress.v1.';
+  static const _clearedPrefix = 'video.progress.cleared.v1.';
   static const _prefsPrefix = 'video.prefs.v1.';
   static const _bookmarksPrefix = 'video.bookmarks.v1.';
   static const _handoffPrefix = 'video.handoff.v1.';
@@ -21,6 +22,16 @@ class VideoPlaybackMemory {
     return encoded.length > 120 ? 'h${SyncMerge.urlKey(streamUrl)}' : encoded;
   }
 
+  /// When this device last saw a change for [url]: its saved progress or
+  /// the moment it was marked unwatched, whichever is later.
+  Future<String?> _localStamp(String url) async {
+    final prefs = await SharedPreferences.getInstance();
+    final record = (await loadProgress(url))['updatedAtUtc']?.toString();
+    final cleared = prefs.getString('$_clearedPrefix${_safeKey(url)}');
+    if (record == null) return cleared;
+    return SyncMerge.isNewer(cleared, record) ? cleared : record;
+  }
+
   /// Saved progress for each of [urls], keyed by [SyncMerge.urlKey] (the full
   /// URL never leaves the device), for syncing to the other devices.
   Future<Map<String, dynamic>> exportProgress(Iterable<String> urls) async {
@@ -30,8 +41,19 @@ class VideoPlaybackMemory {
         continue;
       }
       final record = await loadProgress(url);
-      if (record.isNotEmpty && record['updatedAtUtc'] != null) {
+      final stamp = await _localStamp(url);
+      if (record.isNotEmpty && record['updatedAtUtc'] == stamp) {
         out[SyncMerge.urlKey(url)] = record;
+      } else if (stamp != null) {
+        // Marked unwatched here: tell the other devices so older progress
+        // they still hold doesn't come back.
+        out[SyncMerge.urlKey(url)] = {
+          'positionMs': 0,
+          'durationMs': 0,
+          'complete': false,
+          'cleared': true,
+          'updatedAtUtc': stamp,
+        };
       }
     }
     return out;
@@ -50,8 +72,16 @@ class VideoPlaybackMemory {
       if (url.trim().isEmpty || incoming is! Map) {
         continue;
       }
-      final local = await loadProgress(url);
-      if (!SyncMerge.isNewer(incoming['updatedAtUtc'], local['updatedAtUtc'])) {
+      if (!SyncMerge.isNewer(incoming['updatedAtUtc'], await _localStamp(url))) {
+        continue;
+      }
+      if (incoming['cleared'] == true) {
+        await prefs.remove('$_progressPrefix${_safeKey(url)}');
+        await prefs.setString(
+          '$_clearedPrefix${_safeKey(url)}',
+          incoming['updatedAtUtc'].toString(),
+        );
+        applied++;
         continue;
       }
       final payload = {
@@ -108,13 +138,13 @@ class VideoPlaybackMemory {
   /// Watched keeps any known length and counts as finished; unwatched clears it.
   Future<void> setWatched(String streamUrl, bool watched) async {
     if (!watched) {
-      // A fresh "nothing watched" record instead of deleting the key, so the
-      // reset wins over older progress still held by other devices.
-      await saveProgress(
-        streamUrl,
-        positionMs: 0,
-        durationMs: 0,
-        complete: false,
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('$_progressPrefix${_safeKey(streamUrl)}');
+      // Remember when it was cleared so the reset wins over older progress
+      // still held by other devices.
+      await prefs.setString(
+        '$_clearedPrefix${_safeKey(streamUrl)}',
+        DateTime.now().toUtc().toIso8601String(),
       );
       return;
     }
