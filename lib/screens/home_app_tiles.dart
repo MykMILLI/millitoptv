@@ -3,6 +3,7 @@ import '../services/android_tv_platform.dart';
 import '../widgets/tv_home_destination_grid.dart';
 import 'dart:math' as math;
 import '../services/continue_watching.dart';
+import '../services/series_episode_cache.dart';
 import '../services/home_preferences.dart';
 import 'package:flutter/material.dart';
 import '../services/device_connection.dart';
@@ -459,6 +460,10 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           profileId: widget.profileId,
           initialSourceId: recent.sourceId,
           initialChannelId: recent.channelId,
+          quickStart: recent,
+          // The channel is already playing; if it has since left the list,
+          // keep it playing rather than showing an error.
+          initialChannelOptional: recent.streamUrl != null,
         ),
       ),
     );
@@ -485,7 +490,45 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     await _load();
   }
 
-  Future<void> _openRecentMedia(LiveTvRecentMedia item) async {
+  /// One tap: play the movie or episode at the saved position. The library
+  /// screen (catalog load, detail page, Resume) is only the fallback for
+  /// entries that cannot start directly, such as a series opened for the
+  /// first time since this was added.
+  Future<void> _openRecentMedia(ContinueItem entry) async {
+    final item = entry.recent;
+    ContinuePlayback? plan;
+    try {
+      plan = await ContinuePlanner.plan(
+        entry,
+        (sourceId, mediaId) =>
+            SeriesEpisodeCache.load(widget.profileId, sourceId, mediaId),
+      );
+    } catch (_) {
+      plan = null;
+    }
+    if (!mounted) {
+      return;
+    }
+    final direct = plan;
+    if (direct != null) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => ContinuePlayerScreen(
+            profileId: widget.profileId,
+            title: direct.title,
+            subtitle: direct.subtitle,
+            streamUrl: direct.streamUrl,
+            posterUrl: direct.posterUrl,
+            episodes: direct.episodes,
+            episodeIndex: direct.episodeIndex,
+          ),
+        ),
+      );
+      if (mounted) {
+        await _load();
+      }
+      return;
+    }
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => LiveTvMediaScreen(
@@ -1086,7 +1129,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           subtitle: item.detail.isNotEmpty
               ? item.detail
               : 'Pick up where you left off',
-          onPressed: () => unawaited(_openRecentMedia(item.recent)),
+          onPressed: () => unawaited(_openRecentMedia(item)),
         ),
       if (recentMusicAvailable && recentMusicTrack != null)
         HomeContinueCard(

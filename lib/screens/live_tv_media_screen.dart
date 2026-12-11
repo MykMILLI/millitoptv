@@ -38,6 +38,7 @@ import '../widgets/mixed_playlist_picker.dart';
 import '../services/device_connection.dart';
 import '../services/firefox_browser.dart';
 import '../services/continue_watching.dart';
+import '../services/series_episode_cache.dart';
 import '../services/home_preferences.dart';
 import '../services/profile_sync.dart';
 import '../services/jellyfin_client.dart';
@@ -369,6 +370,48 @@ class _CatalogLoadingModalState extends State<_CatalogLoadingModal> {
       ],
     );
   }
+}
+
+/// Extra addresses to try for a stream (local files and SMB shares need a
+/// platform-specific spelling on Windows).
+List<String> playbackUrlCandidates(String rawUrl) {
+  final candidates = <String>[];
+  final input = rawUrl.trim();
+  if (input.isEmpty) {
+    return candidates;
+  }
+  void addCandidate(String value) {
+    final normalized = value.trim();
+    if (normalized.isEmpty || candidates.contains(normalized)) {
+      return;
+    }
+    candidates.add(normalized);
+  }
+
+  addCandidate(input);
+  final parsed = Uri.tryParse(input);
+  if (parsed != null && parsed.scheme.toLowerCase() == 'file') {
+    final localPath = parsed.toFilePath(windows: Platform.isWindows);
+    addCandidate(localPath);
+    if (Platform.isWindows) {
+      addCandidate(Uri.file(localPath, windows: true).toString());
+    }
+  } else if (parsed != null &&
+      parsed.scheme.toLowerCase() == 'smb' &&
+      Platform.isWindows &&
+      parsed.host.trim().isNotEmpty) {
+    final sharePath = parsed.pathSegments
+        .where((item) => item.trim().isNotEmpty)
+        .map((item) => Uri.decodeComponent(item).trim())
+        .join(r'\');
+    if (sharePath.isNotEmpty) {
+      final uncPath = r'\\' + parsed.host + r'\' + sharePath;
+      addCandidate(uncPath);
+      addCandidate(Uri.file(uncPath, windows: true).toString());
+    }
+  }
+
+  return candidates;
 }
 
 class LiveTvMediaScreen extends StatefulWidget {
@@ -898,45 +941,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
 
   String _managedPathToStreamUrl(String value) => managedPathToStreamUrl(value);
 
-  List<String> _playbackUrlCandidates(String rawUrl) {
-    final candidates = <String>[];
-    final input = rawUrl.trim();
-    if (input.isEmpty) {
-      return candidates;
-    }
-    void addCandidate(String value) {
-      final normalized = value.trim();
-      if (normalized.isEmpty || candidates.contains(normalized)) {
-        return;
-      }
-      candidates.add(normalized);
-    }
-
-    addCandidate(input);
-    final parsed = Uri.tryParse(input);
-    if (parsed != null && parsed.scheme.toLowerCase() == 'file') {
-      final localPath = parsed.toFilePath(windows: Platform.isWindows);
-      addCandidate(localPath);
-      if (Platform.isWindows) {
-        addCandidate(Uri.file(localPath, windows: true).toString());
-      }
-    } else if (parsed != null &&
-        parsed.scheme.toLowerCase() == 'smb' &&
-        Platform.isWindows &&
-        parsed.host.trim().isNotEmpty) {
-      final sharePath = parsed.pathSegments
-          .where((item) => item.trim().isNotEmpty)
-          .map((item) => Uri.decodeComponent(item).trim())
-          .join(r'\');
-      if (sharePath.isNotEmpty) {
-        final uncPath = r'\\' + parsed.host + r'\' + sharePath;
-        addCandidate(uncPath);
-        addCandidate(Uri.file(uncPath, windows: true).toString());
-      }
-    }
-
-    return candidates;
-  }
+  List<String> _playbackUrlCandidates(String rawUrl) =>
+      playbackUrlCandidates(rawUrl);
 
   String _seriesSlug(String value) {
     final normalized = value.toLowerCase().trim();
@@ -4896,6 +4902,26 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           backdropUrl: item.backdropUrl,
           episodes: episodes,
         );
+    // Remember the episode list so Continue Watching can start the right
+    // episode later without loading any of this again.
+    unawaited(
+      SeriesEpisodeCache.save(
+        widget.profileId,
+        origin.sourceId,
+        item.id,
+        [
+          for (final entry in seriesDetails.episodes)
+            CachedEpisode(
+              id: entry.id,
+              title: entry.title,
+              streamUrl: entry.streamUrl,
+              season: entry.season,
+              episode: entry.episode,
+              posterUrl: entry.posterUrl,
+            ),
+        ],
+      ),
+    );
     final followed = _isFavorite(origin.sourceId, 'series', item.id);
     final recent = history
         .where(
@@ -7944,6 +7970,79 @@ class _CategoryPickerDialogState extends State<_CategoryPickerDialog> {
 
 /// Plays a cloud DVR recording from the paired Millitop server using the
 /// same player as on-demand media (seek, subtitles, resume, full screen).
+/// Plays a movie or episode straight from Continue Watching: no catalog
+/// load, no detail page, no Resume question. It starts at the saved position.
+/// For a series, [episodes] and [episodeIndex] let the player offer
+/// previous/next and roll on to the following episode.
+class ContinuePlayerScreen extends StatelessWidget {
+  final int profileId;
+  final String title;
+  final String? subtitle;
+  final String streamUrl;
+  final String? posterUrl;
+  final List<CachedEpisode> episodes;
+  final int episodeIndex;
+  const ContinuePlayerScreen({
+    super.key,
+    required this.profileId,
+    required this.title,
+    required this.streamUrl,
+    this.subtitle,
+    this.posterUrl,
+    this.episodes = const <CachedEpisode>[],
+    this.episodeIndex = 0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<PlaybackPerformanceSettings>(
+      future: HomePreferences()
+          .playbackPerformance(profileId)
+          .catchError((_) => const PlaybackPerformanceSettings()),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) {
+          return const Scaffold(
+            backgroundColor: Colors.black,
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        final isSeries = episodes.isNotEmpty;
+        final index = isSeries
+            ? episodeIndex.clamp(0, episodes.length - 1).toInt()
+            : 0;
+        final next = isSeries && index + 1 < episodes.length
+            ? episodes[index + 1]
+            : null;
+        return _MediaPlayerScreen(
+          profileKey: 'profile-$profileId',
+          title: title,
+          subtitle: subtitle,
+          streamUrl: streamUrl,
+          streamUrlCandidates: playbackUrlCandidates(streamUrl),
+          posterUrl: posterUrl,
+          playbackPerformance: snapshot.data!,
+          resumeWithoutPrompt: true,
+          seriesEpisodePlayback: isSeries,
+          seriesEpisodes: [
+            for (final entry in episodes)
+              _SeriesEpisodeEntry(
+                id: entry.id,
+                title: entry.title,
+                streamUrl: entry.streamUrl,
+                season: entry.season,
+                episode: entry.episode,
+                posterUrl: entry.posterUrl,
+              ),
+          ],
+          seriesEpisodeIndex: index,
+          nextEpisodeStreamUrl: next?.streamUrl,
+          nextEpisodeTitle: next?.label,
+        );
+      },
+    );
+  }
+}
+
 class DvrRecordingPlayerScreen extends StatelessWidget {
   final int profileId;
   final String title;
@@ -8113,6 +8212,10 @@ class _MediaPlayerScreen extends StatefulWidget {
   final bool Function(String streamUrl)? isFavoriteForStream;
   final Future<void> Function(String streamUrl)? onShowDetailsForStream;
 
+  /// Continue Watching starts here without the "Resume or restart?" question:
+  /// the person already chose by tapping the entry.
+  final bool resumeWithoutPrompt;
+
   /// Set for Jellyfin titles: supplies the real stream URL and reports
   /// progress back to the server. [jellyfinFor] builds one for the next
   /// episode when autoplay advances.
@@ -8146,6 +8249,7 @@ class _MediaPlayerScreen extends StatefulWidget {
     this.onToggleFavorite,
     this.isFavoriteForStream,
     this.onShowDetailsForStream,
+    this.resumeWithoutPrompt = false,
     this.adopted,
   });
 
@@ -9086,6 +9190,11 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       final remoteResume = jellyfin?.resumeMs ?? 0;
       if (remoteResume > 0) {
         resumePositionMs = remoteResume;
+      }
+      if (widget.resumeWithoutPrompt &&
+          _chosenStartMs == null &&
+          _needsResumeChoice()) {
+        _chosenStartMs = resumePositionMs;
       }
       final needsResumeChoice = _needsResumeChoice();
       if (needsResumeChoice && _chosenStartMs == null) {

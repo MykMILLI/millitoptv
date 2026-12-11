@@ -66,9 +66,14 @@ class LiveTvScreen extends StatefulWidget {
   // From the home screen's Game Day scoreboards: find this game's channel once
   // the channels load and offer the matches.
   final SportsGame? sportsGame;
+
+  /// Set when the channel is known from the last time it played: it starts
+  /// playing straight away while the full channel list loads behind it.
+  final LiveTvRecentChannel? quickStart;
   const LiveTvScreen({
     super.key,
     required this.profileId,
+    this.quickStart,
     this.initialSourceId,
     this.initialChannelId,
     this.openGuideOnStart = false,
@@ -1088,9 +1093,16 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     await _loadLocalRecent();
     await _loadUiState();
     await _loadSources(refreshProviders: false);
+    final quick = _quickStartChannel();
+    if (quick != null) {
+      // The channel was watched before, so its address is known: start it now
+      // and let the full channel list and guide load behind the picture.
+      unawaited(_quickOpen(quick));
+    }
     unawaited(_refreshDashboardData(remotePull, _sourcesSignature()));
     if (source != null) {
       await _loadChannels();
+      await _retryQuickStartWithFreshAddress();
       if (widget.openGuideOnStart && mounted && selected != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
@@ -1106,6 +1118,55 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
             'Add a Live TV source (M3U or Xtream API) to begin. Select Manage Sources.';
       });
     }
+  }
+
+  LiveTvChannel? _quickChannel;
+  bool _quickFailed = false;
+  bool _quickRetried = false;
+
+  /// The remembered channel as something playable, or null when the entry has
+  /// no saved address or its source was removed.
+  LiveTvChannel? _quickStartChannel() {
+    final recent = widget.quickStart;
+    if (recent == null || selected != null) {
+      return null;
+    }
+    final url = recent.streamUrl?.trim() ?? '';
+    if (url.isEmpty || !sources.any((item) => item.id == recent.sourceId)) {
+      return null;
+    }
+    final id = recent.channelId.trim();
+    return LiveTvChannel(
+      title: recent.channelName,
+      streamUrl: url,
+      group: recent.group,
+      logo: recent.logo,
+      tvgId: id.startsWith('tvg:') ? id.substring(4) : null,
+      sourceId: recent.sourceId,
+      sourceName: recent.sourceName,
+    );
+  }
+
+  Future<void> _quickOpen(LiveTvChannel channel) async {
+    _quickChannel = channel;
+    await _open(channel);
+    _quickFailed = error.startsWith('Could not open');
+    await _retryQuickStartWithFreshAddress();
+  }
+
+  /// Providers sometimes rotate a channel's address. If the remembered one
+  /// failed and the loaded list has a different one for the same channel, use it.
+  Future<void> _retryQuickStartWithFreshAddress() async {
+    final quick = _quickChannel;
+    if (quick == null || !_quickFailed || _quickRetried || !mounted) {
+      return;
+    }
+    final fresh = _channelByKey(_channelKey(quick));
+    if (fresh == null || fresh.streamUrl == quick.streamUrl) {
+      return;
+    }
+    _quickRetried = true;
+    await _open(fresh);
   }
 
   Future<void> _minimizeToPipAndGoHome() async {
@@ -2462,6 +2523,9 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           channelId: _channelToken(channel),
           channelName: channel.title,
           watchedAtUtc: DateTime.now().toUtc(),
+          streamUrl: channel.streamUrl,
+          logo: channel.logo,
+          group: channel.group,
         ),
       );
     } catch (_) {}
