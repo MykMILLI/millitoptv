@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -227,6 +228,56 @@ void main() {
       }
     },
   );
+
+  test('Piped requests fail over to the next server and remember it', () async {
+    final hosts = <String>[];
+    final engine = PsTubeEngine(
+      pipedUrl: 'https://down.example',
+      fetch: (uri) async {
+        hosts.add(uri.host);
+        if (uri.host != 'up.example') {
+          throw http.ClientException('Piped HTTP 502', uri);
+        }
+        return [
+          {'url': '/watch?v=abcdefghijk', 'title': 'Video', 'uploaded': 1700000000000},
+        ];
+      },
+    )..fallbackServers = ['https://also-down.example', 'https://up.example'];
+    try {
+      final page = await engine.trending();
+      expect(page.videos.single.id, 'abcdefghijk');
+      expect(page.videos.single.uploadedMs, 1700000000000);
+      expect(hosts, ['down.example', 'also-down.example', 'up.example']);
+      hosts.clear();
+      await engine.trending();
+      expect(hosts, ['up.example']);
+    } finally {
+      engine.close();
+    }
+  });
+
+  test('a 404 from Piped is not retried on other servers', () async {
+    final hosts = <String>[];
+    final engine = PsTubeEngine(
+      pipedUrl: 'https://one.example',
+      fetch: (uri) async {
+        hosts.add(uri.host);
+        throw http.ClientException('Piped HTTP 404', uri);
+      },
+    )..fallbackServers = ['https://two.example'];
+    try {
+      await expectLater(engine.comments('abcdefghijk'), throwsA(anything));
+      expect(hosts, ['one.example']);
+    } finally {
+      engine.close();
+    }
+  });
+
+  test('upload time survives the library round trip', () {
+    const video = TubeVideo(id: 'a', title: 't', author: 'x', uploadedMs: 5);
+    expect(TubeVideo.fromJson(video.toJson()).uploadedMs, 5);
+    expect(TubeVideo.fromJson(sample.toJson()).uploadedMs, 0);
+  });
 
   test(
     'profile libraries synchronize newest entries and deletion tombstones',
