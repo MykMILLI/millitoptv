@@ -3,7 +3,11 @@ import { createServer } from 'node:http';
 import test from 'node:test';
 import { deflateRawSync } from 'node:zlib';
 import express from 'express';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { extractFirstSubtitle, registerSubtitleRoutes, resolveKeys } from './subtitle-routes.mjs';
+import { SubtitleLibrary } from './subtitle-library.mjs';
 
 function zipOf(name, content, deflate) {
   const raw = Buffer.from(content);
@@ -31,14 +35,16 @@ function zipOf(name, content, deflate) {
   return Buffer.concat([local, nameBytes, data, central, nameBytes, end]);
 }
 
-async function start({ fetchImpl, env = {}, authed = true }) {
+async function start({ fetchImpl, env = {}, authed = true, library = null, hashProbe = null }) {
   const app = express();
   app.use(express.json());
   const pool = { connect: async () => ({ release() {} }) };
   registerSubtitleRoutes(app, pool, (_req, _res, next) => next(), {
     authenticateDevice: async () => (authed ? { id: 'd', household_id: 'h' } : null),
     fetchImpl,
-    env
+    env,
+    library,
+    hashProbe
   });
   app.use((error, _req, res, _next) => res.status(500).json({ error: String(error) }));
   const server = createServer(app);
@@ -142,4 +148,106 @@ test('OpenSubtitles download logs in, asks for the link, then fetches the file',
   assert.match(body.text, /Hello/);
   assert.equal(calls.length, 3);
   server.close();
+});
+
+const SRT = '1\n00:00:01,000 --> 00:00:02,000\nHello there, this is a subtitle line.\n';
+const jsonResponse = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+
+function fakeOpenSubtitles({ exactRows = [], titleRows = [] } = {}) {
+  const calls = { search: [], download: 0 };
+  const fetchImpl = async (input, init = {}) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith('/subtitles')) {
+      calls.search.push(url.searchParams.toString());
+      return jsonResponse({ data: url.searchParams.get('moviehash') ? exactRows : titleRows });
+    }
+    if (url.pathname.endsWith('/login')) return jsonResponse({ token: 't' });
+    if (url.pathname.endsWith('/download')) {
+      calls.download += 1;
+      return jsonResponse({ link: 'https://dl.example/file.srt' });
+    }
+    if (url.hostname === 'dl.example') return new Response(SRT);
+    throw new Error(`unexpected ${init.method ?? 'GET'} ${url}`);
+  };
+  return { fetchImpl, calls };
+}
+
+const row = (id, { exact = false, downloads = 10 } = {}) => ({
+  attributes: {
+    language: 'en', release: `Rel ${id}`, download_count: downloads, moviehash_match: exact,
+    files: [{ file_id: id }], feature_details: { title: 'The Body' }
+  }
+});
+
+const keysBody = { keys: { openSubtitlesApiKey: 'k', openSubtitlesUsername: 'u', openSubtitlesPassword: 'p' } };
+
+test('auto: an exact hash match is downloaded once, kept, and reused with no provider call', async (t) => {
+  const library = new SubtitleLibrary({ dir: await fs.mkdtemp(path.join(os.tmpdir(), 'autolib-')) });
+  const fake = fakeOpenSubtitles({ exactRows: [row(7, { exact: true })], titleRows: [row(8, { downloads: 999 })] });
+  const server = await start({ fetchImpl: fake.fetchImpl, library, hashProbe: async () => '00000000000abcde' });
+  t.after(() => server.close());
+  const body = { query: 'The Body', year: 2023, language: 'en', streamUrl: 'https://p.example/movie/a/b/1.mkv', ...keysBody };
+  const first = await server.post('/api/device/subtitles/auto', body);
+  assert.equal(first.status, 200);
+  assert.equal(first.body.found, true);
+  assert.equal(first.body.exact, true);
+  assert.equal(first.body.release, 'Rel 7');
+  assert.equal(fake.calls.download, 1);
+  const second = await server.post('/api/device/subtitles/auto', body);
+  assert.equal(second.body.source, 'library');
+  assert.equal(second.body.exact, true);
+  assert.equal(fake.calls.download, 1);
+  // Another device with no hash still finds it by title.
+  const third = await server.post('/api/device/subtitles/auto', { ...body, streamUrl: '' });
+  assert.equal(third.body.source, 'library');
+});
+
+test('auto: with no exact match it falls back to the best title match and flags it as a guess', async (t) => {
+  const library = new SubtitleLibrary({ dir: await fs.mkdtemp(path.join(os.tmpdir(), 'autolib-')) });
+  const fake = fakeOpenSubtitles({ exactRows: [], titleRows: [row(8, { downloads: 50 }), row(9, { downloads: 500 })] });
+  const server = await start({ fetchImpl: fake.fetchImpl, library, hashProbe: async () => '00000000000abcde' });
+  t.after(() => server.close());
+  const out = await server.post('/api/device/subtitles/auto', {
+    query: 'The Body', language: 'en', streamUrl: 'https://p.example/a.mkv', ...keysBody
+  });
+  assert.equal(out.body.found, true);
+  assert.equal(out.body.exact, false);
+  assert.equal(out.body.release, 'Rel 9');
+});
+
+test('auto: loose guesses stop at the reserve but exact matches still go through', async (t) => {
+  const library = new SubtitleLibrary({ dir: await fs.mkdtemp(path.join(os.tmpdir(), 'autolib-')), dailyBudget: 2, looseReserve: 1 });
+  library.recordDownload();
+  const fake = fakeOpenSubtitles({ exactRows: [], titleRows: [row(8)] });
+  const server = await start({ fetchImpl: fake.fetchImpl, library });
+  t.after(() => server.close());
+  const out = await server.post('/api/device/subtitles/auto', { query: 'Another Film', language: 'en', ...keysBody });
+  assert.equal(out.body.found, false);
+  assert.equal(out.body.reason, 'daily-limit');
+  assert.equal(fake.calls.download, 0);
+});
+
+test('auto: reports clearly when no provider is set up and when nothing matches', async (t) => {
+  const library = new SubtitleLibrary({ dir: await fs.mkdtemp(path.join(os.tmpdir(), 'autolib-')) });
+  const fake = fakeOpenSubtitles();
+  const server = await start({ fetchImpl: fake.fetchImpl, library });
+  t.after(() => server.close());
+  assert.equal((await server.post('/api/device/subtitles/auto', { query: 'X', language: 'en' })).body.reason, 'no-provider');
+  assert.equal((await server.post('/api/device/subtitles/auto', { query: 'X', language: 'en', ...keysBody })).body.reason, 'no-match');
+  assert.equal((await server.post('/api/device/subtitles/auto', { language: 'en' })).status, 400);
+});
+
+test('a subtitle the viewer picks by hand is saved for every device', async (t) => {
+  const library = new SubtitleLibrary({ dir: await fs.mkdtemp(path.join(os.tmpdir(), 'autolib-')) });
+  const fake = fakeOpenSubtitles();
+  const server = await start({ fetchImpl: fake.fetchImpl, library });
+  t.after(() => server.close());
+  const picked = await server.post('/api/device/subtitles/download', {
+    provider: 'opensubtitles', id: '12', ...keysBody,
+    context: { title: 'The Body', year: 2023, language: 'en', release: 'Rel 12' }
+  });
+  assert.equal(picked.status, 200);
+  const auto = await server.post('/api/device/subtitles/auto', { query: 'The Body', year: 2023, language: 'en' });
+  assert.equal(auto.body.found, true);
+  assert.equal(auto.body.source, 'library');
 });

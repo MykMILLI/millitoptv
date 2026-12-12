@@ -9,6 +9,7 @@
 // profile) or from the server environment (OPENSUBTITLES_API_KEY,
 // OPENSUBTITLES_USERNAME, OPENSUBTITLES_PASSWORD, SUBDL_API_KEY).
 import { inflateRawSync } from 'node:zlib';
+import { libraryKeys, pickBest } from './subtitle-library.mjs';
 
 const USER_AGENT = 'MillitopTV v2.1';
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024;
@@ -51,15 +52,20 @@ async function getJson(fetchImpl, url, headers) {
   return response.json();
 }
 
-export async function searchOpenSubtitles(fetchImpl, keys, { query, season, episode, language, year }) {
+export async function searchOpenSubtitles(fetchImpl, keys, { query, season, episode, language, year, hash }) {
   if (!keys.openSubtitlesApiKey) return [];
   const url = new URL('https://api.opensubtitles.com/api/v1/subtitles');
-  url.searchParams.set('query', query);
   url.searchParams.set('languages', language);
   url.searchParams.set('order_by', 'download_count');
-  if (season) url.searchParams.set('season_number', String(season));
-  if (episode) url.searchParams.set('episode_number', String(episode));
-  if (year && !season && !episode) url.searchParams.set('year', String(year));
+  if (hash) {
+    // A hash search asks "which subtitles were made for this exact file?".
+    url.searchParams.set('moviehash', hash);
+  } else {
+    url.searchParams.set('query', query);
+    if (season) url.searchParams.set('season_number', String(season));
+    if (episode) url.searchParams.set('episode_number', String(episode));
+    if (year && !season && !episode) url.searchParams.set('year', String(year));
+  }
   const data = await getJson(fetchImpl, url, { 'api-key': keys.openSubtitlesApiKey });
   const rows = Array.isArray(data?.data) ? data.data : [];
   const results = [];
@@ -76,10 +82,12 @@ export async function searchOpenSubtitles(fetchImpl, keys, { query, season, epis
       release: clean(attributes.release, 160),
       hearingImpaired: attributes.hearing_impaired === true,
       forced: attributes.foreign_parts_only === true,
+      machineTranslated: attributes.machine_translated === true || attributes.ai_translated === true,
+      exact: hash ? attributes.moviehash_match === true : false,
       downloads: Number(attributes.download_count) || 0
     });
   }
-  return results;
+  return hash ? results.filter((item) => item.exact) : results;
 }
 
 export async function searchSubdl(fetchImpl, keys, { query, season, episode, language, year }) {
@@ -214,7 +222,24 @@ export async function downloadSubdl(fetchImpl, id) {
   return decodeSubtitle(bytes);
 }
 
-export function registerSubtitleRoutes(app, pool, deviceLimit, { authenticateDevice, fetchImpl = fetch, env = process.env }) {
+function contextFields(source) {
+  const number = (value) => Math.max(0, Number.parseInt(value, 10) || 0);
+  const year = number(source?.year);
+  return {
+    title: clean(source?.query ?? source?.title, 200),
+    year: year >= 1900 && year <= 2100 ? year : 0,
+    season: number(source?.season),
+    episode: number(source?.episode)
+  };
+}
+
+export function registerSubtitleRoutes(app, pool, deviceLimit, {
+  authenticateDevice,
+  fetchImpl = fetch,
+  env = process.env,
+  library = null,
+  hashProbe = null
+}) {
   if (typeof deviceLimit !== 'function') throw new Error('Device rate limiter required.');
 
   async function authorized(req, res) {
@@ -286,9 +311,116 @@ export function registerSubtitleRoutes(app, pool, deviceLimit, { authenticateDev
       else if (provider === 'subdl') text = await downloadSubdl(fetchImpl, id);
       else return res.status(400).json({ error: 'Unknown subtitle provider.' });
       if (text.length > MAX_SUBTITLE_BYTES) throw new SubtitleError('Subtitle file is too large.');
+      if (library) {
+        // Keep what the viewer picked so every device reuses it; their choice
+        // replaces any earlier guess for this title.
+        const context = req.body?.context && typeof req.body.context === 'object' ? req.body.context : null;
+        if (context) {
+          const language = languageCode(context.language);
+          await library.put({
+            text,
+            keys: libraryKeys({ ...contextFields(context), language }),
+            source: 'viewer',
+            provider,
+            providerId: id,
+            chosen: true,
+            language,
+            release: clean(context.release, 160)
+          }).catch(() => {});
+        }
+        library.recordDownload();
+      }
       res.json({ text });
     } catch (error) {
       fail(res, next, error);
+    }
+  });
+
+  // One call that does what a media server does on its own: use the library
+  // if the subtitle is already there, otherwise find the one made for this
+  // exact file, keep it, and hand it back.
+  app.post('/api/device/subtitles/auto', deviceLimit, async (req, res, next) => {
+    try {
+      if (!(await authorized(req, res))) return;
+      const query = clean(req.body?.query, 200);
+      if (!query) return res.status(400).json({ error: 'A title is required.' });
+      if (!library) return res.json({ found: false, reason: 'library-off' });
+      const fields = contextFields(req.body);
+      const language = languageCode(req.body?.language);
+      const streamUrl = clean(req.body?.streamUrl, 2000);
+      let hash = null;
+      if (hashProbe && /^https?:\/\//i.test(streamUrl)) {
+        hash = await hashProbe(streamUrl).catch(() => null);
+      }
+      const keys = libraryKeys({ ...fields, title: query, language, hash });
+
+      const stored = await library.find({ hash: keys.hash, title: keys.title });
+      if (stored) {
+        return res.json({
+          found: true,
+          text: stored.text,
+          source: 'library',
+          exact: stored.via === 'hash' || stored.meta.exact === true,
+          release: stored.meta.release
+        });
+      }
+
+      const providerKeys = resolveKeys(req.body, env);
+      if (!providerKeys.openSubtitlesApiKey && !providerKeys.subdlApiKey) {
+        return res.json({ found: false, reason: 'no-provider' });
+      }
+      const search = { query, language, ...fields, hash: null };
+      let pick = null;
+      if (hash && providerKeys.openSubtitlesApiKey) {
+        const exact = await searchOpenSubtitles(fetchImpl, providerKeys, { ...search, hash }).catch(() => []);
+        pick = pickBest(exact, language);
+      }
+      if (!pick) {
+        const settled = await Promise.allSettled([
+          searchOpenSubtitles(fetchImpl, providerKeys, search),
+          searchSubdl(fetchImpl, providerKeys, search)
+        ]);
+        const results = settled.flatMap((item) => (item.status === 'fulfilled' ? item.value : []));
+        pick = pickBest(results, language);
+      }
+      if (!pick) return res.json({ found: false, reason: 'no-match' });
+      const exact = pick.exact === true;
+      if (library.providerKnown(pick.provider, pick.id)) {
+        // Already downloaded for another title or file: reuse it for free.
+        const known = await library.find({ hash: `p:${pick.provider}:${pick.id}` });
+        if (known) {
+          await library.put({
+            text: known.text, keys, source: pick.provider, provider: pick.provider,
+            providerId: pick.id, exact, language, release: pick.release
+          });
+          return res.json({ found: true, text: known.text, source: 'library', exact, release: pick.release });
+        }
+      }
+      if (!library.canDownload({ exact })) {
+        return res.json({ found: false, reason: 'daily-limit', candidate: pick });
+      }
+      const text = pick.provider === 'opensubtitles'
+        ? await downloadOpenSubtitles(fetchImpl, providerKeys, pick.id)
+        : await downloadSubdl(fetchImpl, pick.id);
+      library.recordDownload();
+      await library.put({
+        text, keys, source: pick.provider, provider: pick.provider, providerId: pick.id,
+        exact, language, release: pick.release
+      });
+      return res.json({ found: true, text, source: pick.provider, exact, release: pick.release });
+    } catch (error) {
+      fail(res, next, error);
+    }
+  });
+
+  app.get('/api/device/subtitles/library', deviceLimit, async (req, res, next) => {
+    try {
+      if (!(await authorized(req, res))) return;
+      if (!library) return res.json({ enabled: false });
+      await library.init();
+      res.json({ enabled: true, ...library.stats() });
+    } catch (error) {
+      next(error);
     }
   });
 }

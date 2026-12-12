@@ -11,6 +11,32 @@ class SubtitleKeysMissing implements Exception {
       'No subtitle provider is set up. Add a free OpenSubtitles or SubDL API key.';
 }
 
+/// A subtitle the dashboard found on its own for the video being played.
+class AutoSubtitle {
+  const AutoSubtitle({
+    required this.text,
+    required this.exact,
+    required this.source,
+    this.release = '',
+  });
+
+  final String text;
+
+  /// Made for this exact file (matched by its hash), not just this title.
+  final bool exact;
+
+  /// 'library' (kept from an earlier download), 'opensubtitles' or 'subdl'.
+  final String source;
+  final String release;
+
+  /// What the player shows after loading it.
+  String get label {
+    final how = exact ? 'matched to this file' : 'best guess';
+    final name = release.isNotEmpty ? '$release · ' : '';
+    return '$name$how';
+  }
+}
+
 /// Finds and downloads subtitles through the dashboard, which talks to
 /// OpenSubtitles and SubDL for every kind of device (see
 /// `tmp_remote_dashboard/server/subtitle-routes.mjs`).
@@ -71,14 +97,59 @@ class OnlineSubtitles {
     ];
   }
 
+  /// What a media server does on its own: the dashboard checks its library,
+  /// then looks for the subtitle made for this exact file ([streamUrl] lets
+  /// it work out the file's hash), keeps what it finds, and returns it.
+  /// Null when nothing suitable is available.
+  Future<AutoSubtitle?> auto(
+    SubtitleQuery query, {
+    required String language,
+    String? streamUrl,
+    Map<String, String> keys = const {},
+  }) async {
+    final data = await _post('/api/device/subtitles/auto', {
+      'query': query.title,
+      'season': query.season,
+      'episode': query.episode,
+      if (query.year > 0) 'year': query.year,
+      'language': language,
+      if (streamUrl != null && streamUrl.startsWith('http'))
+        'streamUrl': streamUrl,
+      if (keys.isNotEmpty) 'keys': keys,
+    });
+    final text = data['text'];
+    if (data['found'] != true || text is! String || text.trim().isEmpty) {
+      if (data['reason'] == 'no-provider') throw const SubtitleKeysMissing();
+      return null;
+    }
+    return AutoSubtitle(
+      text: text,
+      exact: data['exact'] == true,
+      source: data['source']?.toString() ?? '',
+      release: data['release']?.toString() ?? '',
+    );
+  }
+
   Future<String> download(
     OnlineSubtitle item, {
     Map<String, String> keys = const {},
+    SubtitleQuery? context,
+    String language = 'en',
   }) async {
     final data = await _post('/api/device/subtitles/download', {
       'provider': item.provider,
       'id': item.id,
       if (keys.isNotEmpty) 'keys': keys,
+      // Lets the dashboard keep the viewer's pick for every device.
+      if (context != null)
+        'context': {
+          'title': context.title,
+          'season': context.season,
+          'episode': context.episode,
+          if (context.year > 0) 'year': context.year,
+          'language': language,
+          'release': item.release,
+        },
     });
     final text = data['text'];
     if (text is! String || text.trim().isEmpty) {

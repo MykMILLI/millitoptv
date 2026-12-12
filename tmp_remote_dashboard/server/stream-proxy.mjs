@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { CatalogCache, catalogKey, classifyCatalogRequest } from './catalog-cache.mjs';
+import { movieHash } from './subtitle-library.mjs';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const BLOCKED = new net.BlockList();
@@ -334,6 +335,47 @@ export function registerStreamProxyRoutes(app, {
     return upstream;
   }
 
+  /**
+   * The OpenSubtitles hash of a video file, from two 64 KB range reads (never
+   * the whole file). Uses the same address checks as the stream proxy. Null
+   * for live streams, servers without range support, or small files.
+   */
+  const hashMemo = new Map();
+  async function hashProbe(urlString) {
+    const memo = hashMemo.get(urlString);
+    if (memo !== undefined) return memo;
+    let result = null;
+    try {
+      const target = parseTarget(urlString);
+      if (!/\.m3u8?$/i.test(target.pathname)) {
+        const window = 65536;
+        const read = async (range) => {
+          const { response } = await fetchUpstream(target, 'GET', {
+            'user-agent': userAgent, accept: '*/*', 'accept-encoding': 'identity', range,
+          }, null);
+          if (response.statusCode !== 206) {
+            response.destroy();
+            return null;
+          }
+          const { buffer, overflow } = await readLimited(response, window + 1024);
+          if (overflow || !buffer) return null;
+          const total = Number(/\/(\d+)\s*$/.exec(String(response.headers['content-range'] ?? ''))?.[1]);
+          return { buffer, total };
+        };
+        const head = await read(`bytes=0-${window - 1}`);
+        const tail = head ? await read(`bytes=-${window}`) : null;
+        if (head && tail && head.total && head.buffer.length === window && tail.buffer.length === window) {
+          result = movieHash(head.total, head.buffer, tail.buffer);
+        }
+      }
+    } catch {
+      result = null;
+    }
+    hashMemo.set(urlString, result);
+    if (hashMemo.size > 500) hashMemo.delete(hashMemo.keys().next().value);
+    return result;
+  }
+
   /** Fetch a provider list in full for the catalog cache (or report it is too big to keep). */
   function catalogFetcher(target, headers) {
     return async () => {
@@ -573,5 +615,5 @@ export function registerStreamProxyRoutes(app, {
   app.post('/api/proxy/stream', streamLimit, handleStream);
 
   catalogCache.start?.();
-  return { signer, catalogCache };
+  return { signer, catalogCache, hashProbe };
 }
