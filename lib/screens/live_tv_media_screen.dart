@@ -6494,10 +6494,21 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     }
 
     // One Continue Watching row for every source: Jellyfin resume points
-    // (server-side) plus Xtream / M3U / NAS history with real progress.
+    // (server-side) plus Xtream / M3U / NAS history with real progress,
+    // newest first across all of them. (Jellyfin used to go first, so a long
+    // Jellyfin list pushed the IPTV titles off the end of the row.)
+    final epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    final continueTimeline = <(DateTime, MediaHomeCard)>[
+      for (final entry in resume)
+        (
+          entry.userData.lastPlayed ?? epoch,
+          _cardForJellyfin(entry, landscape: true),
+        ),
+      for (final item in continueLocal)
+        (item.recent.watchedAtUtc, recentCard(item)),
+    ]..sort((a, b) => b.$1.compareTo(a.$1));
     final continueCards = <MediaHomeCard>[
-      for (final entry in resume) _cardForJellyfin(entry, landscape: true),
-      for (final item in continueLocal) recentCard(item),
+      for (final entry in continueTimeline) entry.$2,
     ];
     if (continueCards.isNotEmpty) {
       rows.add(
