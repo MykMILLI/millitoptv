@@ -21,6 +21,8 @@ import { registerDeviceRoutes } from './device-routes.mjs';
 import { authenticateDevice, registerLiveTvRoutes } from './live-tv-routes.mjs';
 import { registerSubtitleRoutes } from './subtitle-routes.mjs';
 import { SubtitleLibrary } from './subtitle-library.mjs';
+import { CatalogCache } from './catalog-cache.mjs';
+import { createMediaStores } from './media-cache-stores.mjs';
 import { registerMediaLibraryRoutes } from './media-library-routes.mjs';
 import { registerListeningSessionRoutes } from './listening-session-routes.mjs';
 import { registerSoundRoutes } from './sound-routes.mjs';
@@ -481,8 +483,14 @@ registerLiveTvRoutes(
   })
 );
 // Every subtitle downloaded once is kept here and reused by all devices.
+// Both caches live in the database (millitop_tv.media-cache-schema.sql) so a
+// redeploy loses nothing and every device reads the same copy through the API.
+const mediaStores = createMediaStores(pool, {
+  dir: '/tmp/mtv-media-cache-fallback',
+  log: (message) => console.warn(message)
+});
 const subtitleLibrary = new SubtitleLibrary({
-  dir: process.env.SUBTITLE_LIBRARY_DIR || '/tmp/mtv-subtitle-library',
+  store: mediaStores.subtitles,
   dailyBudget: Number.parseInt(process.env.SUBTITLE_DAILY_DOWNLOADS ?? '', 10) || 15
 });
 // Filled in once the stream proxy (registered further down) exists.
@@ -568,6 +576,11 @@ registerWebAppRoutes(app, pool, rateLimit({windowMs:60000,limit:120,standardHead
 // streams without CORS / mixed-content failures. Requires a device session.
 const streamProxyStore = new PgDvrStore(pool);
 const streamProxy = registerStreamProxyRoutes(app, {
+  catalogCache: new CatalogCache({
+    store: mediaStores.catalog,
+    maxTotalBytes: 800 * 1024 * 1024,
+    log: (message) => console.warn(message)
+  }),
   authenticateDevice: (token) => streamProxyStore.authenticateDevice(token),
   isDeviceActive: async (deviceId) => {
     const result = await pool.query(

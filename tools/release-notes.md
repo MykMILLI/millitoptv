@@ -35,3 +35,5 @@ Up next: your history now carries the episodes after the one you are on, so Cont
 Movies, Series and Live TV open from a saved copy of your provider lists kept on the dashboard, so the web app no longer waits on the provider each visit; lists refresh in the background and are kept warm for lists you used in the last week.
 
 Subtitles: a shared library on the dashboard keeps every subtitle once downloaded, so each is fetched once and reused on every device. The dashboard matches by the video file's hash first (a subtitle made for that exact file), then by title, and loads one automatically when a video has none. A subtitle you pick by hand is saved for all devices.
+
+Saved provider lists and the subtitle library now live in the dashboard database instead of the container disk, so they survive redeploys and are shared by every device.

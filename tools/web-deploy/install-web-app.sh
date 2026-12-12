@@ -151,6 +151,18 @@ for db in "${DB_CANDIDATES[@]}"; do
           warn "Mavae study tables could not be created. Run server/mavae-study-schema.sql as the database owner."
         fi
       fi
+      # Media caches: the subtitle library and saved provider lists are kept in
+      # the database, not on the container's disk (additive, safe to re-run).
+      # Without the tables the dashboard falls back to temporary files.
+      if [[ -f server/media-cache-schema.sql ]]; then
+        if { [[ -n "$owner" && "$owner" != "$user" ]] && echo "SET ROLE \"$owner\";"; cat server/media-cache-schema.sql; } \
+          | docker exec -i -u postgres "$db" psql -q -U "$user" -d "$DB_NAME" -v ON_ERROR_STOP=1 >/dev/null 2>/tmp/mtv-media-cache-psql.err; then
+          ok "media cache tables ready in $db"
+        else
+          cat /tmp/mtv-media-cache-psql.err >&2
+          warn "Media cache tables could not be created. Run server/media-cache-schema.sql as the database owner. Subtitles and saved lists use temporary files until then."
+        fi
+      fi
       SCHEMA_OK=1
     else
       cat /tmp/mtv-account-psql.err >&2

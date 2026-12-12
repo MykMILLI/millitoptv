@@ -7,10 +7,10 @@
 //   - title/season/episode (a good guess: same episode, maybe another release),
 //   - the provider's own id (so the same provider file is never fetched twice).
 import { createHash } from 'node:crypto';
-import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { FileSubtitleStore } from './media-cache-stores.mjs';
 import { promisify } from 'node:util';
 
 const gzip = promisify(zlib.gzip);
@@ -61,13 +61,14 @@ const UTC_DAY = () => new Date().toISOString().slice(0, 10);
 
 export class SubtitleLibrary {
   constructor({
-    dir = path.join(os.tmpdir(), 'mtv-subtitle-library'),
+    dir = null,
+    store = new FileSubtitleStore(dir ?? path.join(os.tmpdir(), 'mtv-subtitle-library')),
     now = () => Date.now(),
     dailyBudget = 15,
     looseReserve = 5,
     maxRecords = 20000,
   } = {}) {
-    this.dir = dir;
+    this.store = store;
     this.now = now;
     this.dailyBudget = dailyBudget;
     this.looseReserve = looseReserve;
@@ -76,36 +77,18 @@ export class SubtitleLibrary {
     this.records = new Map(); // record id -> meta
     this.usage = { day: UTC_DAY(), downloads: 0 };
     this.ready = null;
-    this.saving = Promise.resolve();
   }
 
   init() {
     this.ready ??= (async () => {
-      await fs.mkdir(this.dir, { recursive: true });
       try {
-        const saved = JSON.parse(await fs.readFile(path.join(this.dir, 'index.json'), 'utf8'));
-        for (const [id, meta] of Object.entries(saved.records ?? {})) this.records.set(id, meta);
-        for (const [key, id] of Object.entries(saved.keys ?? {})) {
-          if (this.records.has(id)) this.keys.set(key, id);
-        }
+        const saved = await this.store.load();
+        for (const [id, meta] of saved.records) this.records.set(id, meta);
+        for (const [key, id] of saved.keys) if (this.records.has(id)) this.keys.set(key, id);
         if (saved.usage?.day) this.usage = saved.usage;
-      } catch { /* first run, or a damaged index: start empty */ }
+      } catch { /* an unreadable store starts empty */ }
     })();
     return this.ready;
-  }
-
-  persist() {
-    const snapshot = JSON.stringify({
-      records: Object.fromEntries(this.records),
-      keys: Object.fromEntries(this.keys),
-      usage: this.usage,
-    });
-    this.saving = this.saving.then(async () => {
-      const temp = path.join(this.dir, 'index.json.tmp');
-      await fs.writeFile(temp, snapshot);
-      await fs.rename(temp, path.join(this.dir, 'index.json'));
-    }).catch(() => {});
-    return this.saving;
   }
 
   /** Best stored subtitle for these keys: an exact (hash) hit first, then the title. */
@@ -117,7 +100,7 @@ export class SubtitleLibrary {
       const meta = id ? this.records.get(id) : null;
       if (!meta) continue;
       try {
-        const text = (await gunzip(await fs.readFile(path.join(this.dir, `${id}.gz`)))).toString('utf8');
+        const text = (await gunzip(await this.store.readData(id))).toString('utf8');
         meta.lastUsed = this.now();
         return { text, meta: { ...meta, id }, via: key === hash ? 'hash' : 'title' };
       } catch {
@@ -146,31 +129,33 @@ export class SubtitleLibrary {
       source, provider, providerId: String(providerId), exact, release: String(release).slice(0, 160),
       language, storedAt: this.now(), lastUsed: this.now(), bytes: Buffer.byteLength(text),
     };
-    await fs.writeFile(path.join(this.dir, `${id}.gz`), await gzip(Buffer.from(text, 'utf8'), { level: 6 }));
+    await this.store.writeRecord(id, meta, await gzip(Buffer.from(text, 'utf8'), { level: 6 }));
     this.records.set(id, meta);
-    if (keys?.hash) this.keys.set(keys.hash, id);
+    const changed = [];
+    const file = (key) => { this.keys.set(key, id); changed.push([key, id]); };
+    if (keys?.hash) file(keys.hash);
     if (keys?.title) {
       const existing = this.records.get(this.keys.get(keys.title));
-      if (!existing || exact || chosen || !existing.exact) this.keys.set(keys.title, id);
+      if (!existing || exact || chosen || !existing.exact) file(keys.title);
     }
-    if (provider && providerId) this.keys.set(`p:${provider}:${providerId}`, id);
+    if (provider && providerId) file(`p:${provider}:${providerId}`);
+    await this.store.setKeys(changed);
     await this.trim();
-    await this.persist();
     return { id, meta };
   }
 
   async trim() {
     if (this.records.size <= this.maxRecords) return;
-    const referenced = new Set(this.keys.values());
     const order = [...this.records.entries()]
       .sort((a, b) => (a[1].lastUsed ?? a[1].storedAt) - (b[1].lastUsed ?? b[1].storedAt));
+    const drop = [];
     for (const [id] of order) {
-      if (this.records.size <= this.maxRecords * 0.9) break;
-      this.records.delete(id);
-      await fs.rm(path.join(this.dir, `${id}.gz`), { force: true });
-      void referenced;
+      if (this.records.size - drop.length <= this.maxRecords * 0.9) break;
+      drop.push(id);
     }
+    for (const id of drop) this.records.delete(id);
     for (const [key, id] of [...this.keys]) if (!this.records.has(id)) this.keys.delete(key);
+    await this.store.deleteRecords(drop);
   }
 
   /**
@@ -187,7 +172,7 @@ export class SubtitleLibrary {
   recordDownload() {
     this.rollDay();
     this.usage.downloads += 1;
-    void this.persist();
+    void Promise.resolve(this.store.saveUsage({ ...this.usage })).catch(() => {});
   }
 
   rollDay() {

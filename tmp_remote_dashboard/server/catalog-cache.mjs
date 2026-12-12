@@ -11,11 +11,11 @@
 // Nothing here ever holds a provider login: entries are keyed by a hash of the
 // request, and the headers needed to refresh an entry live in memory only.
 import { createHash } from 'node:crypto';
-import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
+import { FileCatalogStore } from './media-cache-stores.mjs';
 
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
@@ -80,7 +80,8 @@ export function catalogKey(url, upstreamHeaders = {}) {
 
 export class CatalogCache {
   constructor({
-    dir = path.join(os.tmpdir(), 'mtv-catalog-cache'),
+    dir = null,
+    store = new FileCatalogStore(dir ?? path.join(os.tmpdir(), 'mtv-catalog-cache')),
     now = () => Date.now(),
     maxTotalBytes = 1_200_000_000,
     maxEntryBytes = 96 * 1024 * 1024,
@@ -89,7 +90,7 @@ export class CatalogCache {
     concurrency = 2,
     log = () => {},
   } = {}) {
-    this.dir = dir;
+    this.store = store;
     this.now = now;
     this.maxTotalBytes = maxTotalBytes;
     this.maxEntryBytes = maxEntryBytes;
@@ -109,16 +110,12 @@ export class CatalogCache {
 
   async init() {
     this.ready ??= (async () => {
-      await fs.mkdir(this.dir, { recursive: true });
-      for (const name of await fs.readdir(this.dir).catch(() => [])) {
-        if (!name.endsWith('.json')) continue;
-        try {
-          const meta = JSON.parse(await fs.readFile(path.join(this.dir, name), 'utf8'));
-          const key = name.slice(0, -5);
-          if (/^[0-9a-f]{64}$/.test(key) && Number.isFinite(meta.storedAt) && Number.isFinite(meta.bytes)) {
-            this.index.set(key, { ...meta, key });
-          }
-        } catch { /* a damaged entry is simply a miss */ }
+      try {
+        for (const meta of await this.store.list()) {
+          if (Number.isFinite(meta.storedAt) && Number.isFinite(meta.bytes)) this.index.set(meta.key, meta);
+        }
+      } catch (error) {
+        this.log(`catalog cache could not be read: ${error?.code || error?.message}`);
       }
     })();
     return this.ready;
@@ -153,12 +150,15 @@ export class CatalogCache {
     const meta = this.index.get(key);
     if (!meta) return null;
     try {
-      const bytes = await fs.readFile(path.join(this.dir, `${key}.gz`));
+      const bytes = await this.store.read(key);
+      if (!bytes) {
+        this.index.delete(key);
+        return null;
+      }
       meta.lastUsed = this.now();
       meta.hits = (meta.hits ?? 0) + 1;
       return bytes;
     } catch {
-      this.index.delete(key);
       return null;
     }
   }
@@ -224,10 +224,7 @@ export class CatalogCache {
         plainBytes: result.body.length,
         contentType: String(result.contentType || '').slice(0, 200),
       };
-      const temp = path.join(this.dir, `${key}.gz.tmp`);
-      await fs.writeFile(temp, packed);
-      await fs.rename(temp, path.join(this.dir, `${key}.gz`));
-      await fs.writeFile(path.join(this.dir, `${key}.json`), JSON.stringify(meta));
+      await this.store.write(meta, packed);
       this.index.set(key, meta);
       await this.evict(key);
       return { stored: true, result, meta };
@@ -248,8 +245,7 @@ export class CatalogCache {
       if (total <= this.maxTotalBytes) break;
       total -= meta.bytes;
       this.index.delete(meta.key);
-      await fs.rm(path.join(this.dir, `${meta.key}.gz`), { force: true });
-      await fs.rm(path.join(this.dir, `${meta.key}.json`), { force: true });
+      await this.store.remove(meta.key);
     }
   }
 
