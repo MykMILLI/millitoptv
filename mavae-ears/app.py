@@ -38,6 +38,8 @@ logging.basicConfig(level=logging.INFO)
 DATA = os.environ.get('DATA_DIR', '/data')
 MODELS = os.path.join(DATA, 'models')
 VOCAB = os.environ.get('WHISPER_VOCAB', 'Hey Mavae. Mykal, Rachel, Harley and Avery. Did the Cavs win? The Browns and the Guardians.')
+WAKE_NO_SPEECH = float(os.environ.get('WAKE_NO_SPEECH', '0.6'))      # higher = more permissive
+WAKE_MIN_LOGPROB = float(os.environ.get('WAKE_MIN_LOGPROB', '-1.0'))  # lower = more permissive
 os.makedirs(MODELS, exist_ok=True)
 
 
@@ -97,6 +99,12 @@ class Models:
                 audio.astype(np.float32) / 32768.0, language='en', beam_size=1 if quick else 5,
                 initial_prompt='Hey Mavae.' if quick else VOCAB, condition_on_previous_text=False, vad_filter=False,
             )
+            segments = list(segments)
+            if quick:
+                # Whisper, nudged to expect "Hey Mavae", can "hear" it in a cough, a door or the TV. Only trust a
+                # wake check it is actually sure about, so she doesn't keep chiming at random.
+                segments = [s for s in segments if getattr(s, 'no_speech_prob', 0.0) < WAKE_NO_SPEECH
+                            and getattr(s, 'avg_logprob', 0.0) > WAKE_MIN_LOGPROB]
             return ' '.join(s.text.strip() for s in segments).strip()
 
     def embed(self, audio: np.ndarray) -> np.ndarray:

@@ -1,7 +1,7 @@
 name: mavae_health
 description: Mavae on Android - the family assistant on your phone (and Galaxy Watch health sync for Home Hub Fitness).
 publish_to: 'none'
-version: 1.4.0+5
+version: 1.4.0+6
 environment:
   sdk: ^3.9.2
 

@@ -79,6 +79,17 @@ $($perms -join "`n")
             <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE"/>
             </intent-filter>
+            <!-- Mavae as the phone's assistant: Settings > Apps > Default apps > Digital assistant app. Then the
+                 Galaxy side key (set to "Digital assistant" under Advanced features > Side button) or a long
+                 press on Home opens her already listening. -->
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
             <!-- Pairing: Home Hub's QR code opens mavae://connect?server=...&code=... -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>

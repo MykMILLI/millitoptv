@@ -110,6 +110,12 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun keepOpen(i: Intent?): Boolean {
+        // The side key / assistant gesture: open Mavae listening, over the lock screen like an assistant.
+        if (i?.action == Intent.ACTION_ASSIST || i?.action == Intent.ACTION_VOICE_COMMAND) {
+            pendingOpen = mapOf("path" to "/mavae/app", "listen" to true)
+            if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(true)
+            return true
+        }
         if (i?.action != CallWatchService.ACTION_OPEN) return false
         pendingOpen = mapOf("path" to i.getStringExtra("path"), "talk" to i.getStringExtra("talk"), "update" to i.getBooleanExtra("update", false))
         return true
@@ -215,6 +221,7 @@ class MainActivity : FlutterFragmentActivity() {
     // Settings screens that let calls ring reliably: battery (so Android doesn't pause the watcher) and full-screen alerts.
     private fun callsSettings(which: String): Map<String, Any?> = when (which) {
         "battery" -> start(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")), "open battery settings")
+        "assistant" -> start(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS), "open default apps")
         "full_screen" -> if (Build.VERSION.SDK_INT >= 34) start(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")), "open that setting") else ok()
         else -> start(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName), "open notification settings")
     }

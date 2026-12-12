@@ -194,6 +194,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       if (o is! Map) return;
       if (o['update'] == true) {
         if (mounted) await Updates.check(context, force: true);
+      } else if (o['listen'] == true) {
+        _show(tMavae);
+        await _views[tMavae]!.currentState?.listen();
       } else if ('${o['talk'] ?? ''}'.isNotEmpty) {
         if (mounted) await openTalk(context, to: '${o['talk']}');
       } else if ('${o['path'] ?? ''}'.startsWith('/')) {
@@ -508,6 +511,23 @@ class HubViewState extends State<HubView> {
   Future<void> home() async => load('${_hub.isEmpty ? await hubAddress() : _hub}${widget.path}');
 
   /// Answer a call the phone rang for: the page picks up once the call shows there (it may still be loading).
+  /// The side key (Mavae as the phone's assistant): open her page if needed and start listening.
+  Future<void> listen() async {
+    if (_web == null) {
+      await load('/mavae/app?listen=1');
+      return;
+    }
+    const js = 'window.MavaeListenNow ? (window.MavaeListenNow(), "ok") : "wait"';
+    for (var i = 0; i < 30; i++) {
+      try {
+        final r = await _web?.runJavaScriptReturningResult(js);
+        if ('$r'.contains('ok')) return;
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    await load('/mavae/app?listen=1');
+  }
+
   Future<void> answerCall(String room) async {
     if (room.isEmpty) return;
     final js = 'window.FamilyCall && window.FamilyCall.me ? (window.FamilyCall.answerWhenRinging(${jsonEncode(room)}), "ok") : "wait"';
