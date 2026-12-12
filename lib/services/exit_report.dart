@@ -62,6 +62,11 @@ class ExitReport {
       return;
     }
     try {
+      await _reportSavedCrash();
+    } catch (_) {
+      // An older build without the crash recorder.
+    }
+    try {
       final raw = await _channel.invokeMethod<List<Object?>>('exitReasons');
       if (raw == null || raw.isEmpty) {
         return;
@@ -79,9 +84,13 @@ class ExitReport {
         if (stamp > newest) {
           newest = stamp;
         }
+        final trace = entry['trace']?.toString();
         AppLog.error(
           LogCategory.app,
           'Previous run ended unexpectedly: ${entry['reason']}',
+          stackTrace: trace == null || trace.trim().isEmpty
+              ? null
+              : StackTrace.fromString(trace),
           details: {
             'endedAt': DateTime.fromMillisecondsSinceEpoch(
               stamp,
@@ -106,5 +115,29 @@ class ExitReport {
     } on PlatformException {
       // Not worth stopping startup for.
     }
+  }
+
+  /// A Java/Kotlin crash: the app saved its stack just before it died.
+  static Future<void> _reportSavedCrash() async {
+    final raw = await _channel.invokeMethod<Map<Object?, Object?>>('lastCrash');
+    if (raw == null) {
+      return;
+    }
+    final stack = raw['stack']?.toString() ?? '';
+    final at = raw['at'];
+    AppLog.error(
+      LogCategory.app,
+      'Previous run crashed (Android)',
+      error: stack.split('\n').first,
+      stackTrace: stack.isEmpty ? null : StackTrace.fromString(stack),
+      details: {
+        'thread': raw['thread']?.toString() ?? '',
+        if (at is int)
+          'crashedAt': DateTime.fromMillisecondsSinceEpoch(
+            at,
+            isUtc: true,
+          ).toIso8601String(),
+      },
+    );
   }
 }

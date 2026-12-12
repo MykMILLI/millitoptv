@@ -85,21 +85,23 @@ void main() {
     );
   });
 
-  test('uploads only warnings, errors, audit and analytics', () async {
+  test('uploads everything from info up (not debug), with stacks', () async {
     final sent = <Map<String, Object?>>[];
     AppLog.instance.uploader = (batch) async => sent.addAll(batch);
-    AppLog.info(LogCategory.catalog, 'noise');
-    AppLog.debug(LogCategory.catalog, 'more noise');
-    AppLog.warn(LogCategory.catalog, 'slow source');
+    AppLog.info(LogCategory.catalog, 'loaded');
+    AppLog.debug(LogCategory.catalog, 'noise');
+    AppLog.warn(LogCategory.catalog, 'slow source', stackTrace: StackTrace.fromString('at here'));
     AppLog.audit('Adult content shown');
     AppLog.event('media.play', props: {'seconds': 30});
-    expect(AppLog.instance.pendingUploadCount, 3);
+    expect(AppLog.instance.pendingUploadCount, 4);
     await AppLog.instance.uploadPending();
     expect(sent.map((e) => e['msg']), [
+      'loaded',
       'slow source',
       'Adult content shown',
       'media.play',
     ]);
+    expect(sent[1]['stack'], contains('at here'));
     expect(AppLog.instance.pendingUploadCount, 0);
   });
 

@@ -26,6 +26,7 @@ abstract final class LogCategory {
   static const network = 'network';
   static const audit = 'audit';
   static const analytics = 'analytics';
+  static const perf = 'perf';
 
   static const all = [
     app,
@@ -39,6 +40,7 @@ abstract final class LogCategory {
     network,
     audit,
     analytics,
+    perf,
   ];
 }
 
@@ -372,20 +374,23 @@ class AppLog {
       _pendingLines.add(jsonEncode(entry.toJson()));
       _scheduleFlush();
     }
-    if (shareUsage &&
-        uploader != null &&
-        (level.index >= LogLevel.warn.index ||
-            category == LogCategory.analytics ||
-            category == LogCategory.audit)) {
-      _pendingUpload.add({
-        ...entry.toJson()..remove('stack'),
-        'app': appVersion,
-        'platform': platform,
-      });
-      if (_pendingUpload.length > 500) {
-        _pendingUpload.removeRange(0, _pendingUpload.length - 500);
+    // Everything from info up goes to the family's own dashboard (Device logs), stacks included, so a
+    // crash or a slow screen on any device can be looked at from the console.
+    if (shareUsage && uploader != null && level.index >= LogLevel.info.index) {
+      final json = entry.toJson();
+      final stack = json['stack'];
+      if (stack is String && stack.length > 8000) {
+        json['stack'] = stack.substring(0, 8000);
       }
-      _scheduleUpload();
+      _pendingUpload.add({...json, 'app': appVersion, 'platform': platform});
+      if (_pendingUpload.length > 1500) {
+        _pendingUpload.removeRange(0, _pendingUpload.length - 1500);
+      }
+      if (level == LogLevel.error) {
+        uploadSoon(); // errors reach the console within seconds, before a crash can lose them
+      } else {
+        _scheduleUpload();
+      }
     }
     revision.value++;
   }

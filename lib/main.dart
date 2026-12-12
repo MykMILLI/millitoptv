@@ -47,6 +47,7 @@ import 'services/live_tv_control.dart';
 import 'screens/device_setup_screen.dart';
 import 'profiles/profile_gate.dart';
 import 'services/exit_report.dart';
+import 'services/perf_monitor.dart';
 import 'services/pip_playback.dart';
 import 'services/music_mini_player.dart';
 import 'services/audio_background_service.dart';
@@ -149,6 +150,7 @@ Future<void> _main() async {
   // After TV detection, so a TV remote gets the same Cast button.
   unawaited(CastService.instance.initialize());
   runApp(const MillitopApp());
+  PerfMonitor.instance.start();
   unawaited(DeviceConnection.instance.start());
   unawaited(WebAppCatalog.instance.start());
   if (!kIsWeb) {
@@ -230,12 +232,24 @@ Future<void> _describeAppForLog() async {
     final info = await PackageInfo.fromPlatform();
     AppLog.instance.appVersion = '${info.version}+${info.buildNumber}';
   } catch (_) {}
+  // What this device is (model, Android version, memory, CPU), so Device logs in the
+  // dashboard can say "NVIDIA SHIELD Android TV, 3 GB" next to its crashes and slow screens.
+  var device = <String, Object?>{};
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    try {
+      final raw = await const MethodChannel(
+        'millitop/android_tv',
+      ).invokeMethod<Map<Object?, Object?>>('deviceInfo');
+      device = {for (final e in (raw ?? const {}).entries) '${e.key}': e.value};
+    } catch (_) {}
+  }
   AppLog.info(
     LogCategory.app,
     'App started',
     details: {
       'version': AppLog.instance.appVersion,
       'platform': AppLog.instance.platform,
+      ...device,
     },
   );
 }

@@ -23,6 +23,7 @@ import android.os.Build
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : AudioServiceActivity() {
 
@@ -63,13 +64,52 @@ class MainActivity : AudioServiceActivity() {
                     "importance" to info.importance,
                     "pssKb" to info.pss,
                     "rssKb" to info.rss,
-                    "status" to info.status
+                    "status" to info.status,
+                    // A freeze (ANR) comes with the threads' stacks as text: the first part says where it hung.
+                    "trace" to if (info.reason == ApplicationExitInfo.REASON_ANR) readTrace(info) else null
                 )
             }
         } catch (e: Exception) {
             Log.w("MillitopExit", "Could not read exit reasons", e)
             emptyList()
         }
+    }
+
+    private fun readTrace(info: ApplicationExitInfo): String? = try {
+        info.traceInputStream?.use { stream ->
+            val bytes = ByteArray(24000)
+            var read = 0
+            while (read < bytes.size) {
+                val n = stream.read(bytes, read, bytes.size - read)
+                if (n <= 0) break
+                read += n
+            }
+            String(bytes, 0, read, Charsets.UTF_8)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /// What this device is, for the dashboard's device logs (model, Android version, memory, CPU, screen).
+    private fun deviceInfo(): Map<String, Any?> {
+        val manager = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memory = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
+        val metrics = resources.displayMetrics
+        return mapOf(
+            "manufacturer" to Build.MANUFACTURER,
+            "model" to Build.MODEL,
+            "device" to Build.DEVICE,
+            "android" to Build.VERSION.RELEASE,
+            "sdk" to Build.VERSION.SDK_INT,
+            "ramMb" to (memory.totalMem / (1024 * 1024)),
+            "availRamMb" to (memory.availMem / (1024 * 1024)),
+            "lowRamDevice" to manager.isLowRamDevice,
+            "appMemoryClassMb" to manager.memoryClass,
+            "cores" to Runtime.getRuntime().availableProcessors(),
+            "abis" to Build.SUPPORTED_ABIS.joinToString(","),
+            "screen" to "${metrics.widthPixels}x${metrics.heightPixels}@${metrics.densityDpi}dpi",
+            "tv" to televisionDevice()
+        )
     }
 
     private fun exitReasonName(reason: Int): String = when (reason) {
@@ -96,6 +136,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        CrashRecorder.install(filesDir)
         registerNfcChannel(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "millitop/android_tv")
             .setMethodCallHandler { call, result ->
@@ -176,6 +217,8 @@ class MainActivity : AudioServiceActivity() {
                     }
                     "requestLocalNetwork" -> requestLocalNetworkPermission(result)
                     "exitReasons" -> result.success(recentExitReasons())
+                    "lastCrash" -> result.success(CrashRecorder.take(filesDir))
+                    "deviceInfo" -> result.success(deviceInfo())
                     else -> result.notImplemented()
                 }
             }
@@ -328,5 +371,46 @@ class MainActivity : AudioServiceActivity() {
     override fun onPause() {
         stopNfcWrite("cancelled")
         super.onPause()
+    }
+}
+
+/// Writes a Java/Kotlin crash's stack to a file before the app dies, so the next launch can send it to
+/// the dashboard (Android's own exit record only says "crash", without where).
+class CrashRecorder private constructor(
+    private val dir: File,
+    private val previous: Thread.UncaughtExceptionHandler?
+) : Thread.UncaughtExceptionHandler {
+    override fun uncaughtException(thread: Thread, error: Throwable) {
+        try {
+            File(dir, FILE).writeText(
+                "${System.currentTimeMillis()}\n${thread.name}\n${Log.getStackTraceString(error)}".take(24000)
+            )
+        } catch (_: Exception) {
+        }
+        previous?.uncaughtException(thread, error)
+    }
+
+    companion object {
+        private const val FILE = "last_crash.txt"
+
+        fun install(dir: File) {
+            val current = Thread.getDefaultUncaughtExceptionHandler()
+            if (current is CrashRecorder) return
+            Thread.setDefaultUncaughtExceptionHandler(CrashRecorder(dir, current))
+        }
+
+        /// The crash saved last time ({at, thread, stack}), once; null when there wasn't one.
+        fun take(dir: File): Map<String, Any?>? {
+            val file = File(dir, FILE)
+            if (!file.exists()) return null
+            return try {
+                val lines = file.readText().split("\n", limit = 3)
+                file.delete()
+                mapOf("at" to lines.getOrNull(0)?.toLongOrNull(), "thread" to lines.getOrNull(1), "stack" to lines.getOrNull(2))
+            } catch (_: Exception) {
+                file.delete()
+                null
+            }
+        }
     }
 }

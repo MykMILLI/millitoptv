@@ -83,6 +83,56 @@ export class PgTelemetryStore {
     };
   }
 
+  /** One row per device that reported in the last `days`: what it is, how it's doing, when it was last seen. */
+  async deviceSummaries({ days = 7, householdId = null } = {}) {
+    const r = await this.pool.query(
+      `SELECT d.id, d.name, max(t.occurred_at) AS last_seen,
+              count(*) FILTER (WHERE t.level = 'error')::int AS errors,
+              count(*) FILTER (WHERE t.level = 'warn')::int AS warnings,
+              count(*) FILTER (WHERE t.message LIKE 'Previous run%')::int AS crashes,
+              count(*) FILTER (WHERE t.category = 'perf')::int AS perf_minutes,
+              count(*) FILTER (WHERE t.category = 'perf' AND t.level = 'warn')::int AS janky_minutes,
+              round(avg((t.details->>'slowPct')::numeric) FILTER (WHERE t.category = 'perf'), 1) AS avg_slow_pct,
+              max((t.details->>'memoryMb')::numeric) FILTER (WHERE t.category = 'perf') AS peak_memory_mb,
+              (array_agg(t.app_version ORDER BY t.occurred_at DESC))[1] AS app_version,
+              (array_agg(t.platform ORDER BY t.occurred_at DESC))[1] AS platform,
+              (array_agg(t.details ORDER BY t.occurred_at DESC) FILTER (WHERE t.message = 'App started'))[1] AS started
+         FROM ${T}.app_telemetry t
+         JOIN ${T}.devices d ON d.id = t.device_id
+        WHERE t.occurred_at > now() - make_interval(days => $1)
+          AND ($2::uuid IS NULL OR t.household_id = $2::uuid)
+        GROUP BY d.id, d.name
+        ORDER BY last_seen DESC
+        LIMIT 200`,
+      [days, householdId]
+    );
+    return r.rows.map(({ started, ...row }) => ({
+      ...row,
+      model: started ? [started.manufacturer, started.model].filter(Boolean).join(' ') || null : null,
+      hardware: started ?? null,
+    }));
+  }
+
+  /** One device's log, newest first, from `minLevel` up. `beforeId` pages back; `sinceId` gets newer rows (live). */
+  async deviceEvents({ deviceId, minLevel = 'info', category = null, search = null, beforeId = null, sinceId = null, limit = 200 }) {
+    const levels = ['debug', 'info', 'warn', 'error'];
+    const allowed = levels.slice(Math.max(0, levels.indexOf(minLevel)));
+    const r = await this.pool.query(
+      `SELECT id, occurred_at, level, category, message, error, hint, details, platform, app_version, session_id, profile_id
+         FROM ${T}.app_telemetry
+        WHERE device_id = $1::uuid
+          AND level = ANY($2::text[])
+          AND ($3::text IS NULL OR category = $3::text)
+          AND ($4::text IS NULL OR message ILIKE '%' || $4::text || '%' OR error ILIKE '%' || $4::text || '%')
+          AND ($5::bigint IS NULL OR id < $5::bigint)
+          AND ($6::bigint IS NULL OR id > $6::bigint)
+        ORDER BY id DESC
+        LIMIT $7`,
+      [deviceId, allowed, category, search, beforeId, sinceId, Math.min(500, Math.max(1, Number(limit) || 200))]
+    );
+    return r.rows;
+  }
+
   async recentEvents({
     sinceId = null,
     householdId = null,

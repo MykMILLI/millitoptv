@@ -12,6 +12,8 @@ class MemoryStore {
   async insertEvents(rows) { this.rows.push(...rows); return rows.length; }
   async prune() {}
   async summary() { return { totals: { error: this.rows.filter(r => r.level === 'error').length } }; }
+  async deviceSummaries({ days }) { return [{ id: DEV, name: 'Living room Shield', days }]; }
+  async deviceEvents(query) { this.lastQuery = query; return this.rows.map((row, i) => ({ id: i + 1, ...row })).reverse(); }
   async recentEvents({ sinceId = null, category = null, level = null, limit = 100 } = {}) {
     return this.rows
       .map((row, index) => ({ id: index + 1, ...row }))
@@ -101,6 +103,23 @@ test('admin recent events endpoint filters and cursors', async () => {
     assert.equal(second.status, 200);
     const two = await second.json();
     assert.equal(two.events.length, 0);
+  } finally {
+    h.close();
+  }
+});
+
+test('a crash keeps its stack, and Device logs list devices and one device\'s log', async () => {
+  const h = await harness();
+  try {
+    await h.post({ events: [{ lvl: 'error', cat: 'app', msg: 'Previous run crashed (Android)', stack: 'java.lang.IllegalStateException\n  at Foo.bar(Foo.kt:12)' }] });
+    assert.match(h.store.rows[0].details.stack, /Foo\.kt:12/);
+    const list = await (await fetch(`${h.base}/api/admin/telemetry/devices?days=3`)).json();
+    assert.equal(list.devices[0].name, 'Living room Shield');
+    assert.equal(list.devices[0].days, 3);
+    const log = await (await fetch(`${h.base}/api/admin/telemetry/devices/${DEV}/events?level=warn&q=crash&before=50`)).json();
+    assert.equal(log.events[0].message, 'Previous run crashed (Android)');
+    assert.deepEqual([h.store.lastQuery.minLevel, h.store.lastQuery.search, h.store.lastQuery.beforeId], ['warn', 'crash', 50]);
+    assert.equal((await fetch(`${h.base}/api/admin/telemetry/devices/not-a-device/events`)).status, 400);
   } finally {
     h.close();
   }

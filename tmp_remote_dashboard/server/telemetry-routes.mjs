@@ -64,8 +64,14 @@ export function normalizeEvent(raw, { householdId, deviceId, sessionId, appVersi
     message,
     error: clip(raw.err ?? raw.error, 2000),
     hint: clip(raw.hint, 600),
-    details: cleanDetails(raw.details),
+    details: withStack(cleanDetails(raw.details), raw.stack),
   };
+}
+
+// A crash or error's stack (or a frozen app's thread dump) is kept with it, so Device logs can show where it broke.
+function withStack(details, stack) {
+  const text = clip(stack, 8000);
+  return text ? { ...details, stack: text } : details;
 }
 
 export function registerTelemetryRoutes(app, { store, deviceLimit, options = {} }) {
@@ -114,6 +120,39 @@ export function registerTelemetryRoutes(app, { store, deviceLimit, options = {} 
       const days = Math.min(90, Math.max(1, Number(req.query.days ?? 7) || 7));
       const householdId = /^[0-9a-f-]{36}$/i.test(String(req.query.household ?? '')) ? String(req.query.household) : null;
       res.json({ days, ...(await store.summary({ days, householdId })) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Device logs: every device that reported lately (crashes, errors, slow screens), then one device's full log.
+  app.get('/api/admin/telemetry/devices', async (req, res, next) => {
+    try {
+      const days = Math.min(90, Math.max(1, Number(req.query.days ?? 7) || 7));
+      const householdId = /^[0-9a-f-]{36}$/i.test(String(req.query.household ?? '')) ? String(req.query.household) : null;
+      res.json({ days, devices: await store.deviceSummaries({ days, householdId }) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get('/api/admin/telemetry/devices/:deviceId/events', async (req, res, next) => {
+    try {
+      const deviceId = String(req.params.deviceId ?? '');
+      if (!/^[0-9a-f-]{36}$/i.test(deviceId)) return res.status(400).json({ error: 'Unknown device.' });
+      const levelRaw = String(req.query.level ?? 'info').toLowerCase();
+      const minLevel = LEVELS.has(levelRaw) ? levelRaw : 'info';
+      const number = v => (v == null || v === '' ? null : Number.isSafeInteger(Number(v)) && Number(v) >= 0 ? Number(v) : null);
+      const events = await store.deviceEvents({
+        deviceId,
+        minLevel,
+        category: clip(req.query.category, 40),
+        search: clip(req.query.q, 80),
+        beforeId: number(req.query.before),
+        sinceId: number(req.query.since),
+        limit: Math.min(500, Math.max(1, Number(req.query.limit ?? 200) || 200)),
+      });
+      res.json({ events });
     } catch (error) {
       next(error);
     }

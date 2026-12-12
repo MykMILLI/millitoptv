@@ -39,7 +39,7 @@ $added = @(
   'server/sound-hub.mjs', 'server/sound-hub.test.mjs', 'server/sound-routes.mjs', 'server/sound-schema.sql',
   'server/account-routes.mjs', 'server/account-mailer.mjs', 'server/account-routes.test.mjs', 'server/account-schema.sql',
   'server/account-web/index.html', 'server/account-web/join.js', 'server/account-web/join.css',
-  'web/HouseholdLoginsPanel.jsx', 'web/PlaybackDiagnosticsPanel.jsx', 'server/playback-diagnostics-routes.mjs',
+  'web/HouseholdLoginsPanel.jsx', 'web/PlaybackDiagnosticsPanel.jsx', 'web/DeviceLogsPanel.jsx', 'server/telemetry-routes.mjs', 'server/telemetry-store.mjs', 'server/telemetry-routes.test.mjs', 'server/playback-diagnostics-routes.mjs',
   'server/hub-mavae-routes.mjs', 'server/hub-mavae-routes.test.mjs',
   'server/mavae-voice.mjs', 'server/mavae-voice.test.mjs', 'server/mavae-street.mjs', 'server/mavae-street.test.mjs', 'server/mavae-persona.mjs',
   'server/mavae-lessons.mjs', 'server/mavae-lessons.test.mjs', 'web/MavaeLessonsPanel.jsx',
