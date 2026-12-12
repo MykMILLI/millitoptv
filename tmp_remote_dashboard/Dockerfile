@@ -14,6 +14,7 @@ RUN node --check server/community-routes.mjs && node --check server/verify-commu
 RUN node --check server/tmdb-discovery.mjs && node --test server/tmdb-discovery.test.mjs
 RUN node --check server/media-cache-stores.mjs && node --test server/media-cache-stores.test.mjs
 RUN node --check server/subtitle-library.mjs && node --test server/subtitle-library.test.mjs
+RUN node --check server/jellyfin-subtitle-import.mjs && node --test server/jellyfin-subtitle-import.test.mjs
 RUN node --check server/subtitle-routes.mjs && node --test server/subtitle-routes.test.mjs
 RUN node --check server/profile-state-merge.mjs && node --test server/profile-state-merge.test.mjs
 RUN node --check server/profile-sync-routes.mjs && node --check server/verify-profile-sync-schema.mjs && node --test server/profile-sync.test.mjs

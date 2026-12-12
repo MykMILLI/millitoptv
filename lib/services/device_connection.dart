@@ -100,6 +100,8 @@ class DeviceConnection {
       '/api/device/subtitles/search',
       '/api/device/subtitles/download',
       '/api/device/subtitles/auto',
+      '/api/device/subtitles/import/jellyfin',
+      '/api/device/subtitles/import/jellyfin/status',
       '/api/device/live-tv/providers',
       '/api/device/live-tv/playback',
       '/api/device/live-tv/queue',

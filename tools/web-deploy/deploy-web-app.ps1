@@ -33,7 +33,7 @@ $optional = @('server/ai-provider.mjs', 'server/ai-planner.mjs')
 # Files owned by this deploy: copied as they are.
 $added = @(
   'server/media-cache-stores.mjs', 'server/media-cache-stores.test.mjs', 'server/media-cache-schema.sql',
-  'server/catalog-cache.mjs', 'server/catalog-cache.test.mjs', 'server/subtitle-library.mjs', 'server/subtitle-library.test.mjs', 'server/stream-proxy.mjs', 'server/stream-proxy.test.mjs',
+  'server/catalog-cache.mjs', 'server/catalog-cache.test.mjs', 'server/subtitle-library.mjs', 'server/subtitle-library.test.mjs', 'server/jellyfin-subtitle-import.mjs', 'server/jellyfin-subtitle-import.test.mjs', 'server/stream-proxy.mjs', 'server/stream-proxy.test.mjs',
   'server/account-routes.mjs', 'server/account-mailer.mjs', 'server/account-routes.test.mjs', 'server/account-schema.sql',
   'server/account-web/index.html', 'server/account-web/join.js', 'server/account-web/join.css',
   'web/HouseholdLoginsPanel.jsx', 'web/PlaybackDiagnosticsPanel.jsx', 'server/playback-diagnostics-routes.mjs',

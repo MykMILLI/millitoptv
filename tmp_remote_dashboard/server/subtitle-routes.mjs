@@ -10,6 +10,7 @@
 // OPENSUBTITLES_USERNAME, OPENSUBTITLES_PASSWORD, SUBDL_API_KEY).
 import { inflateRawSync } from 'node:zlib';
 import { libraryKeys, pickBest } from './subtitle-library.mjs';
+import { ImportError, JellyfinImporter } from './jellyfin-subtitle-import.mjs';
 
 const USER_AGENT = 'MillitopTV v2.1';
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024;
@@ -257,7 +258,7 @@ export function registerSubtitleRoutes(app, pool, deviceLimit, {
   }
 
   function fail(res, next, error) {
-    if (error instanceof SubtitleError) {
+    if (error instanceof SubtitleError || error instanceof ImportError) {
       return res.status(error.status).json({ error: error.message });
     }
     return next(error);
@@ -410,6 +411,29 @@ export function registerSubtitleRoutes(app, pool, deviceLimit, {
       return res.json({ found: true, text, source: pick.provider, exact, release: pick.release });
     } catch (error) {
       fail(res, next, error);
+    }
+  });
+
+  // Copy the subtitles Jellyfin already has into the library (runs in the
+  // background; poll the status route for progress).
+  const importer = library ? new JellyfinImporter({ library, fetchImpl }) : null;
+  app.post('/api/device/subtitles/import/jellyfin', deviceLimit, async (req, res, next) => {
+    try {
+      if (!(await authorized(req, res))) return;
+      if (!importer) return res.status(400).json({ error: 'The subtitle library is not turned on.' });
+      const given = req.body?.jellyfin && typeof req.body.jellyfin === 'object' ? req.body.jellyfin : {};
+      res.json(await importer.start({ url: given.url, apiKey: given.apiKey }));
+    } catch (error) {
+      fail(res, next, error);
+    }
+  });
+
+  app.post('/api/device/subtitles/import/jellyfin/status', deviceLimit, async (req, res, next) => {
+    try {
+      if (!(await authorized(req, res))) return;
+      res.json(importer ? importer.status() : { running: false, error: 'The subtitle library is not turned on.' });
+    } catch (error) {
+      next(error);
     }
   });
 

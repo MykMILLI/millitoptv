@@ -37,3 +37,5 @@ Movies, Series and Live TV open from a saved copy of your provider lists kept on
 Subtitles: a shared library on the dashboard keeps every subtitle once downloaded, so each is fetched once and reused on every device. The dashboard matches by the video file's hash first (a subtitle made for that exact file), then by title, and loads one automatically when a video has none. A subtitle you pick by hand is saved for all devices.
 
 Saved provider lists and the subtitle library now live in the dashboard database instead of the container disk, so they survive redeploys and are shared by every device.
+
+Subtitles: "Import from Jellyfin" (in the subtitle search's Provider accounts) copies the text subtitles your Jellyfin already has into the shared library, so nothing is downloaded twice.
