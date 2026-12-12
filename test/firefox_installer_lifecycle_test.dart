@@ -9,8 +9,12 @@ void main() {
     final template = utf8.decode(base64Decode(match.group(1)!));
     expect(template, contains('ExecAsOriginalUser'));
     expect(template, contains('ssPostInstall'));
-    expect(template, contains('until BrowserPreparationPassed'));
-    expect(template, contains('Check: BrowserPrepared'));
+    // Firefox preparation is optional: it runs once and never blocks the
+    // update (no Retry/Cancel loop, no abort, no launch gate).
+    expect(template, isNot(contains('until BrowserPreparationPassed')));
+    expect(template, isNot(contains('Check: BrowserPrepared')));
+    expect(template, isNot(contains('RaiseException')));
+    expect(template, contains('Optional Firefox preparation'));
     expect(template, contains('InfoBeforeFile={#BrowserNotice}'));
     expect(build, contains('firefox_install_prepare.ps1'));
   });
