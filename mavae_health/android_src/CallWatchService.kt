@@ -79,6 +79,7 @@ class CallWatchService : Service() {
     @Volatile private var ringingRoom = ""     // the call this phone is ringing (or has rung) for
     private var noteAfter: Long? = null         // null = first look: only start counting
     private var talkAfter: Long? = null
+    private var msgAfter: Long? = null
     private var ringtone: Ringtone? = null
     private var status = "Ready for calls"
     private var nextId = 7200
@@ -122,6 +123,7 @@ class CallWatchService : Service() {
                 val q = StringBuilder("/api/phone/events?wait=25&have=").append(URLEncoder.encode(ringingRoom, "UTF-8"))
                 noteAfter?.let { q.append("&note=").append(it) }
                 talkAfter?.let { q.append("&talk=").append(it) }
+                msgAfter?.let { q.append("&msg=").append(it) }
                 val (code, text) = MavaeHub.request(this, q.toString(), timeoutMs = 35000)
                 if (code == 401 || code == 403) { setStatus("Open Mavae and sign in to get calls"); Thread.sleep(30000); continue }
                 if (code !in 200..299) throw IllegalStateException("HTTP $code")
@@ -150,6 +152,10 @@ class CallWatchService : Service() {
         val firstNotes = noteAfter == null
         noteAfter = j.optLong("note_top", noteAfter ?: 0)
         j.optJSONArray("notes")?.let { a -> if (!firstNotes && !appVisible) for (i in 0 until a.length()) notice(a.getJSONObject(i)) }
+        // Mavae messages (the app's Messages tab), when the app isn't on screen
+        val firstMsgs = msgAfter == null
+        msgAfter = j.optLong("msg_top", msgAfter ?: 0)
+        j.optJSONArray("msgs")?.let { a -> if (!firstMsgs && !appVisible) for (i in 0 until a.length()) mavaeMessage(a.getJSONObject(i)) }
         // walkie-talkie: plays straight away, whether or not the app is open
         talkAfter = j.optLong("talk_top", talkAfter ?: 0)
         j.optJSONArray("talk")?.let { a -> for (i in 0 until a.length()) talk(a.getJSONObject(i)) }
@@ -190,6 +196,25 @@ class CallWatchService : Service() {
             .setAutoCancel(true)
             .setGroup("mavae_notes")
             .setContentIntent(openIntent(id) { putExtra("path", path) })
+            .build()
+        main.post { getSystemService(NotificationManager::class.java).notify(id, note) }
+    }
+
+    private fun mavaeMessage(m: JSONObject) {
+        val from = m.optString("from", "Someone")
+        val memo = m.optString("kind") == "memo"
+        val text = m.optString("text").ifEmpty {
+            when { m.optBoolean("video") -> "🎥 Video message"; m.optBoolean("voice") -> "🎙️ Voice message"; else -> "New message" }
+        }
+        val id = nextId++
+        val note = NotificationCompat.Builder(this, CH_NOTES)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle(if (memo) "📌 Memo from $from" else "💬 $from")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setGroup("mavae_msgs")
+            .setContentIntent(openIntent(id) { putExtra("path", "/mavae/messages") })
             .build()
         main.post { getSystemService(NotificationManager::class.java).notify(id, note) }
     }

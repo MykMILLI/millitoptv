@@ -2,7 +2,7 @@
 //  - "Mavae": her Home Hub app page, wired to this phone (alarms, timers, calls,
 //    texts, directions, apps, flashlight, volume, music, Do Not Disturb, find my phone,
 //    and the phone's own speech recognition for the mic). Calls ring here.
-//  - "Messages" and "Hub": Home Hub's own pages (links to another tab's page open in that tab).
+//  - "Messages": your Mavae messages (/mavae/messages). "Hub": Home Hub (links to another tab's page open there).
 //  - 🎙️ in the middle: the walkie-talkie (talk.dart).
 //  - "Fitness": Home Hub Fitness (workouts, progress, music, TV, the treadmill and heart-rate straps over
 //    this phone's Bluetooth, ble.dart) and watch sync:
@@ -77,15 +77,15 @@ class MavaeApp extends StatelessWidget {
 // Mavae · Messages · 🎙️ (walkie-talkie) · Hub · Fitness. Every tab is a Home Hub page signed in the same
 // way; a link to another tab's page opens in that tab (so Mavae never shows up twice).
 const tMavae = 0, tMessages = 1, tHub = 2, tFitness = 3;
-const _startPath = {tMavae: '/mavae/app', tMessages: '/messages', tHub: '/', tFitness: '/fitness'};
+const _startPath = {tMavae: '/mavae/app', tMessages: '/mavae/messages', tHub: '/', tFitness: '/fitness'};
 
 /// Which tab a Home Hub page belongs in, or null to open it where you are (sign-in, files, sub-pages).
 int? tabForPath(String path) {
   if (path == '/mavae/app' || path.startsWith('/mavae/app/')) return tMavae;
-  if (path == '/messages') return tMessages;
+  if (path == '/mavae/messages' || path == '/mavae/send') return tMessages;   // Mavae messages
   if (path == '/fitness') return tFitness;
   const stay = ['/login', '/logout', '/api/', '/static/', '/download/', '/fitness/', '/connect/', '/auth', '/member-',
-    '/s/', '/p/', '/supabase', '/invite', '/messages/'];
+    '/s/', '/p/', '/supabase', '/invite'];
   if (stay.any(path.startsWith)) return null;
   return tHub;
 }
@@ -219,9 +219,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Future<void> _countUnread() async {
     try {
       final r = Map<String, dynamic>.from(
-          (await _device.invokeMethod('run', {'action': 'hub_get', 'path': '/api/messages/unread-count', 'hub': await hubAddress()}) as Map?) ?? {});
+          (await _device.invokeMethod('run', {'action': 'hub_get', 'path': '/api/mavae/inbox?count=1', 'hub': await hubAddress()}) as Map?) ?? {});
       final d = r['data'];
-      final n = d is Map ? int.tryParse('${d['count'] ?? 0}') ?? 0 : 0;
+      final n = d is Map ? int.tryParse('${d['unread'] ?? 0}') ?? 0 : 0;
       if (mounted && n != _unread) setState(() => _unread = n);
     } catch (_) {}
   }
@@ -574,7 +574,7 @@ class HubViewState extends State<HubView> {
       await _web?.runJavaScript('window.__mavaeBle && window.__mavaeBle.reply(${jsonEncode(req['id'])}, ${jsonEncode(r)})');
       return;
     }
-    if (req['action'] == 'incoming_call') {
+    if (req['action'] == 'incoming_call' || req['action'] == 'show_mavae') {   // a call, or "Hey Mavae"
       widget.onIncomingCall();
       return;
     }
