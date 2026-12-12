@@ -6,6 +6,9 @@ Future<void> _pump(WidgetTester tester, double width) async {
   tester.view.physicalSize = Size(width, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  // find.bySemanticsLabel only sees labels while semantics is switched on.
+  final semantics = tester.ensureSemantics();
+  addTearDown(semantics.dispose);
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
