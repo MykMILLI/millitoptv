@@ -30,6 +30,15 @@ class LiveTvProviderImportMatch {
   });
 }
 
+/// Percent-decodes a path segment; one with a stray percent sign is kept as typed.
+String _decodeSegment(String segment) {
+  try {
+    return Uri.decodeComponent(segment);
+  } on ArgumentError {
+    return segment;
+  }
+}
+
 LiveTvProviderImportMatch? parseLiveTvProviderImportUrl(String value) {
   final raw = value.trim();
   if (raw.isEmpty) {
@@ -53,8 +62,8 @@ LiveTvProviderImportMatch? parseLiveTvProviderImportUrl(String value) {
       segments[1] == 'list' &&
       segments[4] == 'm3u8' &&
       segments[5] == 'livetv') {
-    final username = Uri.decodeComponent(segments[2]).trim();
-    final password = Uri.decodeComponent(segments[3]).trim();
+    final username = _decodeSegment(segments[2]).trim();
+    final password = _decodeSegment(segments[3]).trim();
     if (username.isEmpty || password.isEmpty) {
       return null;
     }

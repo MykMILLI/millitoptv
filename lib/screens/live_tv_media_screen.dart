@@ -402,7 +402,7 @@ List<String> playbackUrlCandidates(String rawUrl) {
       parsed.host.trim().isNotEmpty) {
     final sharePath = parsed.pathSegments
         .where((item) => item.trim().isNotEmpty)
-        .map((item) => Uri.decodeComponent(item).trim())
+        .map((item) => decodeLeniently(item).trim())
         .join(r'\');
     if (sharePath.isNotEmpty) {
       final uncPath = r'\\' + parsed.host + r'\' + sharePath;
@@ -5392,18 +5392,6 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     };
   }
 
-  String get _continueWatchingTitle {
-    if (homeView) {
-      return 'Continue watching';
-    }
-    return switch (tab) {
-      _MediaTab.movies => 'Continue watching movies',
-      _MediaTab.collections => 'Continue watching collections',
-      _MediaTab.series => 'Continue watching series',
-      _MediaTab.adult => 'Continue watching',
-    };
-  }
-
   String get _browseContextTitle => switch (tab) {
     _MediaTab.movies => 'Movies library',
     _MediaTab.collections => 'Collections library',
@@ -5533,102 +5521,6 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
             ),
           ),
       ],
-    );
-  }
-
-  Widget _continueWatchingCard() {
-    final values = history.where(_isCurrentRecentContext).toList();
-    if (values.isEmpty) {
-      return const SizedBox.shrink();
-    }
-    final recent = values.first;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child:
-                  recent.posterUrl == null || recent.posterUrl!.trim().isEmpty
-                  ? Container(
-                      width: 96,
-                      height: 128,
-                      color: _LiveTvMediaPaint.panel,
-                      alignment: Alignment.center,
-                      child: const Icon(Icons.movie, size: 34),
-                    )
-                  : NetImage(
-                      recent.posterUrl!,
-                      width: 96,
-                      height: 128,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                        width: 96,
-                        height: 128,
-                        color: _LiveTvMediaPaint.panel,
-                        alignment: Alignment.center,
-                        child: const Icon(Icons.movie, size: 34),
-                      ),
-                    ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _continueWatchingTitle,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Remove from continue watching',
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => unawaited(_removeRecentMedia(recent)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    recent.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  if (recent.subtitle != null)
-                    Text(
-                      recent.subtitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: _LiveTvMediaPaint.onSurface70),
-                    ),
-                  Text(
-                    recent.sourceName ?? recent.sourceId,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: _LiveTvMediaPaint.onSurface60,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            FilledButton.icon(
-              onPressed: () => unawaited(_resumeRecentMedia(recent)),
-              icon: const Icon(Icons.play_arrow),
-              label: const Text('Resume'),
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -6612,6 +6504,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         MediaHomeRow(
           title: 'Continue Watching',
           shape: MediaHomeCardShape.landscape,
+          compact: true,
           cards: continueCards,
         ),
       );
@@ -6620,6 +6513,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       MediaHomeRow(
         title: 'Next Up',
         shape: MediaHomeCardShape.landscape,
+        compact: true,
         cards: [
           for (final entry in jellyfinNextUp)
             _cardForJellyfin(entry, landscape: true),
@@ -7868,16 +7762,11 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                                     ),
                                   )
                                 : null,
-                            content: Column(
-                              children: [
-                                _continueWatchingCard(),
-                                Expanded(
-                                  child: tab == _MediaTab.collections
-                                      ? buildCollectionsCatalog()
-                                      : buildCatalogGrid(),
-                                ),
-                              ],
-                            ),
+                            // Continue Watching lives on the Home tab (a compact
+                            // row), not as a bar above every grid.
+                            content: tab == _MediaTab.collections
+                                ? buildCollectionsCatalog()
+                                : buildCatalogGrid(),
                           ),
                   ),
                   if (loading)

@@ -45,12 +45,16 @@ class MediaHomeRow {
   final MediaHomeCardShape shape;
   final String? actionLabel;
   final VoidCallback? onAction;
+
+  /// Smaller cards, so a row such as Continue Watching leaves room to browse.
+  final bool compact;
   const MediaHomeRow({
     required this.title,
     required this.cards,
     this.shape = MediaHomeCardShape.poster,
     this.actionLabel,
     this.onAction,
+    this.compact = false,
   });
 }
 
@@ -245,7 +249,8 @@ class _HomeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final (cardWidth, cardHeight) = switch (row.shape) {
       MediaHomeCardShape.poster => (140.0, 252.0),
-      MediaHomeCardShape.landscape => (260.0, 196.0),
+      MediaHomeCardShape.landscape =>
+        row.compact ? (190.0, 148.0) : (260.0, 196.0),
       MediaHomeCardShape.tile => (200.0, 96.0),
     };
     return Padding(

@@ -39,3 +39,5 @@ Subtitles: a shared library on the dashboard keeps every subtitle once downloade
 Saved provider lists and the subtitle library now live in the dashboard database instead of the container disk, so they survive redeploys and are shared by every device.
 
 Subtitles: the dashboard now holds the subtitle provider keys and your Jellyfin address as app-wide settings and copies the subtitles Jellyfin already has into the shared library on its own (at start-up and every few hours), so no one has to enter anything in the app.
+
+Movies & Series no longer shows the large Continue Watching bar above the grids; Continue Watching and Next Up on the Home tab use smaller cards so there is room to browse. The Home question no longer clips the tails of p, y and g, and the search and Ask Mavae buttons stack and scale when the screen is narrow. A file name with a stray percent sign no longer stops Movies & Series from loading.
