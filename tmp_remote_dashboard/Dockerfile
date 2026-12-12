@@ -22,6 +22,7 @@ RUN node --check server/mavae-street.mjs && node --test server/mavae-street.test
 RUN node --check server/sound-routes.mjs && node --test server/sound-hub.test.mjs
 RUN node --check server/dvr-routes.mjs && node --check server/dvr-recorder.mjs && node --check server/dvr-store.mjs && node --test server/dvr-routes.test.mjs
 RUN node --check server/media-library-routes.mjs && node --test server/media-library-catalog-version.test.mjs
+RUN node --check server/catalog-cache.mjs && node --test server/catalog-cache.test.mjs
 RUN node --check server/stream-proxy.mjs && node --test server/stream-proxy.test.mjs
 RUN node --check server/ai-routes.mjs && node --check server/ai-provider.mjs && node --check server/ai-planner.mjs && node --test server/ai-routes.test.mjs && node --test server/ai-planner.test.mjs && node --test server/ai-registration.test.mjs
 RUN node --check server/account-routes.mjs && node --check server/account-mailer.mjs && node --check server/account-web/join.js && node --test server/account-routes.test.mjs && node --check server/hub-mavae-routes.mjs && node --test server/hub-mavae-routes.test.mjs && node --check server/mavae-voice.mjs && node --check server/mavae-persona.mjs && node --test server/mavae-voice.test.mjs && node --check server/mavae-lessons.mjs && node --test server/mavae-lessons.test.mjs && node --check server/home-assistant.mjs && node --test server/home-assistant.test.mjs && node --check server/ears.mjs && node --test server/ears.test.mjs && node --check server/mavae-journal.mjs && node --test server/mavae-journal.test.mjs

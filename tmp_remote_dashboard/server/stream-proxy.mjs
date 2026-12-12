@@ -15,7 +15,10 @@ import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import zlib from 'node:zlib';
+import { CatalogCache, catalogKey, classifyCatalogRequest } from './catalog-cache.mjs';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const BLOCKED = new net.BlockList();
@@ -213,6 +216,9 @@ export function registerStreamProxyRoutes(app, {
   maxPlaylistBytes = 8 * 1024 * 1024,
   maxStreamsPerDevice = 24,
   maxPostBytes = 1024 * 1024,
+  catalogCache = new CatalogCache({
+    dir: process.env.CATALOG_CACHE_DIR || path.join(os.tmpdir(), 'mtv-catalog-cache'),
+  }),
 } = {}) {
   if (typeof authenticateDevice !== 'function' || !signer) {
     throw new Error('Stream proxy requires authenticateDevice and signer.');
@@ -321,6 +327,50 @@ export function registerStreamProxyRoutes(app, {
     res.setHeader('Access-Control-Expose-Headers', 'content-length, content-range, accept-ranges, content-type');
   }
 
+  function decodedBody(upstream) {
+    const encoding = String(upstream.headers['content-encoding'] ?? '').toLowerCase();
+    if (encoding === 'gzip' || encoding === 'deflate') return upstream.pipe(zlib.createUnzip());
+    if (encoding === 'br') return upstream.pipe(zlib.createBrotliDecompress());
+    return upstream;
+  }
+
+  /** Fetch a provider list in full for the catalog cache (or report it is too big to keep). */
+  function catalogFetcher(target, headers) {
+    return async () => {
+      const result = await fetchUpstream(target, 'GET', headers, null);
+      const upstream = result.response;
+      const read = await readLimited(decodedBody(upstream), catalogCache.maxEntryBytes);
+      if (read.overflow) {
+        upstream.destroy();
+        return { tooLarge: true };
+      }
+      return {
+        status: upstream.statusCode,
+        contentType: String(upstream.headers['content-type'] ?? ''),
+        body: read.buffer,
+      };
+    };
+  }
+
+  /** Answer from the cache; the stored copy is gzip, so most browsers get it as is. */
+  async function sendCatalog(req, res, key, cacheState) {
+    const meta = catalogCache.index.get(key);
+    const gz = await catalogCache.readGzip(key);
+    if (!meta || !gz) return false;
+    const wantsGzip = /\bgzip\b/i.test(req.get('accept-encoding') ?? '');
+    const body = wantsGzip ? gz : await zlib.promises.gunzip(gz);
+    res.status(200);
+    applyHeaders(res, { headers: { 'content-type': meta.contentType || 'application/octet-stream' } }, {
+      'content-length': String(body.length),
+      ...(wantsGzip ? { 'content-encoding': 'gzip' } : {}),
+      Vary: 'Accept-Encoding',
+      'X-Cache': cacheState,
+      'X-Cache-Age': String(Math.max(0, Math.round((Date.now() - meta.storedAt) / 1000))),
+    });
+    res.end(body);
+    return true;
+  }
+
   function cors(req, res) {
     const origin = req.get('origin');
     if (origin) {
@@ -418,12 +468,14 @@ export function registerStreamProxyRoutes(app, {
       }
       // The app passes provider headers (Authorization, user agent, ...) as
       // `x-up-<name>` so browser-only headers such as cookies are never relayed.
+      const providerHeaders = {};
       for (const [name, value] of Object.entries(req.headers)) {
         if (!name.startsWith('x-up-') || typeof value !== 'string') continue;
         const upstreamName = name.slice(5);
         if (!/^[a-z0-9-]{1,64}$/.test(upstreamName) || UPSTREAM_HEADER_DENY.has(upstreamName)
           || upstreamName.startsWith('proxy-') || upstreamName.startsWith('sec-')) continue;
         headers[upstreamName] = value.slice(0, 4096);
+        providerHeaders[upstreamName] = value.slice(0, 4096);
       }
 
       let payload = null;
@@ -431,6 +483,37 @@ export function registerStreamProxyRoutes(app, {
         payload = await readRequestBody(req, maxPostBytes);
         if (req.get('content-type')) headers['content-type'] = req.get('content-type');
         headers['content-length'] = String(payload.length);
+      }
+
+      // Provider lists (movies, series, channels, guide) are big and slow to
+      // generate; serve a saved copy and refresh it behind the scenes.
+      const catalogKind = classifyCatalogRequest(target, req.method, headers);
+      if (catalogKind && !catalogCache.shouldSkip(catalogKey(target.toString(), providerHeaders))) {
+        const key = catalogKey(target.toString(), providerHeaders);
+        const refreshHeaders = Object.fromEntries(Object.entries(headers)
+          .filter(([name]) => name !== 'if-none-match' && name !== 'if-modified-since'));
+        const fetcher = catalogFetcher(target, refreshHeaders);
+        catalogCache.remember(key, catalogKind, fetcher);
+        const found = await catalogCache.lookup(key, catalogKind);
+        if (found.state === 'fresh' && await sendCatalog(req, res, key, 'HIT')) return undefined;
+        if (found.state === 'stale') {
+          void catalogCache.fill(key, catalogKind, fetcher).catch(() => {});
+          if (await sendCatalog(req, res, key, 'STALE')) return undefined;
+        }
+        const filled = await catalogCache.fill(key, catalogKind, fetcher);
+        if (filled.stored && await sendCatalog(req, res, key, 'MISS')) return undefined;
+        const direct = filled.result;
+        if (direct && !direct.tooLarge) {
+          // Not worth keeping (an error or an empty list): pass it straight on.
+          res.status(direct.status);
+          applyHeaders(res, { headers: { 'content-type': direct.contentType } }, {
+            'content-length': String(direct.body.length),
+            'X-Cache': 'BYPASS',
+          });
+          res.end(direct.body);
+          return undefined;
+        }
+        // Too large to keep: stream it the normal way below.
       }
 
       const result = await fetchUpstream(target, req.method === 'POST' ? 'POST' : 'GET', headers, payload);
@@ -489,5 +572,6 @@ export function registerStreamProxyRoutes(app, {
   app.get('/api/proxy/stream', streamLimit, handleStream);
   app.post('/api/proxy/stream', streamLimit, handleStream);
 
-  return { signer };
+  catalogCache.start?.();
+  return { signer, catalogCache };
 }
