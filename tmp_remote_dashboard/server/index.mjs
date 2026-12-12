@@ -22,7 +22,8 @@ import { authenticateDevice, registerLiveTvRoutes } from './live-tv-routes.mjs';
 import { registerSubtitleRoutes } from './subtitle-routes.mjs';
 import { SubtitleLibrary } from './subtitle-library.mjs';
 import { CatalogCache } from './catalog-cache.mjs';
-import { createMediaStores } from './media-cache-stores.mjs';
+import { createMediaStores, createSettingsReader } from './media-cache-stores.mjs';
+import { JellyfinImporter, startJellyfinSchedule } from './jellyfin-subtitle-import.mjs';
 import { registerMediaLibraryRoutes } from './media-library-routes.mjs';
 import { registerListeningSessionRoutes } from './listening-session-routes.mjs';
 import { registerSoundRoutes } from './sound-routes.mjs';
@@ -493,6 +494,18 @@ const subtitleLibrary = new SubtitleLibrary({
   store: mediaStores.subtitles,
   dailyBudget: Number.parseInt(process.env.SUBTITLE_DAILY_DOWNLOADS ?? '', 10) || 15
 });
+// Provider keys and the Jellyfin address are app-wide settings (database table
+// millitop_tv.subtitle_settings, or the same-named environment variables).
+const subtitleSettings = createSettingsReader(pool);
+const jellyfinImporter = new JellyfinImporter({
+  library: subtitleLibrary,
+  log: (message) => console.warn(message)
+});
+startJellyfinSchedule({
+  importer: jellyfinImporter,
+  getSettings: async () => ({ ...process.env, ...(await subtitleSettings()) }),
+  log: (message) => console.warn(message)
+});
 // Filled in once the stream proxy (registered further down) exists.
 let subtitleHashProbe = null;
 registerSubtitleRoutes(
@@ -507,6 +520,8 @@ registerSubtitleRoutes(
   {
     authenticateDevice,
     library: subtitleLibrary,
+    settings: async () => ({ ...process.env, ...(await subtitleSettings()) }),
+    importer: jellyfinImporter,
     hashProbe: (url) => (subtitleHashProbe ? subtitleHashProbe(url) : Promise.resolve(null))
   }
 );

@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { ImportError, JellyfinImporter, chooseTracks, itemKeys, languageTwo, normalizeBase } from './jellyfin-subtitle-import.mjs';
+import { ImportError, JellyfinImporter, chooseTracks, itemKeys, languageTwo, normalizeBase, startJellyfinSchedule } from './jellyfin-subtitle-import.mjs';
 import { SubtitleLibrary, libraryKeys } from './subtitle-library.mjs';
 
 const SRT = (n) => `1\n00:00:01,000 --> 00:00:02,000\nLine number ${n} of this subtitle.\n`;
@@ -98,4 +98,30 @@ test('a wrong key or unreachable server is reported plainly, before anything run
   const down = new JellyfinImporter({ library, fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
   await assert.rejects(down.start({ url: 'jf.local', apiKey: 'k' }), /could not reach Jellyfin/);
   await assert.rejects(down.start({ url: 'jf.local', apiKey: '' }), /API key/);
+});
+
+test('the schedule imports by itself from the app settings, and does nothing without them', async () => {
+  const library = await lib();
+  const fake = fakeJellyfin([movie]);
+  const importer = new JellyfinImporter({ library, fetchImpl: fake.fetchImpl });
+  const empty = startJellyfinSchedule({ importer, getSettings: async () => ({}), firstDelayMs: 1e9, intervalMs: 1e9 });
+  assert.equal(await empty.runNow(), false);
+  empty.stop();
+  assert.equal(fake.calls.length, 0);
+  const logs = [];
+  const bad = startJellyfinSchedule({
+    importer, getSettings: async () => ({ JELLYFIN_URL: 'jf.local', JELLYFIN_API_KEY: 'wrong' }),
+    firstDelayMs: 1e9, intervalMs: 1e9, log: (m) => logs.push(m),
+  });
+  assert.equal(await bad.runNow(), false);
+  bad.stop();
+  assert.match(logs[0], /rejected the API key/);
+  const good = startJellyfinSchedule({
+    importer, getSettings: async () => ({ JELLYFIN_URL: 'jf.local:8096', JELLYFIN_API_KEY: 'k' }),
+    firstDelayMs: 1e9, intervalMs: 1e9,
+  });
+  assert.equal(await good.runNow(), true);
+  await wait(importer);
+  good.stop();
+  assert.equal(importer.status().imported, 1);
 });

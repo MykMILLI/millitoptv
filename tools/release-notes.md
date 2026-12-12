@@ -38,4 +38,4 @@ Subtitles: a shared library on the dashboard keeps every subtitle once downloade
 
 Saved provider lists and the subtitle library now live in the dashboard database instead of the container disk, so they survive redeploys and are shared by every device.
 
-Subtitles: "Import from Jellyfin" (in the subtitle search's Provider accounts) copies the text subtitles your Jellyfin already has into the shared library, so nothing is downloaded twice.
+Subtitles: the dashboard now holds the subtitle provider keys and your Jellyfin address as app-wide settings and copies the subtitles Jellyfin already has into the shared library on its own (at start-up and every few hours), so no one has to enter anything in the app.

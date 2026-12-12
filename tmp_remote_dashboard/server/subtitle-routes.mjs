@@ -10,7 +10,7 @@
 // OPENSUBTITLES_USERNAME, OPENSUBTITLES_PASSWORD, SUBDL_API_KEY).
 import { inflateRawSync } from 'node:zlib';
 import { libraryKeys, pickBest } from './subtitle-library.mjs';
-import { ImportError, JellyfinImporter } from './jellyfin-subtitle-import.mjs';
+import { ImportError } from './jellyfin-subtitle-import.mjs';
 
 const USER_AGENT = 'MillitopTV v2.1';
 const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024;
@@ -239,7 +239,9 @@ export function registerSubtitleRoutes(app, pool, deviceLimit, {
   fetchImpl = fetch,
   env = process.env,
   library = null,
-  hashProbe = null
+  hashProbe = null,
+  settings = async () => ({}),
+  importer = null
 }) {
   if (typeof deviceLimit !== 'function') throw new Error('Device rate limiter required.');
 
@@ -269,7 +271,7 @@ export function registerSubtitleRoutes(app, pool, deviceLimit, {
       if (!(await authorized(req, res))) return;
       const query = clean(req.body?.query, 200);
       if (!query) return res.status(400).json({ error: 'A title is required.' });
-      const keys = resolveKeys(req.body, env);
+      const keys = resolveKeys(req.body, { ...env, ...(await settings()) });
       if (!keys.openSubtitlesApiKey && !keys.subdlApiKey) {
         return res.status(400).json({
           error: 'No subtitle provider is set up. Add a free OpenSubtitles or SubDL API key.',
@@ -304,7 +306,7 @@ export function registerSubtitleRoutes(app, pool, deviceLimit, {
   app.post('/api/device/subtitles/download', deviceLimit, async (req, res, next) => {
     try {
       if (!(await authorized(req, res))) return;
-      const keys = resolveKeys(req.body, env);
+      const keys = resolveKeys(req.body, { ...env, ...(await settings()) });
       const provider = clean(req.body?.provider, 20);
       const id = clean(req.body?.id, 300);
       let text;
@@ -366,7 +368,7 @@ export function registerSubtitleRoutes(app, pool, deviceLimit, {
         });
       }
 
-      const providerKeys = resolveKeys(req.body, env);
+      const providerKeys = resolveKeys(req.body, { ...env, ...(await settings()) });
       if (!providerKeys.openSubtitlesApiKey && !providerKeys.subdlApiKey) {
         return res.json({ found: false, reason: 'no-provider' });
       }
@@ -414,20 +416,7 @@ export function registerSubtitleRoutes(app, pool, deviceLimit, {
     }
   });
 
-  // Copy the subtitles Jellyfin already has into the library (runs in the
-  // background; poll the status route for progress).
-  const importer = library ? new JellyfinImporter({ library, fetchImpl }) : null;
-  app.post('/api/device/subtitles/import/jellyfin', deviceLimit, async (req, res, next) => {
-    try {
-      if (!(await authorized(req, res))) return;
-      if (!importer) return res.status(400).json({ error: 'The subtitle library is not turned on.' });
-      const given = req.body?.jellyfin && typeof req.body.jellyfin === 'object' ? req.body.jellyfin : {};
-      res.json(await importer.start({ url: given.url, apiKey: given.apiKey }));
-    } catch (error) {
-      fail(res, next, error);
-    }
-  });
-
+  // Progress of the automatic Jellyfin import (the dashboard runs it on a schedule).
   app.post('/api/device/subtitles/import/jellyfin/status', deviceLimit, async (req, res, next) => {
     try {
       if (!(await authorized(req, res))) return;

@@ -12769,14 +12769,6 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     final subdlKey = TextEditingController(
       text: prefs['subdlApiKey']?.toString() ?? '',
     );
-    final jellyfinUrl = TextEditingController(
-      text: prefs['jellyfinUrl']?.toString() ?? '',
-    );
-    final jellyfinKey = TextEditingController(
-      text: prefs['jellyfinApiKey']?.toString() ?? '',
-    );
-    var importing = false;
-    var importMessage = '';
     var busy = false;
     var localError = '';
     var showKeys = false;
@@ -12788,42 +12780,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       'openSubtitlesUsername': openUser.text.trim(),
       'openSubtitlesPassword': openPass.text.trim(),
       'subdlApiKey': subdlKey.text.trim(),
-      'jellyfinUrl': jellyfinUrl.text.trim(),
-      'jellyfinApiKey': jellyfinKey.text.trim(),
     };
-
-    Future<void> runJellyfinImport() async {
-      void refresh() {
-        try {
-          setDialog?.call(() {});
-        } catch (_) {
-          // The dialog was closed; the dashboard keeps importing anyway.
-        }
-      }
-
-      importing = true;
-      importMessage = 'Starting...';
-      refresh();
-      try {
-        await _saveSubtitleProviderPrefs(typedKeys());
-        final service = OnlineSubtitles();
-        var status = await service.startJellyfinImport(
-          url: jellyfinUrl.text.trim(),
-          apiKey: jellyfinKey.text.trim(),
-        );
-        while (status.running && mounted) {
-          importMessage = status.progress;
-          refresh();
-          await Future<void>.delayed(const Duration(seconds: 2));
-          status = await service.jellyfinImportStatus();
-        }
-        importMessage = status.error.isNotEmpty ? status.error : status.summary;
-      } catch (error) {
-        importMessage = '$error'.replaceFirst('Bad state: ', '');
-      }
-      importing = false;
-      refresh();
-    }
 
     Future<void> doSearch() async {
       busy = true;
@@ -12947,49 +12904,6 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                             labelText: 'SubDL API key (alternative)',
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        const Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            'Already have subtitles in Jellyfin? Copy them '
-                            'into the library so nothing is downloaded twice.',
-                          ),
-                        ),
-                        TextField(
-                          controller: jellyfinUrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Jellyfin address',
-                            hintText: 'http://192.168.1.208:8096',
-                          ),
-                        ),
-                        TextField(
-                          controller: jellyfinKey,
-                          obscureText: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Jellyfin API key',
-                          ),
-                        ),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            child: FilledButton(
-                              onPressed: importing
-                                  ? null
-                                  : () => unawaited(runJellyfinImport()),
-                              child: Text(
-                                importing
-                                    ? 'Importing...'
-                                    : 'Import from Jellyfin',
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (importMessage.isNotEmpty)
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(importMessage),
-                          ),
                       ],
                     ),
                     for (final item in results)

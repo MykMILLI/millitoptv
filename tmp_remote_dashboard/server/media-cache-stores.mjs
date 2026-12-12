@@ -260,3 +260,24 @@ export function createMediaStores(pool, { dir, log } = {}) {
       : new FileCatalogStore(`${dir}/catalog`),
   };
 }
+
+/**
+ * App-wide settings kept in the database (millitop_tv.subtitle_settings),
+ * keyed by environment-variable name. Cached briefly; an unreachable table
+ * simply means "no settings".
+ */
+export function createSettingsReader(pool, { ttlMs = 60000, now = () => Date.now() } = {}) {
+  let cached = null;
+  let at = 0;
+  return async () => {
+    if (cached && now() - at < ttlMs) return cached;
+    try {
+      const result = await pool.query(`SELECT key, value FROM ${T}.subtitle_settings`);
+      cached = Object.fromEntries(result.rows.map((row) => [row.key, String(row.value)]));
+    } catch {
+      cached = cached ?? {};
+    }
+    at = now();
+    return cached;
+  };
+}

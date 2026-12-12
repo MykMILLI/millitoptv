@@ -11,48 +11,6 @@ class SubtitleKeysMissing implements Exception {
       'No subtitle provider is set up. Add a free OpenSubtitles or SubDL API key.';
 }
 
-/// How far the dashboard has got copying Jellyfin's subtitles into the library.
-class JellyfinImportStatus {
-  const JellyfinImportStatus({
-    required this.running,
-    required this.error,
-    required this.total,
-    required this.scanned,
-    required this.imported,
-    required this.skipped,
-    required this.failed,
-  });
-
-  factory JellyfinImportStatus.fromJson(Map<String, dynamic> json) {
-    int number(String name) => (json[name] as num?)?.toInt() ?? 0;
-    return JellyfinImportStatus(
-      running: json['running'] == true,
-      error: json['error']?.toString() ?? '',
-      total: number('total'),
-      scanned: number('scanned'),
-      imported: number('imported'),
-      skipped: number('skipped'),
-      failed: number('failed'),
-    );
-  }
-
-  final bool running;
-  final String error;
-  final int total;
-  final int scanned;
-  final int imported;
-  final int skipped;
-  final int failed;
-
-  String get progress =>
-      'Checked $scanned of $total videos · $imported subtitles added';
-
-  String get summary =>
-      'Done: $imported subtitles added from Jellyfin'
-      '${skipped > 0 ? ', $skipped already in the library or without text' : ''}'
-      '${failed > 0 ? ', $failed could not be read' : ''}.';
-}
-
 /// A subtitle the dashboard found on its own for the video being played.
 class AutoSubtitle {
   const AutoSubtitle({
@@ -137,26 +95,6 @@ class OnlineSubtitles {
         for (final row in rows)
           if (row is Map) OnlineSubtitle.fromJson(Map<String, dynamic>.from(row)),
     ];
-  }
-
-  /// Starts copying the subtitles Jellyfin already has into the library. The
-  /// dashboard does the work in the background; poll [jellyfinImportStatus].
-  Future<JellyfinImportStatus> startJellyfinImport({
-    required String url,
-    required String apiKey,
-  }) async {
-    final data = await _post('/api/device/subtitles/import/jellyfin', {
-      'jellyfin': {'url': url, 'apiKey': apiKey},
-    });
-    return JellyfinImportStatus.fromJson(data);
-  }
-
-  Future<JellyfinImportStatus> jellyfinImportStatus() async {
-    final data = await _post(
-      '/api/device/subtitles/import/jellyfin/status',
-      const {},
-    );
-    return JellyfinImportStatus.fromJson(data);
   }
 
   /// What a media server does on its own: the dashboard checks its library,

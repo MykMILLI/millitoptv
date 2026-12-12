@@ -35,7 +35,7 @@ function zipOf(name, content, deflate) {
   return Buffer.concat([local, nameBytes, data, central, nameBytes, end]);
 }
 
-async function start({ fetchImpl, env = {}, authed = true, library = null, hashProbe = null }) {
+async function start({ fetchImpl, env = {}, authed = true, library = null, hashProbe = null, settings = undefined }) {
   const app = express();
   app.use(express.json());
   const pool = { connect: async () => ({ release() {} }) };
@@ -44,7 +44,8 @@ async function start({ fetchImpl, env = {}, authed = true, library = null, hashP
     fetchImpl,
     env,
     library,
-    hashProbe
+    hashProbe,
+    ...(settings ? { settings } : {})
   });
   app.use((error, _req, res, _next) => res.status(500).json({ error: String(error) }));
   const server = createServer(app);
@@ -250,4 +251,18 @@ test('a subtitle the viewer picks by hand is saved for every device', async (t) 
   const auto = await server.post('/api/device/subtitles/auto', { query: 'The Body', year: 2023, language: 'en' });
   assert.equal(auto.body.found, true);
   assert.equal(auto.body.source, 'library');
+});
+
+test('app-wide settings supply the provider keys, so nobody enters anything in the app', async (t) => {
+  const library = new SubtitleLibrary({ dir: await fs.mkdtemp(path.join(os.tmpdir(), 'autolib-')) });
+  const fake = fakeOpenSubtitles({ exactRows: [], titleRows: [row(21, { downloads: 5 })] });
+  const server = await start({
+    fetchImpl: fake.fetchImpl,
+    library,
+    settings: async () => ({ OPENSUBTITLES_API_KEY: 'app', OPENSUBTITLES_USERNAME: 'u', OPENSUBTITLES_PASSWORD: 'p' })
+  });
+  t.after(() => server.close());
+  const out = await server.post('/api/device/subtitles/auto', { query: 'Some Film', year: 2020, language: 'en' });
+  assert.equal(out.body.found, true);
+  assert.equal(out.body.release, 'Rel 21');
 });

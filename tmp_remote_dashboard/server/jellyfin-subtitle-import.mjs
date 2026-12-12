@@ -200,3 +200,30 @@ export class JellyfinImporter {
     }
   }
 }
+
+/**
+ * Runs the import by itself: shortly after the dashboard starts and then every
+ * few hours, so new Jellyfin subtitles reach the library with nobody pressing
+ * anything. The address and key come from the app-wide settings
+ * (JELLYFIN_URL, JELLYFIN_API_KEY); with none set it does nothing.
+ */
+export function startJellyfinSchedule({
+  importer, getSettings, intervalMs = 6 * 60 * 60 * 1000, firstDelayMs = 60 * 1000, log = () => {},
+}) {
+  const run = async () => {
+    try {
+      const settings = await getSettings();
+      if (!settings.JELLYFIN_URL || !settings.JELLYFIN_API_KEY) return false;
+      await importer.start({ url: settings.JELLYFIN_URL, apiKey: settings.JELLYFIN_API_KEY });
+      return true;
+    } catch (error) {
+      log(`jellyfin subtitle import: ${error?.message ?? error}`);
+      return false;
+    }
+  };
+  const first = setTimeout(() => { void run(); }, firstDelayMs);
+  const every = setInterval(() => { void run(); }, intervalMs);
+  first.unref?.();
+  every.unref?.();
+  return { runNow: run, stop: () => { clearTimeout(first); clearInterval(every); } };
+}
