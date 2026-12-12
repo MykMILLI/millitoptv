@@ -33,7 +33,7 @@ $optional = @('server/ai-provider.mjs', 'server/ai-planner.mjs')
 # Files owned by this deploy: copied as they are.
 $added = @(
   'server/media-cache-stores.mjs', 'server/media-cache-stores.test.mjs', 'server/media-cache-schema.sql',
-  'server/catalog-cache.mjs', 'server/catalog-cache.test.mjs', 'server/subtitle-library.mjs', 'server/subtitle-library.test.mjs',
+  'server/catalog-cache.mjs', 'server/catalog-cache.test.mjs', 'server/subtitle-library.mjs', 'server/subtitle-library.test.mjs', 'server/jellyfin-subtitle-import.mjs', 'server/jellyfin-subtitle-import.test.mjs',
   'server/stream-proxy.mjs', 'server/stream-proxy.test.mjs',
   # Rooms (synced multi-room audio) and NFC tag automation.
   'server/sound-hub.mjs', 'server/sound-hub.test.mjs', 'server/sound-routes.mjs', 'server/sound-schema.sql',

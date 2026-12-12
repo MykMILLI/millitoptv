@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { FallbackStore, FileCatalogStore, FileSubtitleStore, PgCatalogStore, PgSubtitleStore, createMediaStores } from './media-cache-stores.mjs';
+import { FallbackStore, FileCatalogStore, FileSubtitleStore, PgCatalogStore, PgSubtitleStore, createMediaStores, createSettingsReader } from './media-cache-stores.mjs';
 import { SubtitleLibrary, libraryKeys } from './subtitle-library.mjs';
 import { CatalogCache, catalogKey } from './catalog-cache.mjs';
 
@@ -100,4 +100,19 @@ test('the file stores still round-trip (used only as a fallback)', async () => {
   await cat.remove(key);
   assert.equal(await cat.read(key), null);
   void FallbackStore;
+});
+
+test('app settings are read from the table, cached briefly, and an unreachable table means none', async () => {
+  let calls = 0;
+  let clock = 0;
+  const pool = { query: async () => { calls += 1; return { rows: [{ key: 'JELLYFIN_URL', value: 'http://x:8096' }] }; } };
+  const read = createSettingsReader(pool, { ttlMs: 1000, now: () => clock });
+  assert.deepEqual(await read(), { JELLYFIN_URL: 'http://x:8096' });
+  await read();
+  assert.equal(calls, 1);
+  clock = 2000;
+  await read();
+  assert.equal(calls, 2);
+  const broken = createSettingsReader({ query: async () => { throw new Error('no table'); } });
+  assert.deepEqual(await broken(), {});
 });

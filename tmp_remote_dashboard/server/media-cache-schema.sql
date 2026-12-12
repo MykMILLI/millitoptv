@@ -30,17 +30,26 @@ CREATE TABLE IF NOT EXISTS millitop_tv.catalog_cache_entries (
   stored_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- App-wide subtitle settings (provider keys, Jellyfin address), set once by the
+-- owner. Keys are the same names as the server environment variables.
+CREATE TABLE IF NOT EXISTS millitop_tv.subtitle_settings (
+  key text PRIMARY KEY,
+  value text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE millitop_tv.subtitle_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE millitop_tv.subtitle_library_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE millitop_tv.subtitle_library_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE millitop_tv.subtitle_library_usage ENABLE ROW LEVEL SECURITY;
 ALTER TABLE millitop_tv.catalog_cache_entries ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON millitop_tv.subtitle_library_records, millitop_tv.subtitle_library_keys,
- millitop_tv.subtitle_library_usage, millitop_tv.catalog_cache_entries FROM PUBLIC;
+ millitop_tv.subtitle_library_usage, millitop_tv.catalog_cache_entries, millitop_tv.subtitle_settings FROM PUBLIC;
 DO $$ DECLARE r text; BEGIN
  FOREACH r IN ARRAY ARRAY['anon','authenticated'] LOOP
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
-   EXECUTE format('REVOKE ALL ON millitop_tv.subtitle_library_records, millitop_tv.subtitle_library_keys, millitop_tv.subtitle_library_usage, millitop_tv.catalog_cache_entries FROM %I', r);
+   EXECUTE format('REVOKE ALL ON millitop_tv.subtitle_library_records, millitop_tv.subtitle_library_keys, millitop_tv.subtitle_library_usage, millitop_tv.catalog_cache_entries, millitop_tv.subtitle_settings FROM %I', r);
   END IF;
  END LOOP;
 END $$;
@@ -49,9 +58,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON millitop_tv.subtitle_library_records TO 
 GRANT SELECT, INSERT, UPDATE, DELETE ON millitop_tv.subtitle_library_keys TO "millitop_tv_api";
 GRANT SELECT, INSERT, UPDATE ON millitop_tv.subtitle_library_usage TO "millitop_tv_api";
 GRANT SELECT, INSERT, UPDATE, DELETE ON millitop_tv.catalog_cache_entries TO "millitop_tv_api";
+GRANT SELECT ON millitop_tv.subtitle_settings TO "millitop_tv_api";
 
 DO $$ DECLARE t text; BEGIN
- FOREACH t IN ARRAY ARRAY['subtitle_library_records','subtitle_library_keys','subtitle_library_usage','catalog_cache_entries'] LOOP
+ FOREACH t IN ARRAY ARRAY['subtitle_library_records','subtitle_library_keys','subtitle_library_usage','catalog_cache_entries','subtitle_settings'] LOOP
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'millitop_tv' AND tablename = t AND policyname = t || '_backend') THEN
    EXECUTE format('CREATE POLICY %I ON millitop_tv.%I FOR ALL TO "millitop_tv_api" USING (true) WITH CHECK (true)', t || '_backend', t);
   END IF;

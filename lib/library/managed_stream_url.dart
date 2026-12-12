@@ -24,7 +24,7 @@ String managedPathToStreamUrl(String value, {bool? windows}) {
         .group(2)!
         .split('/')
         .where((segment) => segment.trim().isNotEmpty)
-        .map((segment) => _decodeLeniently(segment).trim())
+        .map((segment) => decodeLeniently(segment).trim())
         .join(r'\');
     if (host.isNotEmpty && sharePath.isNotEmpty) {
       return Uri.file(
@@ -44,7 +44,8 @@ String managedPathToStreamUrl(String value, {bool? windows}) {
   return Uri.file(path, windows: true).toString();
 }
 
-String _decodeLeniently(String segment) {
+/// Percent-decodes [segment]; one with a stray `%` is kept as it is.
+String decodeLeniently(String segment) {
   try {
     return Uri.decodeComponent(segment);
   } on ArgumentError {
