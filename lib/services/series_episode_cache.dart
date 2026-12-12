@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'continue_watching.dart';
+import 'home_preferences.dart';
 import 'jellyfin_client.dart';
 import 'sync_merge.dart';
 
@@ -26,6 +27,22 @@ class CachedEpisode {
 
   /// "S2E5 · Title", the same shape the history subtitle uses.
   String get label => 'S${season}E$episode · $title';
+
+  QueuedEpisode toQueued() => QueuedEpisode(
+    id: id,
+    title: title,
+    streamUrl: streamUrl,
+    season: season,
+    episode: episode,
+  );
+
+  static CachedEpisode fromQueued(QueuedEpisode queued) => CachedEpisode(
+    id: queued.id,
+    title: queued.title,
+    streamUrl: queued.streamUrl,
+    season: queued.season,
+    episode: queued.episode,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -75,6 +92,25 @@ class ContinueTarget {
   });
 
   CachedEpisode? get next => index + 1 < all.length ? all[index + 1] : null;
+}
+
+/// The one rule for "what is up next".
+class UpNext {
+  /// The episode at [index] and the ones after it, as they travel with the
+  /// watch history.
+  static List<QueuedEpisode> queueFrom(List<CachedEpisode> ordered, int index) {
+    if (index < 0 || index >= ordered.length) {
+      return const <QueuedEpisode>[];
+    }
+    return [
+      for (final entry in ordered.skip(index).take(LiveTvRecentMedia.queueLimit))
+        entry.toQueued(),
+    ];
+  }
+
+  /// The episode after [currentUrl] in [queue], or null at its end.
+  static QueuedEpisode? after(List<QueuedEpisode> queue, String? currentUrl) =>
+      ContinueWatching.nextQueued(queue, currentUrl);
 }
 
 class SeriesEpisodeCache {
@@ -190,6 +226,13 @@ class ContinuePlayback {
   final String? posterUrl;
   final List<CachedEpisode> episodes;
   final int episodeIndex;
+
+  /// True when the last episode was finished and this is the one after it.
+  final bool advanced;
+
+  /// What to write back to the history so every device follows along: the
+  /// episode being started and the ones after it.
+  final List<QueuedEpisode> queue;
   const ContinuePlayback({
     required this.title,
     required this.streamUrl,
@@ -197,6 +240,8 @@ class ContinuePlayback {
     this.posterUrl,
     this.episodes = const <CachedEpisode>[],
     this.episodeIndex = 0,
+    this.advanced = false,
+    this.queue = const <QueuedEpisode>[],
   });
 }
 
@@ -226,7 +271,13 @@ class ContinuePlanner {
         posterUrl: recent.posterUrl,
       );
     }
-    final episodes = await episodesFor(recent.sourceId, recent.mediaId);
+    // This device's full list when it has one that knows the episode;
+    // otherwise the queue that travelled with the history entry, which is
+    // what lets a device that never opened the series play the right episode.
+    var episodes = await episodesFor(recent.sourceId, recent.mediaId);
+    if (!episodes.any((entry) => entry.streamUrl == url)) {
+      episodes = [for (final queued in recent.upNext) CachedEpisode.fromQueued(queued)];
+    }
     final target = SeriesEpisodeCache.resolve(item, episodes);
     if (target == null || jellyfinItemIdFromUrl(target.episode.streamUrl) != null) {
       return null;
@@ -238,6 +289,8 @@ class ContinuePlanner {
       posterUrl: target.episode.posterUrl ?? recent.posterUrl,
       episodes: target.all,
       episodeIndex: target.index,
+      advanced: target.advanced,
+      queue: UpNext.queueFrom(target.all, target.index),
     );
   }
 }

@@ -85,7 +85,58 @@ class LiveTvRecentChannel {
   }
 }
 
+/// One episode in a series' "up next" queue, small enough to travel with the
+/// watch history from device to device.
+class QueuedEpisode {
+  final String id;
+  final String title;
+  final String streamUrl;
+  final int season;
+  final int episode;
+  const QueuedEpisode({
+    required this.id,
+    required this.title,
+    required this.streamUrl,
+    required this.season,
+    required this.episode,
+  });
+
+  /// "S2E5 · Title".
+  String get label => 'S${season}E$episode · $title';
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'streamUrl': streamUrl,
+    'season': season,
+    'episode': episode,
+  };
+
+  static QueuedEpisode? fromJson(Object? raw) {
+    if (raw is! Map) {
+      return null;
+    }
+    final url = raw['streamUrl']?.toString().trim() ?? '';
+    if (url.isEmpty) {
+      return null;
+    }
+    int number(Object? value) =>
+        value is num ? value.toInt() : int.tryParse('$value') ?? 0;
+    return QueuedEpisode(
+      id: raw['id']?.toString() ?? '',
+      title: raw['title']?.toString() ?? '',
+      streamUrl: url,
+      season: number(raw['season']),
+      episode: number(raw['episode']),
+    );
+  }
+}
+
 class LiveTvRecentMedia {
+  /// How many episodes travel with a history entry: the one being watched and
+  /// the ones right after it.
+  static const int queueLimit = 6;
+
   final String sourceId;
   final String? sourceName;
   final String mediaType;
@@ -95,6 +146,11 @@ class LiveTvRecentMedia {
   final String? posterUrl;
   final String? streamUrl;
   final DateTime watchedAtUtc;
+
+  /// For a series: the episode in [streamUrl] first, then the next few in
+  /// order. It syncs with the history, so any device can play what is next
+  /// even if it never opened the series.
+  final List<QueuedEpisode> upNext;
   const LiveTvRecentMedia({
     required this.sourceId,
     this.sourceName,
@@ -105,6 +161,7 @@ class LiveTvRecentMedia {
     this.posterUrl,
     this.streamUrl,
     required this.watchedAtUtc,
+    this.upNext = const <QueuedEpisode>[],
   });
 
   Map<String, dynamic> toJson() => {
@@ -117,6 +174,7 @@ class LiveTvRecentMedia {
     'posterUrl': posterUrl,
     'streamUrl': streamUrl,
     'watchedAtUtc': watchedAtUtc.toIso8601String(),
+    if (upNext.isNotEmpty) 'upNext': [for (final e in upNext) e.toJson()],
   };
 
   static LiveTvRecentMedia fromJson(Map<String, dynamic> json) {
@@ -149,6 +207,11 @@ class LiveTvRecentMedia {
       posterUrl: posterUrl == null || posterUrl.isEmpty ? null : posterUrl,
       streamUrl: streamUrl == null || streamUrl.isEmpty ? null : streamUrl,
       watchedAtUtc: watchedAt,
+      upNext: [
+        if (json['upNext'] is List)
+          for (final raw in json['upNext'] as List)
+            if (QueuedEpisode.fromJson(raw) case final episode?) episode,
+      ].take(queueLimit).toList(),
     );
   }
 }
@@ -1240,6 +1303,7 @@ class HomePreferences {
     required Set<String> episodeUrls,
     required String streamUrl,
     String? subtitle,
+    List<QueuedEpisode> upNext = const <QueuedEpisode>[],
   }) async {
     final current = await liveTvRecentMedia(profile);
     final index = current.indexWhere(
@@ -1259,6 +1323,8 @@ class HomePreferences {
       posterUrl: old.posterUrl,
       streamUrl: streamUrl,
       watchedAtUtc: DateTime.now().toUtc(),
+      // The old queue starts at the wrong episode now: replace it, never keep it.
+      upNext: upNext.take(LiveTvRecentMedia.queueLimit).toList(),
     );
     await upsertLiveTvRecentMedia(profile, updated);
     return true;
