@@ -24,6 +24,7 @@ import asyncio
 import hmac
 import logging
 import os
+import re
 import threading
 
 import numpy as np
@@ -36,6 +37,7 @@ logging.basicConfig(level=logging.INFO)
 
 DATA = os.environ.get('DATA_DIR', '/data')
 MODELS = os.path.join(DATA, 'models')
+VOCAB = os.environ.get('WHISPER_VOCAB', 'Hey Mavae. Mykal, Rachel, Harley and Avery. Did the Cavs win? The Browns and the Guardians.')
 os.makedirs(MODELS, exist_ok=True)
 
 
@@ -89,10 +91,11 @@ class Models:
         return self._full
 
     def transcribe(self, audio: np.ndarray, quick: bool) -> str:
+        # The words Whisper should expect in a full phrase (names and teams it would otherwise mishear, like "calves" for "Cavs").
         with self.lock:
             segments, _ = self.whisper(quick).transcribe(
                 audio.astype(np.float32) / 32768.0, language='en', beam_size=1 if quick else 5,
-                initial_prompt='Hey Mavae.', condition_on_previous_text=False, vad_filter=False,
+                initial_prompt='Hey Mavae.' if quick else VOCAB, condition_on_previous_text=False, vad_filter=False,
             )
             return ' '.join(s.text.strip() for s in segments).strip()
 
@@ -204,6 +207,7 @@ async def listen(ws: WebSocket):
     settings = Settings(
         allow_name_only=ws.headers.get('x-name-only') == '1',
         voices_only=ws.headers.get('x-voices-only', '1') != '0',
+        owner=re.sub(r"[^A-Za-z0-9 _'.-]", '', ws.headers.get('x-person', ''))[:64],
     )
     await ws.accept()
     listener = Listener(household, book, models.transcribe, segmenter=Segmenter(vad=_vad()),

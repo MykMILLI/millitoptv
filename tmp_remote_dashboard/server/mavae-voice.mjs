@@ -33,8 +33,13 @@ const CLIP_TTL_MS = 10 * 60 * 1000;
 const MAX_CLIPS = 200;
 const MAX_TEXT = 600;
 
+// How names are SAID, never how they're written: the written name stays exactly as the family spells it.
+export const SAY_AS = { Mykal: 'Michael' };
+
 export function speechText(raw) {
-  return spokenSlang(String(raw ?? ''))
+  let text = spokenSlang(String(raw ?? ''));
+  for (const [name, said] of Object.entries(SAY_AS)) text = text.replace(new RegExp(`\\b${name}\\b`, 'g'), said);
+  return text
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B50}\u{FE0F}]/gu, '')
     .replace(/[*_`#>]+/g, '')
     .replace(/https?:\/\/\S+/g, 'the link')

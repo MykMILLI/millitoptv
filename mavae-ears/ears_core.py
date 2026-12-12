@@ -173,7 +173,7 @@ class VoiceBook:
         """How much this voice sounds like one person: the better of their average voice and
         their three closest recordings (people sound different across a day; this copes)."""
         centroid = float(np.dot(e, _unit(entry['embedding'])))
-        each = sorted((float(np.dot(e, _unit(x))) for x in entry.get('each') or []), reverse=True)
+        each = sorted((float(np.dot(e, _unit(x))) for x in (entry.get('each') or []) + (entry.get('heard') or [])), reverse=True)
         close = float(np.mean(each[:3])) if len(each) >= 3 else -1.0
         return max(centroid, close)
 
@@ -221,6 +221,39 @@ class VoiceBook:
     def has_voices(self, household: str) -> bool:
         return bool(self._load(household))
 
+    MAX_HEARD = 12            # voices learned from everyday use (other microphones), newest kept
+    OWNER_FLOOR = 0.30        # the device's own signed-in person, when their voice is the closest match
+
+    def match(self, household: str, audio: np.ndarray, owner: str = '') -> dict:
+        """Who is talking: {'who', 'score', 'sure', 'embedding'}. A clear match counts for anyone; on someone's own
+        device (owner) their voice also counts when it's the closest one, even if this microphone makes them
+        sound a bit different from when they trained her."""
+        data = self._load(household)
+        if not data or len(audio) < RATE // 2:
+            return {'who': None, 'score': 0.0, 'sure': False, 'embedding': None}
+        e = _unit(self.embed(audio))
+        scored = sorted(((self._score(e, v), p) for p, v in data.items()), reverse=True)
+        best, who = scored[0]
+        second = scored[1][0] if len(scored) > 1 else -1.0
+        if best >= self.threshold and best - second >= self.margin:
+            return {'who': who, 'score': round(best, 3), 'sure': best >= self.threshold + 0.08, 'embedding': e}
+        if owner and who == owner and best >= self.OWNER_FLOOR and best - second >= self.margin / 2:
+            return {'who': who, 'score': round(best, 3), 'sure': False, 'owner': True, 'embedding': e}
+        return {'who': None, 'score': round(best, 3), 'sure': False, 'embedding': e}
+
+    def learn(self, household: str, person: str, embedding: np.ndarray) -> bool:
+        """Remember how a person sounds on another microphone, so training once is enough.
+        Never replaces their own training recordings; keeps the newest few everyday samples."""
+        with self.lock:
+            data = self._load(household)
+            entry = data.get(person)
+            if not entry or embedding is None:
+                return False
+            heard = (entry.get('heard') or []) + [[round(float(x), 5) for x in _unit(embedding)]]
+            entry['heard'] = heard[-self.MAX_HEARD:]
+            self._save(household, data)
+        return True
+
     def identify(self, household: str, audio: np.ndarray) -> tuple[Optional[str], float]:
         data = self._load(household)
         if not data or len(audio) < RATE // 2:
@@ -241,6 +274,7 @@ class Settings:
     voices_only: bool = True           # once voices are enrolled, ignore wake words from unknown voices
     command_timeout_s: float = 6.0
     max_wake_check_s: float = 6.0      # longer phrases are conversation/TV, not a wake word
+    owner: str = ''                    # the person signed in on this device (their own phone, tablet or browser)
 
 
 @dataclass
@@ -256,23 +290,32 @@ class Listener:
     mode: str = 'idle'                 # idle | command
     since: float = 0.0
     wake_speaker: Optional[str] = None
+    wake_audio: Optional[np.ndarray] = None
     clock: Callable[[], float] = time.monotonic
 
     def push_to_talk(self) -> list[dict]:
-        self.mode, self.since, self.wake_speaker = 'command', self.clock(), None
+        self.mode, self.since, self.wake_speaker, self.wake_audio = 'command', self.clock(), None, None
         self.segmenter.set_end_silence(900)
         return [{'type': 'listening'}]
 
-    def _speaker(self, audio: np.ndarray) -> tuple[Optional[str], float]:
+    def _speaker(self, audio: np.ndarray, learn: bool = False) -> tuple[Optional[str], float]:
         try:
-            return self.book.identify(self.household, audio)
+            found = self.book.match(self.household, audio, self.settings.owner)
         except Exception:
             return None, 0.0
+        # A clear match on a good long phrase teaches her how this person sounds on this microphone.
+        if learn and found.get('who') and len(audio) >= int(RATE * 1.5) and (found.get('sure') or found.get('owner')):
+            try:
+                self.book.learn(self.household, found['who'], found.get('embedding'))
+            except Exception:
+                pass
+        return found.get('who'), found.get('score', 0.0)
 
     def _heard(self, text: str, audio: np.ndarray, woke: bool) -> dict:
-        who, score = self._speaker(audio)
+        both = audio if self.wake_audio is None else np.concatenate([self.wake_audio, audio])
+        who, score = self._speaker(both, learn=True)   # "Hey Mavae" + what they asked: much more voice to go on
         who = who or self.wake_speaker
-        self.mode, self.wake_speaker = 'idle', None
+        self.mode, self.wake_speaker, self.wake_audio = 'idle', None, None
         self.segmenter.set_end_silence(700)
         return {'type': 'heard', 'text': text, 'speaker': who, 'confidence': score, 'wake': woke}
 
@@ -283,7 +326,7 @@ class Listener:
             self.mode, self.since = 'command', self.clock()
             self.segmenter.set_end_silence(900)
         if self.mode == 'command' and self.clock() - self.since > self.settings.command_timeout_s and not self.segmenter.phrase:
-            self.mode = 'idle'
+            self.mode, self.wake_audio = 'idle', None
             self.segmenter.set_end_silence(700)
             events.append({'type': 'timeout'})
         for phrase in self.segmenter.feed(pcm):
@@ -297,19 +340,21 @@ class Listener:
             if not text:
                 return []
             return [self._heard(text, audio, True)]
-        if self.wake_model is not None or seconds > self.settings.max_wake_check_s:
-            return []  # a trained model handles waking; long talk isn't a wake word
+        if seconds > self.settings.max_wake_check_s:
+            return []  # long talk isn't a wake word
+        # With a trained wake-word model, Whisper still listens for "Hey Mavae" as a backup, so a wake the
+        # model misses (an accent, a cold, a noisy room) isn't lost.
         quick = self.transcribe(audio, True)
         rest = find_wake(quick, self.settings.allow_name_only)
         if rest is None:
             return []
-        who, score = self._speaker(audio)
+        who, score = self._speaker(audio, learn=len(rest.split()) >= 2)
         if who is None and self.settings.voices_only and self.book.has_voices(self.household):
             return []  # TV or a visitor said it; ignore
         if len(rest.split()) >= 2:
             full = strip_wake(self.transcribe(audio, False)) or rest
             return [{'type': 'wake'}, self._heard_with(full, who, score)]
-        self.mode, self.since, self.wake_speaker = 'command', self.clock(), who
+        self.mode, self.since, self.wake_speaker, self.wake_audio = 'command', self.clock(), who, audio
         self.segmenter.set_end_silence(900)
         return [{'type': 'wake', 'speaker': who}]
 

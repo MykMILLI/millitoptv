@@ -81,6 +81,7 @@ export function attachEarsProxy(server, { tickets, config = earsConfig, log = co
       'x-household': String(info.household),
       'x-name-only': info.nameOnly ? '1' : '0',
       'x-voices-only': info.voicesOnly === false ? '0' : '1',
+      ...(info.person ? { 'x-person': info.person } : {}),   // the signed-in person: their own device counts as them
     };
     for (const h of PASS) if (req.headers[h]) headers[h] = req.headers[h];
     const client = target.protocol === 'https:' ? https : http;
@@ -185,7 +186,8 @@ export function registerEarsRoutes(app, { pool, tickets, limiter, bridgeKey, sam
     const household = await hubHousehold(req, res);
     if (!household) return;
     if (!config()) return res.status(503).json({ ok: false, error: "Mavae's ears aren't set up yet." });
-    res.json({ ok: true, ticket: tickets.issue({ household, nameOnly: req.body?.name_only === true, voicesOnly: req.body?.voices_only !== false }), path: '/api/mavae/ears' });
+    res.json({ ok: true, ticket: tickets.issue({ household, nameOnly: req.body?.name_only === true, voicesOnly: req.body?.voices_only !== false,
+      person: String(req.body?.member?.name ?? '').replace(/[^A-Za-z0-9 _'.-]/g, '').slice(0, 64) }), path: '/api/mavae/ears' });
   });
 
   app.post('/api/hub/ears/enroll', limit, async (req, res) => {

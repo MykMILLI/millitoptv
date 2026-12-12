@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { homeContext, hubMavaeAnswer, parseModelAnswer, readBridgeKey, registerHubMavaeRoutes, studyIntent, systemPrompt } from './hub-mavae-routes.mjs';
+import { shouldThink } from './hub-mavae-routes.mjs';
 
 test('open requests navigate', () => {
   assert.equal(hubMavaeAnswer('open the calendar').actions[0].url, '/calendar');
@@ -108,7 +109,7 @@ test('Mavae is told what is happening at home today', () => {
   const home = homeContext({ today: ['Bedtime is 8:30 PM. Rachel reads tonight; Harley picks the book and Avery picks the movie.', 42] });
   assert.equal(home.today.length, 1);
   assert.match(systemPrompt({ name: 'Mykal Mills' }, home), /Rachel reads tonight/);
-  assert.doesNotMatch(systemPrompt({ name: 'Mykal' }, homeContext({})), /happening at home/);
+  assert.doesNotMatch(systemPrompt({ name: 'Mykal' }, homeContext({})), /What's happening at home today/);
 });
 
 test('Mavae talks to kids like kids, and knows little things about each person', () => {
@@ -252,4 +253,12 @@ test('Mavae talks street to a grown-up, clean to a kid, and is told what their s
   assert.match(grown, /This is a grown-up/); assert.match(grown, /"no cap" = not lying/);
   const kid = systemPrompt({ name: 'Avery' }, homeContext({ speaker: { kind: 'child' } }), '', { heard: 'bro that was sus' });
   assert.match(kid, /This is a child/); assert.match(kid, /No swearing at all/); assert.doesNotMatch(kid, /This is a grown-up/);
+});
+
+test('she thinks when a question needs working out, not for quick requests', () => {
+  assert.equal(shouldThink('add milk to the list'), false);
+  assert.equal(shouldThink('give Avery a star'), false);
+  assert.equal(shouldThink('Not the cows, the calves, as in who you can read.'), true);
+  assert.equal(shouldThink('why does the dishwasher smell'), true);
+  assert.equal(shouldThink('I told you not to say it that way'), true);
 });

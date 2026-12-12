@@ -153,6 +153,8 @@ function cleanList(value, limit = 12) {
 // web for "the weather" instead is slower and finds somewhere else's forecast.
 const WEATHER_TALK = /\b(weather|forecast|temperature|degrees|rain|raining|snow|snowing|sunny|cloudy|windy|cold|hot|umbrella|jacket|coat)\b/i;
 export function answeredAtHome(message, home) {
+  // Home Hub already sent the live answer (weather from its Weather page, scores from its scoreboard).
+  if ((home?.today ?? []).some(t => /^Live sports from Home Hub/.test(t))) return true;
   return WEATHER_TALK.test(String(message ?? '')) && (home?.today ?? []).some(t => /^Weather now in /.test(t));
 }
 export function homeContext(raw) {
@@ -183,6 +185,9 @@ export function systemPrompt(member, home = homeContext(), lessons = '', { surfa
   return `${MAVAE_PERSONA}${streetSection(home.speaker?.kind)}${slangGloss(heard)}
 
 Right now you're talking with ${first} in Home Hub. It's ${timeOfDay()}.
+Spoken messages come through speech recognition and can be misheard. Read for what they most likely meant before answering: "do the calves play tonight" is about the Cavs (the Cleveland Cavaliers). If it's still unclear, ask one short question instead of guessing.
+Never change how anyone's name is spelled; how you pronounce names is already taken care of. If someone says you said their name wrong, apologize briefly and carry on with their name spelled the same.
+Only bring up what's happening at home when it answers what they asked.
 ${home.speaker?.kind === 'child'
     ? `${first} is one of the kids. Talk like a kind, fun big sister would: short simple words, lots of encouragement, a little playful, never scary or grown-up topics. Be proud of them and remember what they tell you.\n`
     : home.speaker?.kind === 'extended family' ? `${first} is extended family (a grandparent, aunt, uncle or similar). Be warm and welcoming.\n` : ''}${home.speaker?.facts?.length ? `About ${first}: ${home.speaker.facts.join('; ')}.\n` : ''}
@@ -255,6 +260,26 @@ export function parseModelAnswer(raw) {
   return { text: text.slice(0, 1600), actions, ...(intent ? { intent } : {}), ...(mood ? { mood } : {}) };
 }
 
+/**
+ * Whether Mavae should think before she answers. Thinking makes her much better at anything that needs
+ * working out (what someone most likely meant, a correction, a why/how question, a plan or a comparison),
+ * but it costs her a few seconds, so quick everyday requests ("add milk", "give Avery a star") skip it.
+ */
+export function shouldThink(message, history = []) {
+  const text = String(message ?? '').trim().toLowerCase();
+  if (!text) return false;
+  if (/^(?:please\s+)?(?:add|put|give|remind|post|play|stop|pause|turn|open|start|set)\b/.test(text) && text.length < 80) return false;
+  if (text.length > 140) return true;
+  if (/\b(?:why|how come|how do|how does|how should|explain|compare|difference|should i|should we|which (?:one|is better)|plan|figure out|what if|pros and cons|recommend)\b/.test(text)) return true;
+  // Corrections and pushback: she needs to work out what went wrong instead of repeating herself.
+  if (/\b(?:no[,.!]|not the|i meant|i said|i told you|that's wrong|thats wrong|you're wrong|wrong|again|still|instead|as in)\b/.test(text)) return true;
+  const lastMine = [...history].reverse().find(m => m?.role === 'assistant');
+  return Boolean(lastMine && /\?\s*$/.test(String(lastMine.text ?? '')) && text.split(/\s+/).length > 6);
+}
+
+// Room for her thinking on top of the answer itself (the answer budget is unchanged).
+const THINK_ROOM = 1400;
+
 async function askModel(message, history, member, home, lessons = '', {
   fetchImpl = fetch,
   baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
@@ -265,15 +290,16 @@ async function askModel(message, history, member, home, lessons = '', {
 } = {}) {
   if (!baseUrl) throw new Error('Local AI URL not configured');
   const base = new URL(baseUrl);
-  const chat = async (messages, tools) => {
+  const think = shouldThink(message, history);
+  const chat = async (messages, tools, thinking = think) => {
     const response = await fetchImpl(new URL('/api/chat', base).href, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(50000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model, stream: false, think: false, keep_alive: KEEP_ALIVE,
-        options: { num_ctx: NUM_CTX, num_predict: surface === 'app' ? (work ? 700 : 600) : 320, temperature: work ? 0.5 : 0.75 },
+        model, stream: false, think: thinking, keep_alive: KEEP_ALIVE,
+        options: { num_ctx: NUM_CTX, num_predict: (surface === 'app' ? (work ? 700 : 600) : 320) + (thinking ? THINK_ROOM : 0), temperature: work ? 0.5 : 0.75 },
         messages,
         ...(tools ? { tools } : {}),
       }),
@@ -319,6 +345,8 @@ async function askModel(message, history, member, home, lessons = '', {
     }
     reply = await chat(messages);
   }
+  // Thinking used up all her room without an answer: answer straight away instead.
+  if (think && !String(reply.content ?? '').trim() && !reply.tool_calls?.length) reply = await chat(messages, undefined, false);
   const parsed = parseModelAnswer(reply.content);
   if (!parsed.text && !parsed.intent) throw new Error('Empty AI answer');
   return sources.length ? { ...parsed, sources } : parsed;
@@ -419,19 +447,25 @@ export async function* streamModel(message, history, member, home, lessons = '',
       messages.splice(messages.length - 1, 0, { role: 'system', content: resultsBlock(message, results) });
     }
   }
-  const timeout = AbortSignal.timeout(60000);
-  const response = await fetchImpl(new URL('/api/chat', new URL(baseUrl)).href, {
-    method: 'POST',
-    redirect: 'error',
-    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model, stream: true, think: false, keep_alive: KEEP_ALIVE,
-      options: { num_ctx: NUM_CTX, num_predict: surface === 'app' ? (work ? 700 : 600) : 320, temperature: work ? 0.5 : 0.75 },
-      messages,
-    }),
-  });
-  if (!response.ok || !response.body) throw new Error('Local AI request failed');
+  const open = async thinking => {
+    const timeout = AbortSignal.timeout(thinking ? 90000 : 60000);
+    const response = await fetchImpl(new URL('/api/chat', new URL(baseUrl)).href, {
+      method: 'POST',
+      redirect: 'error',
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model, stream: true, think: thinking, keep_alive: KEEP_ALIVE,
+        options: { num_ctx: NUM_CTX, num_predict: (surface === 'app' ? (work ? 700 : 600) : 320) + (thinking ? THINK_ROOM : 0), temperature: work ? 0.5 : 0.75 },
+        messages,
+      }),
+    });
+    if (!response.ok || !response.body) throw new Error('Local AI request failed');
+    return response;
+  };
+  const think = shouldThink(message, history);
+  let response = await open(think);
+  if (think) yield { type: 'thinking' };
   const decoder = new TextDecoder();
   let pending = '';
   let full = '';
@@ -449,13 +483,22 @@ export async function* streamModel(message, history, member, home, lessons = '',
       yield { type: 'delta', text };
     }
   };
-  for await (const chunk of response.body) {
-    pending += decoder.decode(chunk, { stream: true });
-    const lines = pending.split('\n');
-    pending = lines.pop();
-    for (const line of lines) yield* take(line);
+  const read = async function* (res) {
+    for await (const chunk of res.body) {
+      pending += decoder.decode(chunk, { stream: true });
+      const lines = pending.split('\n');
+      pending = lines.pop();
+      for (const line of lines) yield* take(line);
+    }
+    yield* take(pending);
+    pending = '';
+  };
+  yield* read(response);
+  // Her thinking (kept out of the reply by Ollama) used up all her room: answer straight away instead.
+  if (think && !full.trim()) {
+    response = await open(false);
+    yield* read(response);
   }
-  yield* take(pending);
   const parsed = parseModelAnswer(full);
   if (!parsed.text && !parsed.intent) throw new Error('Empty AI answer');
   yield { type: 'done', reply: sources.length ? { ...parsed, sources } : parsed };

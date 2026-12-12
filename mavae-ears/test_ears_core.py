@@ -169,3 +169,19 @@ def test_voices_saved_before_recordings_were_kept_still_work(tmp_path):
     json.dump(data, open(path, 'w'))
     assert book.identify('h1', tone(1200, 2, seed=9))[0] == 'Mykal'
     assert book.enroll('h1', 'Mykal', [tone(1200, 3, seed=s) for s in range(20, 24)])['samples'] == 5
+
+
+def test_a_voice_learns_new_microphones_and_her_own_person_counts_on_their_device(tmp_path):
+    book = VoiceBook(str(tmp_path), embed, threshold=0.8, margin=0.02)
+    book.enroll('h1', 'Avery', [tone(300, 3, seed=s) for s in range(4)])
+    book.enroll('h1', 'Mykal', [tone(1200, 3, seed=s) for s in range(4)])
+    # Mykal through a phone mic: sounds a bit different from when he trained her
+    phone = (tone(1200, 2, seed=5).astype(np.int32) + tone(1900, 2, amp=3500, seed=6)).clip(-32000, 32000).astype(np.int16)
+    assert book.match('h1', phone)['who'] is None                     # not a clear match for anyone
+    on_his_phone = book.match('h1', phone, owner='Mykal')
+    assert on_his_phone['who'] == 'Mykal' and on_his_phone.get('owner') is True   # his own signed-in device
+    assert book.match('h1', phone, owner='Avery')['who'] is None       # someone else's device: no
+    assert book.learn('h1', 'Mykal', on_his_phone['embedding']) is True
+    assert book.match('h1', phone)['who'] == 'Mykal'                    # learned: now a clear match anywhere
+    assert book.learn('h1', 'Nobody', on_his_phone['embedding']) is False
+    assert [p['samples'] for p in book.people('h1')] == [4, 4]        # training recordings are never replaced
