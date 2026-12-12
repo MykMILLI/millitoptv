@@ -22,7 +22,7 @@ void main() {
   ) async {
     await _pump(tester, 1280);
     final search = tester.getRect(find.bySemanticsLabel(RegExp('Search shows')));
-    final ask = tester.getRect(find.bySemanticsLabel('Ask Mavae'));
+    final ask = tester.getRect(find.bySemanticsLabel(RegExp('Ask Mavae')));
     expect(ask.center.dy, closeTo(search.center.dy, 1));
     expect(ask.left, greaterThan(search.right));
     expect(tester.takeException(), isNull);
@@ -33,7 +33,7 @@ void main() {
   ) async {
     await _pump(tester, 640);
     final search = tester.getRect(find.bySemanticsLabel(RegExp('Search shows')));
-    final ask = tester.getRect(find.bySemanticsLabel('Ask Mavae'));
+    final ask = tester.getRect(find.bySemanticsLabel(RegExp('Ask Mavae')));
     expect(ask.top, greaterThan(search.bottom - 1));
     expect(search.left, greaterThanOrEqualTo(0));
     expect(search.right, lessThanOrEqualTo(640));
