@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:millitop_tv/services/live_tv_channel_cache.dart';
+import 'package:millitop_tv/services/live_tv_epg.dart';
 import 'package:millitop_tv/services/live_tv_playlist.dart';
 import 'package:millitop_tv/services/live_tv_source.dart';
 import 'package:millitop_tv/services/media_catalog_warmup.dart';
