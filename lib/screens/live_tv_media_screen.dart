@@ -5026,11 +5026,30 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
             await _addToPlaylist(seriesLibrary);
           },
           onPlay: (episode) async {
+            // The episode being started and the ones after it travel with the
+            // history, so other devices know what is up next.
+            final ordered = SeriesEpisodeCache.order([
+              for (final entry in seriesDetails.episodes)
+                CachedEpisode(
+                  id: entry.id,
+                  title: entry.title,
+                  streamUrl: entry.streamUrl,
+                  season: entry.season,
+                  episode: entry.episode,
+                  posterUrl: entry.posterUrl,
+                ),
+            ]);
             await _saveHistory(
               item,
               subtitle:
                   'S${episode.season}E${episode.episode} ${episode.title}',
               streamUrl: episode.streamUrl,
+              upNext: UpNext.queueFrom(
+                ordered,
+                ordered.indexWhere(
+                  (entry) => entry.streamUrl == episode.streamUrl,
+                ),
+              ),
             );
             final libraryEpisode = _libraryItemFromEpisode(
               episode,
@@ -5218,6 +5237,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     LiveTvMediaItem item, {
     String? subtitle,
     String? streamUrl,
+    List<QueuedEpisode> upNext = const <QueuedEpisode>[],
   }) async {
     final origin = _originFor(item);
     if (origin == null) {
@@ -5236,6 +5256,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           posterUrl: item.posterUrl,
           streamUrl: streamUrl ?? item.streamUrl,
           watchedAtUtc: DateTime.now().toUtc(),
+          upNext: upNext,
         ),
       );
       _continueLoadedAt = null;
@@ -10265,6 +10286,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     required Set<String> fromUrls,
     required String toUrl,
     String? subtitle,
+    List<QueuedEpisode> upNext = const <QueuedEpisode>[],
   }) async {
     try {
       final moved = await HomePreferences().advanceLiveTvRecentMediaEpisode(
@@ -10272,6 +10294,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
         episodeUrls: fromUrls,
         streamUrl: toUrl,
         subtitle: subtitle,
+        upNext: upNext,
       );
       if (moved) {
         ProfileSync.schedulePush(
@@ -10986,6 +11009,18 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
               },
               toUrl: entry.streamUrl,
               subtitle: 'S${entry.season}E${entry.episode} ${entry.title}',
+              upNext: [
+                for (final queued in _seriesEpisodes.skip(index).take(
+                  LiveTvRecentMedia.queueLimit,
+                ))
+                  QueuedEpisode(
+                    id: queued.id,
+                    title: queued.title,
+                    streamUrl: queued.streamUrl,
+                    season: queued.season,
+                    episode: queued.episode,
+                  ),
+              ],
             ),
           );
           final incomingReporter = widget.jellyfinFor?.call(entry.streamUrl);

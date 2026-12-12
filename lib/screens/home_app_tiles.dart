@@ -3,6 +3,7 @@ import '../services/android_tv_platform.dart';
 import '../widgets/tv_home_destination_grid.dart';
 import 'dart:math' as math;
 import '../services/continue_watching.dart';
+import '../services/profile_sync.dart';
 import '../services/series_episode_cache.dart';
 import '../services/home_preferences.dart';
 import 'package:flutter/material.dart';
@@ -511,6 +512,30 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     }
     final direct = plan;
     if (direct != null) {
+      // Point the history at the episode being started (and carry the queue
+      // after it), so finishing it moves on instead of offering it again, and
+      // every other device follows along.
+      final from = item.streamUrl;
+      if (entry.isSeries && from != null && direct.queue.isNotEmpty) {
+        try {
+          final moved = await HomePreferences().advanceLiveTvRecentMediaEpisode(
+            widget.profileId,
+            episodeUrls: {from, direct.streamUrl},
+            streamUrl: direct.streamUrl,
+            subtitle: direct.subtitle,
+            upNext: direct.queue,
+          );
+          if (moved) {
+            ProfileSync.schedulePush(
+              widget.profileId,
+              delay: const Duration(milliseconds: 300),
+            );
+          }
+        } catch (_) {}
+      }
+      if (!mounted) {
+        return;
+      }
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
           builder: (_) => ContinuePlayerScreen(

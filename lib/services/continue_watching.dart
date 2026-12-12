@@ -15,11 +15,15 @@ class ContinueItem {
   /// True for a series whose last-played episode is finished: the next
   /// episode is waiting, so the entry stays but shows no bar.
   final bool upNext;
+
+  /// "S1E4 · Title" of the episode that is waiting, when it is known.
+  final String? nextLabel;
   const ContinueItem({
     required this.recent,
     this.progress,
     this.remaining,
     this.upNext = false,
+    this.nextLabel,
   });
 
   bool get isSeries =>
@@ -39,9 +43,11 @@ class ContinueItem {
           ? '${left.inHours}h ${left.inMinutes % 60}m left'
           : '${left.inMinutes}m left';
     } else if (upNext) {
-      leftText = 'Next episode';
+      leftText = nextLabel != null ? 'Next: $nextLabel' : 'Next episode';
     }
-    return [if (base.isNotEmpty) base, if (leftText != null) leftText].join(' · ');
+    // A finished episode's own name would only repeat what is already done.
+    final showBase = base.isNotEmpty && !(upNext && nextLabel != null);
+    return [if (showBase) base, if (leftText != null) leftText].join(' · ');
   }
 }
 
@@ -91,6 +97,9 @@ class ContinueWatching {
           progress: fraction,
           remaining: remaining,
           upNext: complete && series,
+          nextLabel: complete && series
+              ? nextQueued(entry.upNext, entry.streamUrl)?.label
+              : null,
         ),
       );
       if (out.length >= limit) {
@@ -98,6 +107,18 @@ class ContinueWatching {
       }
     }
     return out;
+  }
+
+  /// The episode after [currentUrl] in a history entry's queue, or null.
+  static QueuedEpisode? nextQueued(
+    List<QueuedEpisode> queue,
+    String? currentUrl,
+  ) {
+    if (currentUrl == null) {
+      return null;
+    }
+    final at = queue.indexWhere((entry) => entry.streamUrl == currentUrl);
+    return at >= 0 && at + 1 < queue.length ? queue[at + 1] : null;
   }
 
   static int _int(Object? value) =>
