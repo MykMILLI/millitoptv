@@ -710,6 +710,9 @@ class _LauncherState extends State<Launcher>
       unawaited(
         MediaCatalogWarmupService.instance.warmProfile(widget.profileId),
       );
+      unawaited(
+        MediaCatalogWarmupService.instance.warmChannels(widget.profileId),
+      );
     } catch (_) {}
   }
 
