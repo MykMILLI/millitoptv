@@ -15,6 +15,7 @@ import '../services/home_preferences.dart';
 import '../services/global_playlists.dart';
 import '../services/playlist_hub.dart';
 import '../services/live_tv_epg.dart';
+import '../services/live_tv_channel_cache.dart';
 import '../services/live_tv_playlist.dart';
 import '../services/live_tv_source.dart';
 import '../services/live_tv_provider_reconcile.dart';
@@ -88,6 +89,7 @@ class LiveTvScreen extends StatefulWidget {
 class _LiveTvScreenState extends State<LiveTvScreen> {
   final service = const LiveTvPlaylistService();
   final epgService = const LiveTvEpgService();
+  final channelCache = LiveTvChannelCache();
   final syncService = LiveTvSyncService();
   final controlService = LiveTvControlService();
   final subscriptions = <StreamSubscription<dynamic>>[];
@@ -1652,16 +1654,66 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       });
       return;
     }
+    // The last list for each source, if there is one: shown at once while the
+    // providers are asked for fresh ones.
+    List<LiveTvChannel> mapChannels(
+      LiveTvSource activeSource,
+      List<LiveTvChannel> raw,
+    ) {
+      final allowedGroups = scopedGroupsBySource[activeSource.id];
+      return [
+        for (final channel in raw)
+          if (allowedGroups == null ||
+              allowedGroups.isEmpty ||
+              ((channel.group?.trim() ?? '').isNotEmpty &&
+                  allowedGroups.contains(channel.group!.trim())))
+            LiveTvChannel(
+              title: channel.title,
+              streamUrl: channel.streamUrl,
+              group: channel.group,
+              logo: channel.logo,
+              tvgId: channel.tvgId,
+              streamId: channel.streamId,
+              sourceId: activeSource.id,
+              sourceName: activeSource.name,
+            ),
+      ];
+    }
+
+    final savedLists = List<List<LiveTvChannel>>.filled(
+      activeSources.length,
+      const <LiveTvChannel>[],
+    );
+    try {
+      final reads = await Future.wait([
+        for (final item in activeSources) channelCache.read(item),
+      ]);
+      for (var i = 0; i < reads.length; i++) {
+        final entry = reads[i];
+        if (entry != null) {
+          savedLists[i] = mapChannels(activeSources[i], entry.channels);
+        }
+      }
+    } catch (_) {}
+    if (!mounted || !liveTvGenerationMatches(generation, _channelLoadGeneration)) {
+      return;
+    }
+    final savedMerged = [for (final part in savedLists) ...part];
+    final showingSaved = savedMerged.isNotEmpty;
     _setState(() {
-      loading = true;
+      loading = !showingSaved;
       error = '';
-      status = allSourcesSelected
+      status = showingSaved
+          ? 'Showing saved channels · checking for updates...'
+          : allSourcesSelected
           ? 'Loading ${activeSources.length} source(s): ${activeSources.take(3).map((item) => item.name).join(', ')}${activeSources.length > 3 ? '…' : ''}'
           : 'Loading channels from ${selectedSource.name}...';
-      channels = [];
-      visibleChannels = const [];
-      groupOptions = const ['All'];
-      duplicateChannelTitles = const {};
+      channels = savedMerged;
+      if (!showingSaved) {
+        visibleChannels = const [];
+        groupOptions = const ['All'];
+        duplicateChannelTitles = const {};
+      }
       epgErrorBySource.clear();
       _invalidateProgramCaches();
       xtreamEpgFallback.clear();
@@ -1676,15 +1728,16 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
       epg = source == null ? null : epgBySource[source!.id];
       selectedGroup = selectedGroupByScope[_sourceId()] ?? 'All';
     });
+    if (showingSaved) {
+      _recomputeChannelViews();
+      unawaited(_loadEpg());
+    }
     try {
       var completed = 0;
       var mergedCount = 0;
       var failed = 0;
       final total = activeSources.length;
-      final bySource = List<List<LiveTvChannel>>.filled(
-        total,
-        const <LiveTvChannel>[],
-      );
+      final bySource = List<List<LiveTvChannel>>.of(savedLists);
       List<LiveTvChannel> mergeInSourceOrder() => [
         for (final part in bySource) ...part,
       ];
@@ -1698,34 +1751,14 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
               !liveTvGenerationMatches(generation, _channelLoadGeneration)) {
             return;
           }
-          final allowedGroups = scopedGroupsBySource[activeSource.id];
-          final filteredChannels = loaded.channels.where((channel) {
-            if (allowedGroups == null || allowedGroups.isEmpty) {
-              return true;
-            }
-            final group = channel.group?.trim() ?? '';
-            return group.isNotEmpty && allowedGroups.contains(group);
-          }).toList();
-          final mapped = filteredChannels
-              .map(
-                (channel) => LiveTvChannel(
-                  title: channel.title,
-                  streamUrl: channel.streamUrl,
-                  group: channel.group,
-                  logo: channel.logo,
-                  tvgId: channel.tvgId,
-                  streamId: channel.streamId,
-                  sourceId: activeSource.id,
-                  sourceName: activeSource.name,
-                ),
-              )
-              .toList();
+          final mapped = mapChannels(activeSource, loaded.channels);
+          unawaited(channelCache.save(activeSource, loaded.channels));
           completed++;
           bySource[index] = mapped;
           mergedCount += mapped.length;
           _setState(() {
             channels = mergeInSourceOrder();
-            loading = completed < total;
+            loading = !showingSaved && completed < total;
             status =
                 'Loaded $completed/$total sources · $mergedCount channels so far';
           });
@@ -1896,6 +1929,16 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     if (epgUrl == null) {
       return null;
     }
+    final remembered = LiveTvEpgMemory.get(sourceItem.first);
+    if (remembered != null) {
+      epgBySource[sourceId] = remembered;
+      epgErrorBySource.remove(sourceId);
+      _invalidateProgramCaches();
+      if (mounted && source?.id == sourceId) {
+        _setState(() => epg = remembered);
+      }
+      return remembered;
+    }
     epgLoadingSourceIds.add(sourceId);
     try {
       // Full Xtream guides are large and slow to generate; the per-channel
@@ -1904,6 +1947,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
           .loadFromUrl(epgUrl)
           .timeout(const Duration(seconds: 90));
       epgBySource[sourceId] = loaded;
+      LiveTvEpgMemory.put(sourceItem.first, loaded);
       epgErrorBySource.remove(sourceId);
       _invalidateProgramCaches();
       if (mounted && source?.id == sourceId) {
