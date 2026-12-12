@@ -20,6 +20,7 @@ import { registerMessageRoutes } from './message-routes.mjs';
 import { registerDeviceRoutes } from './device-routes.mjs';
 import { authenticateDevice, registerLiveTvRoutes } from './live-tv-routes.mjs';
 import { registerSubtitleRoutes } from './subtitle-routes.mjs';
+import { SubtitleLibrary } from './subtitle-library.mjs';
 import { registerMediaLibraryRoutes } from './media-library-routes.mjs';
 import { registerListeningSessionRoutes } from './listening-session-routes.mjs';
 import { registerSoundRoutes } from './sound-routes.mjs';
@@ -479,6 +480,13 @@ registerLiveTvRoutes(
     legacyHeaders: false
   })
 );
+// Every subtitle downloaded once is kept here and reused by all devices.
+const subtitleLibrary = new SubtitleLibrary({
+  dir: process.env.SUBTITLE_LIBRARY_DIR || '/tmp/mtv-subtitle-library',
+  dailyBudget: Number.parseInt(process.env.SUBTITLE_DAILY_DOWNLOADS ?? '', 10) || 15
+});
+// Filled in once the stream proxy (registered further down) exists.
+let subtitleHashProbe = null;
 registerSubtitleRoutes(
   app,
   pool,
@@ -488,7 +496,11 @@ registerSubtitleRoutes(
     standardHeaders: 'draft-8',
     legacyHeaders: false
   }),
-  { authenticateDevice }
+  {
+    authenticateDevice,
+    library: subtitleLibrary,
+    hashProbe: (url) => (subtitleHashProbe ? subtitleHashProbe(url) : Promise.resolve(null))
+  }
 );
 registerMediaLibraryRoutes(
   app,
@@ -555,7 +567,7 @@ registerWebAppRoutes(app, pool, rateLimit({windowMs:60000,limit:120,standardHead
 // Same-origin relay so the browser build can reach IPTV providers and play their
 // streams without CORS / mixed-content failures. Requires a device session.
 const streamProxyStore = new PgDvrStore(pool);
-registerStreamProxyRoutes(app, {
+const streamProxy = registerStreamProxyRoutes(app, {
   authenticateDevice: (token) => streamProxyStore.authenticateDevice(token),
   isDeviceActive: async (deviceId) => {
     const result = await pool.query(
@@ -584,6 +596,7 @@ registerStreamProxyRoutes(app, {
   }),
   userAgent: process.env.STREAM_PROXY_USER_AGENT || undefined
 });
+subtitleHashProbe = streamProxy.hashProbe;
 
 // Cloudflare must never keep its own copy of the app: a cached build means
 // people keep getting an old version after a deploy. Browsers revalidate.

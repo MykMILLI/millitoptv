@@ -12,6 +12,7 @@ RUN node --check server/web-app-routes.mjs && node --check server/migrate-web-ap
 RUN node --check server/billing-routes.mjs && node --check server/verify-billing-schema.mjs && node --check server/configure-square-secret.mjs && node --test server/billing-routes.test.mjs
 RUN node --check server/community-routes.mjs && node --check server/verify-community-schema.mjs && node --test server/community-routes.test.mjs
 RUN node --check server/tmdb-discovery.mjs && node --test server/tmdb-discovery.test.mjs
+RUN node --check server/subtitle-library.mjs && node --test server/subtitle-library.test.mjs
 RUN node --check server/subtitle-routes.mjs && node --test server/subtitle-routes.test.mjs
 RUN node --check server/profile-state-merge.mjs && node --test server/profile-state-merge.test.mjs
 RUN node --check server/profile-sync-routes.mjs && node --check server/verify-profile-sync-schema.mjs && node --test server/profile-sync.test.mjs

@@ -12690,6 +12690,11 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     final text = await OnlineSubtitles().download(
       item,
       keys: OnlineSubtitles.keysFrom(prefs),
+      context: SubtitleQuery.fromMedia(
+        _activeMedia.title,
+        _activeMedia.subtitle ?? '',
+      ),
+      language: preferredSubtitleLanguage,
     );
     await _applySubtitleText(
       text,
@@ -12719,20 +12724,19 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     }
     try {
       final prefs = await _loadSubtitleProviderPrefs();
-      final results = await OnlineSubtitles().search(
+      // The dashboard checks its library first, then looks for the subtitle
+      // made for this exact file, so nothing is downloaded twice.
+      final found = await OnlineSubtitles().auto(
         SubtitleQuery.fromMedia(
           _activeMedia.title,
           _activeMedia.subtitle ?? '',
         ),
         language: preferredSubtitleLanguage,
+        streamUrl: url,
         keys: OnlineSubtitles.keysFrom(prefs),
       );
-      final pick = OnlineSubtitle.best(
-        results,
-        language: preferredSubtitleLanguage,
-      );
-      if (pick == null || !mounted || _activeMedia.streamUrl != url) return;
-      await _useOnlineSubtitle(pick, prefs);
+      if (found == null || !mounted || _activeMedia.streamUrl != url) return;
+      await _applySubtitleText(found.text, found.label);
     } on SubtitleKeysMissing {
       // Nothing set up yet: the picker's "Find subtitles online" explains.
     } catch (error) {
