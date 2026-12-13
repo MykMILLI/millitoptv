@@ -887,19 +887,76 @@ class JellyfinApi {
     String seriesId, {
     int pageSize = 400,
   }) async {
+    const fields =
+        'ParentIndexNumber,IndexNumber,SeriesName,SeriesId,RunTimeTicks,OfficialRating';
+    // Jellyfin can answer "no episodes" for one kind of query and not another
+    // (shows whose episodes sit outside season folders, libraries with a
+    // custom layout, date-numbered shows). Try the plain parent query first,
+    // then the ones Jellyfin's own clients use, and keep the first that
+    // finds something.
+    final attempts = <Future<List<JellyfinEntry>> Function()>[
+      () => _episodePages(
+        '/Items',
+        {
+          'userId': userId,
+          'ParentId': seriesId,
+          'Recursive': 'true',
+          'IncludeItemTypes': 'Episode',
+        },
+        fields,
+        pageSize,
+      ),
+      () => _episodePages(
+        '/Shows/$seriesId/Episodes',
+        {'userId': userId},
+        fields,
+        pageSize,
+      ),
+      () => _episodePages(
+        '/Items',
+        {
+          'userId': userId,
+          'AncestorIds': seriesId,
+          'Recursive': 'true',
+          'IncludeItemTypes': 'Episode',
+        },
+        fields,
+        pageSize,
+      ),
+      () => _episodesBySeason(userId, seriesId, fields, pageSize),
+    ];
+    Object? lastError;
+    for (final attempt in attempts) {
+      try {
+        final found = await attempt();
+        if (found.isNotEmpty) return found;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    // Every route answered "none": that is a real empty show. Only surface
+    // an error when every route failed to answer at all.
+    if (lastError != null) {
+      throw lastError;
+    }
+    return const [];
+  }
+
+  Future<List<JellyfinEntry>> _episodePages(
+    String path,
+    Map<String, String> base,
+    String fields,
+    int pageSize,
+  ) async {
     final entries = <JellyfinEntry>[];
     var start = 0;
     while (true) {
       final result = await _request(
         'GET',
-        '/Items',
+        path,
         query: {
-          'userId': userId,
-          'ParentId': seriesId,
-          'Recursive': 'true',
-          'IncludeItemTypes': 'Episode',
-          'Fields':
-              '$_itemFields,ParentIndexNumber,IndexNumber,SeriesName,SeriesId,RunTimeTicks,OfficialRating',
+          ...base,
+          'Fields': '$_itemFields,$fields',
           'EnableImageTypes': 'Primary,Backdrop,Thumb',
           'SortBy': 'ParentIndexNumber,IndexNumber,SortName',
           'SortOrder': 'Ascending',
@@ -907,15 +964,50 @@ class JellyfinApi {
           'Limit': '$pageSize',
         },
       );
-      final page = _items(result);
+      final page = _items(result)
+          .where((item) => (item['Type']?.toString() ?? 'Episode') == 'Episode')
+          .toList();
       entries.addAll(page.map((item) => entry(item)));
+      final rawCount = _items(result).length;
       final total = result is Map
           ? int.tryParse(result['TotalRecordCount']?.toString() ?? '')
           : null;
-      start += page.length;
-      if (page.length < pageSize || (total != null && start >= total)) {
+      start += rawCount;
+      if (rawCount < pageSize || (total != null && start >= total)) {
         break;
       }
+    }
+    return entries;
+  }
+
+  /// Last resort: list the show's seasons, then each season's episodes.
+  Future<List<JellyfinEntry>> _episodesBySeason(
+    String userId,
+    String seriesId,
+    String fields,
+    int pageSize,
+  ) async {
+    final seasons = await _request(
+      'GET',
+      '/Shows/$seriesId/Seasons',
+      query: {'userId': userId},
+    );
+    final entries = <JellyfinEntry>[];
+    for (final season in _items(seasons)) {
+      final seasonId = season['Id']?.toString();
+      if (seasonId == null || seasonId.isEmpty) continue;
+      entries.addAll(
+        await _episodePages(
+          '/Items',
+          {
+            'userId': userId,
+            'ParentId': seasonId,
+            'IncludeItemTypes': 'Episode',
+          },
+          fields,
+          pageSize,
+        ),
+      );
     }
     return entries;
   }
