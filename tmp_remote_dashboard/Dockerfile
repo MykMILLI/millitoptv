@@ -9,7 +9,7 @@ COPY web ./web
 COPY server ./server
 
 RUN node --check server/web-app-routes.mjs && node --check server/migrate-web-apps.mjs && node --test server/web-app-routes.test.mjs && npm run check && npm run build
-RUN node --check server/billing-routes.mjs && node --check server/verify-billing-schema.mjs && node --check server/configure-square-secret.mjs && node --test server/billing-routes.test.mjs
+RUN node --check server/billing-routes.mjs && node --check server/verify-billing-schema.mjs && node --check server/configure-square-secret.mjs && node --test server/billing-routes.test.mjs && node --test server/square-accounts-errors.test.mjs
 RUN node --check server/community-routes.mjs && node --check server/verify-community-schema.mjs && node --test server/community-routes.test.mjs
 RUN node --check server/tmdb-discovery.mjs && node --test server/tmdb-discovery.test.mjs
 RUN node --check server/media-cache-stores.mjs && node --test server/media-cache-stores.test.mjs

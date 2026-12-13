@@ -7,7 +7,7 @@ export function loadSquareConfig(){
   const config=JSON.parse(readFileSync('/run/secrets/square_config.json','utf8'));
   const token=readFileSync('/run/secrets/square_access_token','utf8').trim();
   if(!['sandbox','production'].includes(config.environment)||!token||token.length>8192)throw Error();
-  return {environment:config.environment,token};
+  return {environment:config.environment,token,version:config.version&&/^\d{4}-\d{2}-\d{2}$/.test(config.version)?config.version:null};
  }catch{throw new BillingError('Square is not configured on the server. Contact support.');}
 }
 export function squareId(value){if(typeof value!=='string'||!value||value.length>192||!/^[A-Za-z0-9:_-]+$/.test(value))throw new BillingError('Invalid Square identifier.',400);return value;}
@@ -56,15 +56,42 @@ export function summarizeBalances(invoices,complete){
 }
 export function customerSummary(customer){return {name:customer.company_name||[customer.given_name,customer.family_name].filter(Boolean).join(' ')||'Customer',email:customer.email_address??null,phone:customer.phone_number??null,
  address:customer.address?{line1:customer.address.address_line_1??'',line2:customer.address.address_line_2??'',city:customer.address.locality??'',region:customer.address.administrative_district_level_1??'',postalCode:customer.address.postal_code??'',country:customer.address.country??''}:null};}
+export async function squareFailure(response){
+ let text='',codes=[];
+ try{const parsed=JSON.parse((await response.text()).slice(0,65536));codes=(parsed.errors??[]).map(e=>String(e.code??'')).filter(Boolean).slice(0,3);text=(parsed.errors??[]).map(e=>[e.code,e.detail].filter(Boolean).join(': ')).join('; ').slice(0,300);}catch{}
+ return {text,codes};
+}
+export function squareError(method,path,status,detail){
+ console.error('[square] '+method+' '+path.replace(/\?.*$/,'')+' -> '+status+(detail.text?' '+detail.text:''));
+ if(status===401||status===403)return new BillingError('Square authorization/scopes need attention'+(detail.codes.length?' ('+detail.codes.join(', ')+')':'')+'.');
+ return new BillingError('Square could not complete the account request ('+status+(detail.codes.length?' '+detail.codes.join(', '):'')+').');
+}
+async function parseSquare(response){
+ const text=await response.text();if(text.length>8388608)throw new BillingError('Square response exceeded the safe limit.');
+ try{return JSON.parse(text);}catch{throw new BillingError('Square returned an invalid account response.');}
+}
 export class SquareAccounts {
  constructor({fetchImpl=fetch,configuration=loadSquareConfig}={}){this.fetch=fetchImpl;this.configuration=configuration;this.identityCache=null;}
  async call(method,path,body){
   if(!((method==='GET'&&/^\/v2\/(merchants|locations|customers|invoices|orders|payments)(?:\/[^?]+)?(?:\?.*)?$/.test(path))||(method==='POST'&&path==='/v2/invoices/search')))throw new BillingError('Square operation is outside this read-only integration.',400);
   const config=this.configuration();const origin=config.environment==='production'?'https://connect.squareup.com':'https://connect.squareupsandbox.com';
-  let response;try{response=await this.fetch(origin+path,{method,headers:{Authorization:'Bearer '+config.token,'Square-Version':squareVersion,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000),redirect:'error'});}catch{throw new BillingError('Square could not be reached. No financial state was inferred.');}
-  if(!response.ok)throw new BillingError(response.status===401||response.status===403?'Square authorization/scopes need attention.':'Square temporarily could not complete the account request.');
-  const text=await response.text();if(text.length>8388608)throw new BillingError('Square response exceeded the safe limit.');
-  try{return JSON.parse(text);}catch{throw new BillingError('Square returned an invalid account response.');}
+  const send=version=>this.fetch(origin+path,{method,headers:{Authorization:'Bearer '+config.token,...(version?{'Square-Version':version}:{}),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000),redirect:'error'});
+  let response;try{response=await send(config.version??squareVersion);}catch{throw new BillingError('Square could not be reached. No financial state was inferred.');}
+  if(!response.ok){
+   // Square says why in errors[]; keep the code so the real cause is visible.
+   const detail=await squareFailure(response);
+   // A pinned API version Square does not know is rejected before anything
+   // else. Retry once on the application's own default version.
+   if(response.status===400&&/version/i.test(detail.text)&&!config.version){
+    console.error('[square] version '+squareVersion+' rejected ('+detail.text+'); retrying on the account default version');
+    try{response=await send(null);}catch{throw new BillingError('Square could not be reached. No financial state was inferred.');}
+    if(response.ok)return parseSquare(response);
+    const retry=await squareFailure(response);
+    throw squareError(method,path,response.status,retry);
+   }
+   throw squareError(method,path,response.status,detail);
+  }
+  return parseSquare(response);
  }
  async identity(){
   const config=this.configuration(),key=createHash('sha256').update(config.environment+'|'+config.token).digest('hex');
