@@ -2251,6 +2251,30 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     return _genresCache = values;
   }
 
+  /// The library's most common genres, most common first, for the visible
+  /// category row.
+  List<String>? _genreRailCache;
+  List<LiveTvMediaItem>? _genreRailFor;
+
+  List<String> get genreRail {
+    final input = _tabItems;
+    if (_genreRailCache != null && identical(_genreRailFor, input)) {
+      return _genreRailCache!;
+    }
+    final counts = <String, int>{};
+    for (final item in input) {
+      for (final genre in item.genres) {
+        final key = genre.trim();
+        if (key.isEmpty) continue;
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+    }
+    final ranked = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    _genreRailFor = input;
+    return _genreRailCache = [for (final entry in ranked.take(30)) entry.key];
+  }
+
   /// Seasonal/themed collections that are currently in their active date
   /// window, soonest-ending first, so the most time-sensitive one is
   /// suggested first.
@@ -6892,7 +6916,6 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       !homeView &&
       tab != _MediaTab.collections &&
       tab != _MediaTab.adult &&
-      sortMode == _MediaSortMode.title &&
       visibleItems.isNotEmpty;
 
   void _refreshAlphabetMap(List<LiveTvMediaItem> items) {
@@ -6913,6 +6936,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
 
   void _updateAlphabetSelectionFromScroll(List<LiveTvMediaItem> items) {
     if (!_showAlphabetRail ||
+        sortMode != _MediaSortMode.title ||
         !_catalogScrollController.hasClients ||
         items.isEmpty) {
       return;
@@ -6933,7 +6957,17 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     String letter,
     List<LiveTvMediaItem> items,
   ) async {
-    if (!_showAlphabetRail || !_catalogScrollController.hasClients) {
+    if (!_showAlphabetRail) {
+      return;
+    }
+    if (sortMode != _MediaSortMode.title) {
+      // The letters only mean something in A-Z order, so a tap on the rail
+      // switches the list to A-Z first and then jumps.
+      setState(() => sortMode = _MediaSortMode.title);
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+    if (!_catalogScrollController.hasClients) {
       return;
     }
     final first = _alphabetFirstIndex[letter];
@@ -7134,6 +7168,49 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           onSelected: (_) => _toggleCollection(collection.id),
         );
       }),
+    ];
+
+    final genreChips = <Widget>[
+      ChoiceChip(
+        key: const ValueKey('media-genre-all'),
+        label: const Text('All'),
+        selected:
+            selectedGenres.isEmpty &&
+            sortMode != _MediaSortMode.recentlyAdded &&
+            sortMode != _MediaSortMode.inTheaters,
+        onSelected: (_) => setState(() {
+          selectedGenres = {};
+          sortMode = _MediaSortMode.relevance;
+        }),
+      ),
+      ChoiceChip(
+        key: const ValueKey('media-genre-new'),
+        label: const Text('Recently added'),
+        selected: sortMode == _MediaSortMode.recentlyAdded,
+        onSelected: (_) => setState(() {
+          sortMode = sortMode == _MediaSortMode.recentlyAdded
+              ? _MediaSortMode.relevance
+              : _MediaSortMode.recentlyAdded;
+        }),
+      ),
+      if (tab != _MediaTab.series)
+        ChoiceChip(
+          key: const ValueKey('media-genre-theatres'),
+          label: const Text('In theatres'),
+          selected: sortMode == _MediaSortMode.inTheaters,
+          onSelected: (_) => setState(() {
+            sortMode = sortMode == _MediaSortMode.inTheaters
+                ? _MediaSortMode.relevance
+                : _MediaSortMode.inTheaters;
+          }),
+        ),
+      for (final genre in genreRail)
+        FilterChip(
+          key: ValueKey('media-genre-$genre'),
+          label: Text(genre),
+          selected: selectedGenres.contains(genre),
+          onSelected: (_) => _toggleGenre(genre),
+        ),
     ];
 
     Widget buildFilters() {
@@ -7751,6 +7828,9 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                             },
                             filters: buildFilters(),
                             collections: collectionChips,
+                            genreChips: tab == _MediaTab.collections
+                                ? const []
+                                : genreChips,
                             onVoiceSearch: () => unawaited(_openVoiceSearch()),
                             embedInScaffold: false,
                             alphabetRail: _showAlphabetRail
