@@ -542,6 +542,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
   _MediaSortMode sortMode = _MediaSortMode.relevance;
   String groupFilter = 'All';
   Set<String> selectedGenres = {};
+  bool myListOnly = false;
   String? activeCollectionId;
   bool versionAwareOnly = false;
   bool loading = true;
@@ -2324,6 +2325,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       versionAwareOnly,
       sortMode,
       mediaItemOrigins.length,
+      myListOnly,
+      favorites.length,
     ];
     final previous = _visibleKey;
     if (_visibleCache != null &&
@@ -2371,7 +2374,16 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         : _seasonalCollections
               .where((item) => item.id == activeCollectionId)
               .firstOrNull;
+    final favoriteKeys = myListOnly
+        ? {for (final favorite in favorites) favorite.key}
+        : null;
     final filtered = input.where((item) {
+      if (favoriteKeys != null) {
+        final libraryItem = _libraryItemFromMedia(item);
+        if (libraryItem == null || !favoriteKeys.contains(libraryItem.key)) {
+          return false;
+        }
+      }
       if (effectiveGroupFilter != 'All' &&
           (item.group ?? '') != effectiveGroupFilter) {
         return false;
@@ -3233,6 +3245,81 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     ];
   }
 
+  /// Long-press (or hold OK on a remote) on a poster: the actions people
+  /// expect without opening the title first.
+  Future<void> _showQuickActions(LiveTvMediaItem item) async {
+    if (!mounted) return;
+    final libraryItem = _libraryItemFromMedia(item);
+    final inList =
+        libraryItem != null &&
+        _isFavorite(
+          libraryItem.sourceId,
+          libraryItem.mediaType,
+          libraryItem.mediaId,
+        );
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          key: const ValueKey('media-quick-actions'),
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              title: Text(
+                item.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(item.series ? 'Series' : 'Movie'),
+            ),
+            ListTile(
+              autofocus: true,
+              leading: const Icon(Icons.play_arrow_rounded),
+              title: Text(item.series ? 'Open series' : 'Play'),
+              onTap: () => Navigator.pop(sheetContext, 'play'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: const Text('Details'),
+              onTap: () => Navigator.pop(sheetContext, 'details'),
+            ),
+            if (libraryItem != null) ...[
+              ListTile(
+                leading: Icon(
+                  inList ? Icons.bookmark_remove_outlined : Icons.bookmark_add_outlined,
+                ),
+                title: Text(inList ? 'Remove from My list' : 'Add to My list'),
+                onTap: () => Navigator.pop(sheetContext, 'list'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.playlist_add),
+                title: const Text('Add to playlist'),
+                onTap: () => Navigator.pop(sheetContext, 'playlist'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'play':
+        if (item.series) {
+          await _openSeries(item);
+        } else {
+          await _openMovie(item);
+        }
+      case 'details':
+        await _showMediaDetails(item);
+      case 'list':
+        if (libraryItem != null) await _toggleFavorite(libraryItem);
+      case 'playlist':
+        if (libraryItem != null) await _addToPlaylist(libraryItem);
+    }
+  }
+
   Future<void> _showLibraryItemActions(LiveTvLibraryItem item) async {
     if (!mounted) {
       return;
@@ -3287,7 +3374,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
             contentPadding: EdgeInsets.zero,
             leading: Icon(watchlisted ? Icons.favorite : Icons.favorite_border),
             title: Text(
-              watchlisted ? 'Remove from favorites' : 'Add to favorites',
+              watchlisted ? 'Remove from My list' : 'Add to My list',
             ),
           ),
         ),
@@ -7176,12 +7263,23 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         label: const Text('All'),
         selected:
             selectedGenres.isEmpty &&
+            !myListOnly &&
             sortMode != _MediaSortMode.recentlyAdded &&
             sortMode != _MediaSortMode.inTheaters,
         onSelected: (_) => setState(() {
           selectedGenres = {};
+          myListOnly = false;
           sortMode = _MediaSortMode.relevance;
         }),
+      ),
+      ChoiceChip(
+        key: const ValueKey('media-genre-mylist'),
+        avatar: const Icon(Icons.bookmark_outline, size: 16),
+        label: Text(
+          favorites.isEmpty ? 'My list' : 'My list (${favorites.length})',
+        ),
+        selected: myListOnly,
+        onSelected: (_) => setState(() => myListOnly = !myListOnly),
       ),
       ChoiceChip(
         key: const ValueKey('media-genre-new'),
@@ -7458,6 +7556,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
                 ),
                 child: InkWell(
                   onTap: () => unawaited(_showMediaDetails(item)),
+                  onLongPress: () => unawaited(_showQuickActions(item)),
                   onFocusChange: (value) {
                     if (value) {
                       setState(() => focusedMediaId = item.id);
