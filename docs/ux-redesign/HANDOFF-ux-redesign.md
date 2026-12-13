@@ -164,3 +164,16 @@ User report (Android TV, build 2.1.0+127, Android 14, 2.9 GB, 32-bit ARM process
 - Suspect 2: mpv cache. `playerConfigurationFor(settings, {tv})` caps the cache at `tvBufferCapMb` (48 MB) on TV (was 96 MB on Android). Test: `test/tv_buffer_cap_test.dart`.
 - Not done / open: parsing is still on the UI isolate (move M3U/Xtream parsing to an isolate if lag persists). The native crash is not symbolized.
 - OPEN, cause unknown: `Dashboard request /api/device/live-tv/config (set) failed` every 20-90 s on the TV (ERROR/SYNC). Server route exists. The expanded log row (status / timeout text) was not provided. Hypotheses: 413 because `profileState` carries the profile avatar as base64 (client cap 32 MB, route JSON limit 1 MB; `liveTvProfileSyncState` re-reads and re-encodes the avatar on every push), or 15 s client timeout on a slow device. ASK THE USER to expand one of these rows in tvadmin Diagnostics and send the text.
+
+## 2026-12-13 13:05 - Kids profile for Avery and Harley (design mock-up only, no code yet)
+
+User asked for a kids profile for their two young children (parents navigate; it is the kids' account): own kid theme, animated/kid shows and movies, simplified but functional, an auto picker, and a "whose turn is it to pick" feature so the kids do not fight.
+
+- Mock-up (private design canvas, 4 artboards): https://claude.ai/artifact/2XpkqCHt8NMfzPrcKsJ3R8
+  - Kids home (TV 1280x720): hero card with whose turn + "Pick for us"; Movies and Shows shelves. Playable: "Pick for us" opens the picker.
+  - Whose turn and auto picker (playable): turn card, Swap turn, recent picks, Everything/Movies/Shows chips, "Pick for <name>" spins a highlight across tiles and lands on one, "Play it" records the pick and flips the turn.
+  - Who is watching: ONE shared profile "Avery & Harley" with a Kids badge and kid theme.
+  - Parent settings (PIN): rating cap, family/animated only, which sections show (Live TV, YouTube, Podcasts, Account off), alternate picks, who picks first, auto picker source (Favorites/New/All), time limit, PIN to leave.
+- Design decisions to confirm with the user before building: a single shared profile (not one per child); turn alternates automatically after a pick with a parent "Swap turn"; auto picker is random within the allowed shelves.
+- Titles in the mock are samples. Code check: no kids mode or parental-control code was found in `lib` (grep on kid/child/parental only hit unrelated words). Building it will need: a profile flag (kids) in `HouseholdStore`; a kid theme in `lib/theme/millitop_visual_theme.dart` (`MillitopThemeId`); a rating/genre filter (TMDB certification via the existing tmdb key, or Jellyfin OfficialRating); turn state and pick history synced through profile sync (merge by timestamp like the other profile state); hiding sections reuses `ServiceFeatures` ideas but per profile, not per household.
+- Nothing is implemented. Next step is the user's feedback on the mock-up.
