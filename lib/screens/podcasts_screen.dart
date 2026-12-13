@@ -2,6 +2,8 @@ import 'package:millitop_tv/widgets/net_image.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:millitop_tv/services/service_features.dart';
+import 'package:millitop_tv/widgets/feature_off_screen.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../services/podcast_playback.dart';
@@ -669,7 +671,9 @@ class _PodcastsScreenState extends State<PodcastsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
+  Widget build(BuildContext context) => !ServiceFeatures.instance.podcastsOn
+      ? const FeatureOffScreen(name: 'Podcasts')
+      : AnimatedBuilder(
     animation: playback,
     builder: (context, _) {
       final matching = episodes.where(_matches).take(40).toList();

@@ -1167,7 +1167,9 @@ class _HomeAppTilesState extends State<HomeAppTiles>
               : 'Pick up where you left off',
           onPressed: () => unawaited(_openRecentMedia(item)),
         ),
-      if (recentMusicAvailable && recentMusicTrack != null)
+      if (ServiceFeatures.instance.musicOn &&
+          recentMusicAvailable &&
+          recentMusicTrack != null)
         HomeContinueCard(
           key: const ValueKey('home-continue-music'),
           width: cardWidth,
@@ -1182,7 +1184,10 @@ class _HomeAppTilesState extends State<HomeAppTiles>
               : null,
           onPressed: () => unawaited(_openRecentMusic()),
         ),
-      for (final entry in recentPodcasts.take(2))
+      for (final entry
+          in ServiceFeatures.instance.podcastsOn
+              ? recentPodcasts.take(2)
+              : const <PodcastResumeEntry>[])
         HomeContinueCard(
           key: ValueKey('home-continue-podcast-${entry.episode.key}'),
           width: cardWidth,

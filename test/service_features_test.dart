@@ -1,4 +1,6 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:millitop_tv/widgets/feature_off_screen.dart';
 import 'package:millitop_tv/services/service_features.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -56,6 +58,13 @@ void main() {
     await f.load();
     expect(f.musicOn, isFalse);
     expect(f.youtubeOn, isTrue);
+  });
+
+  testWidgets('a screen reached for an extra that is off says so', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: FeatureOffScreen(name: 'Music')),
+    );
+    expect(find.textContaining("Music isn't included"), findsOneWidget);
   });
 
   test('listeners hear about a change once, not on repeats', () async {

@@ -3,6 +3,7 @@ import 'package:audio_service/audio_service.dart';
 import '../services/home_preferences.dart';
 import '../services/music_service.dart';
 import '../services/podcast_service.dart';
+import '../services/service_features.dart';
 import 'car_media_id.dart';
 
 typedef CarPlaylistSummary = ({
@@ -183,7 +184,11 @@ class CarLibrary {
   Future<List<MediaItem>> children(String parentId) async {
     if (parentId == AudioService.browsableRootId ||
         parentId == AudioService.recentRootId) {
+      // Android Auto may run apart from the app, so read the saved answer.
+      await ServiceFeatures.instance.load();
+      final features = ServiceFeatures.instance;
       return [
+        if (features.musicOn)
         _folder(
           const CarMediaId(CarMediaId.listenNow),
           'Listen now',
@@ -191,12 +196,14 @@ class CarLibrary {
           // Recent albums as a grid of artwork.
           childStyle: AndroidContentStyle.gridItemHintValue,
         ),
+        if (features.musicOn)
         _folder(
           const CarMediaId(CarMediaId.library),
           'Library',
           art: icon('ic_auto_library'),
           childStyle: _categoryListStyle,
         ),
+        if (features.podcastsOn)
         _folder(
           const CarMediaId(CarMediaId.podcasts),
           'Podcasts',

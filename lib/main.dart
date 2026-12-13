@@ -3733,13 +3733,14 @@ class _LauncherState extends State<Launcher>
             !showWelcomeSplash && showLoginActionOverlay
                 ? Positioned.fill(child: _loginActionOverlay())
                 : const SizedBox.shrink(),
-            _buildMusicMiniPlayerOverlay(),
+            if (ServiceFeatures.instance.musicOn) _buildMusicMiniPlayerOverlay(),
             _buildSleepSoundsOverlay(),
             AnimatedBuilder(
               animation: PodcastPlayback.instance,
               builder: (context, _) {
                 final podcasts = PodcastPlayback.instance;
-                if (podcasts.profileId != widget.profileId ||
+                if (!ServiceFeatures.instance.podcastsOn ||
+                    podcasts.profileId != widget.profileId ||
                     podcasts.active == null) {
                   return const SizedBox.shrink();
                 }

@@ -5,6 +5,7 @@ import 'global_playlists.dart';
 import 'home_preferences.dart';
 import 'music_service.dart';
 import 'podcast_service.dart';
+import 'service_features.dart';
 import 'tube_library.dart';
 
 HubItem vodHubItem(LiveTvLibraryItem item) => HubItem(
@@ -119,6 +120,7 @@ class PlaylistHubRepository {
       }
     }
 
+    await ServiceFeatures.instance.load();
     await Future.wait([
       read('Global playlists', () async {
         final library = await store.load(profile);
@@ -302,10 +304,33 @@ class PlaylistHubRepository {
         mergedFavorites[record.item.key] = record.item;
       }
     }
+    // Anything from an optional feature this household doesn't have stays out.
+    final features = ServiceFeatures.instance;
+    bool allowed(HubItem item) => switch (item.type) {
+      HubMediaType.song => features.musicOn,
+      HubMediaType.podcast => features.podcastsOn,
+      HubMediaType.youtube => features.youtubeOn,
+      _ => true,
+    };
     return HubSnapshot(
-      favorites: mergedFavorites.values.toList(),
-      recent: {for (final item in recent) item.key: item}.values.toList(),
-      playlists: playlists,
+      favorites: mergedFavorites.values.where(allowed).toList(),
+      recent: {
+        for (final item in recent.where(allowed)) item.key: item,
+      }.values.toList(),
+      playlists: [
+        for (final p in playlists)
+          if (p.items.every(allowed))
+            p
+          else
+            HubPlaylist(
+              id: p.id,
+              name: p.name,
+              items: p.items.where(allowed).toList(),
+              updatedAtUtc: p.updatedAtUtc,
+              deleted: p.deleted,
+              origin: p.origin,
+            ),
+      ],
       warnings: warnings,
       playCounts: counts,
     );

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../features/millitop_ai/ai_models.dart';
 import '../features/millitop_ai/mavae_agent_service.dart';
 import '../services/android_tv_platform.dart';
+import '../services/service_features.dart';
 import '../theme/millitop_visual_theme.dart';
 import '../widgets/millitop_focusable.dart';
 import '../widgets/on_screen_keyboard.dart';
@@ -234,7 +235,11 @@ class _GlobalSearchScreenState extends State<GlobalSearchScreen> {
     final keywords = Future.wait([
       source('Live TV', widget.sources.channels, (found) => _channels = found),
       source('Movies & shows', widget.sources.media, (found) => _media = found),
-      source('Music', widget.sources.music, (found) => _music = found),
+      source(
+        'Music',
+        widget.sources.music,
+        (found) => _music = ServiceFeatures.instance.musicOn ? found : const [],
+      ),
       if (searchTv) source('the TV guide', onTv, (found) => _onTv = found),
     ]);
     AiReply? answer;
