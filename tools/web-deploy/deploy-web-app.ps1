@@ -37,7 +37,7 @@ $added = @(
   'server/stream-proxy.mjs', 'server/stream-proxy.test.mjs',
   # Rooms (synced multi-room audio) and NFC tag automation.
   'server/sound-hub.mjs', 'server/sound-hub.test.mjs', 'server/sound-routes.mjs', 'server/sound-schema.sql',
-  'server/square-accounts-errors.test.mjs',
+  'server/square-accounts.mjs', 'server/square-accounts-errors.test.mjs',
   'server/account-routes.mjs', 'server/account-mailer.mjs', 'server/account-routes.test.mjs', 'server/account-schema.sql',
   'server/account-web/index.html', 'server/account-web/join.js', 'server/account-web/join.css',
   'web/HouseholdLoginsPanel.jsx', 'web/PlaybackDiagnosticsPanel.jsx', 'web/DeviceLogsPanel.jsx', 'server/telemetry-routes.mjs', 'server/telemetry-store.mjs', 'server/telemetry-routes.test.mjs', 'server/playback-diagnostics-routes.mjs',
