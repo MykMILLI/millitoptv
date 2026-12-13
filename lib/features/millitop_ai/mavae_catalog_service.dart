@@ -298,6 +298,8 @@ class MavaeCatalogService implements AiService {
     String mediaType = 'all',
     List<AiMessage> messages = const [],
     bool allowAssumptionPreamble = false,
+    bool keyword = false,
+    int limit = 12,
   }) async {
     final cleanedQuery = _cleanQuery(query);
     if (cleanedQuery.isEmpty) {
@@ -345,7 +347,12 @@ class MavaeCatalogService implements AiService {
         for (final match in list) {
           final score = probes.fold<int>(
             0,
-            (best, probe) => _max(best, _matchScore(match.title, probe)),
+            (best, probe) => _max(
+              best,
+              keyword
+                  ? mediaSearchScore(match.title, probe)
+                  : _matchScore(match.title, probe),
+            ),
           );
           if (score < 55) {
             continue;
@@ -370,6 +377,7 @@ class MavaeCatalogService implements AiService {
         managed.response,
         probes: probes,
         mediaTypeFilter: mediaType,
+        keyword: keyword,
       )) {
         candidates.add(candidate);
       }
@@ -391,7 +399,7 @@ class MavaeCatalogService implements AiService {
       return a.match.title.toLowerCase().compareTo(b.match.title.toLowerCase());
     });
     final top = unique
-        .take(12)
+        .take(limit)
         .map((entry) => entry.match)
         .toList(growable: false);
     final checkedAny = checked.isNotEmpty;
@@ -604,6 +612,7 @@ class MavaeCatalogService implements AiService {
     Map<String, dynamic> response, {
     required List<String> probes,
     required String mediaTypeFilter,
+    bool keyword = false,
   }) sync* {
     final libraries = response['libraries'];
     if (libraries is! List) {
@@ -641,7 +650,12 @@ class MavaeCatalogService implements AiService {
             }
             final score = probes.fold<int>(
               0,
-              (best, probe) => _max(best, _matchScore(title, probe)),
+              (best, probe) => _max(
+                best,
+                keyword
+                    ? mediaSearchScore(title, probe)
+                    : _matchScore(title, probe),
+              ),
             );
             if (score < 55) {
               continue;
@@ -685,7 +699,12 @@ class MavaeCatalogService implements AiService {
         }
         final score = probes.fold<int>(
           0,
-          (best, probe) => _max(best, _matchScore(title, probe)),
+          (best, probe) => _max(
+            best,
+            keyword
+                ? mediaSearchScore(title, probe)
+                : _matchScore(title, probe),
+          ),
         );
         if (score < 55) {
           continue;
@@ -881,6 +900,28 @@ int _matchScore(String title, String query) {
   // partial overlap must never turn an unrelated title into a match.
   if (queryTokens.every(titleTokens.contains)) return 80;
 
+  return 0;
+}
+
+/// The one title matcher behind keyword search, used by Home search and by
+/// Movies & Series so they always agree. Whole-word matches score highest;
+/// typing the start of each word ("key pee") and a fragment of a title also
+/// match, so what you can find never depends on where you searched from.
+int mediaSearchScore(String title, String query) {
+  final strict = _matchScore(title, query);
+  if (strict > 0) return strict;
+  final t = mavaeNormalizeTitle(title);
+  final q = mavaeNormalizeTitle(_cleanQuery(query));
+  if (t.isEmpty || q.isEmpty) return 0;
+  final queryWords = q.split(' ').where((word) => word.isNotEmpty).toList();
+  if (queryWords.isEmpty) return 0;
+  final titleWords = t.split(' ').where((word) => word.isNotEmpty).toList();
+  if (queryWords.every(
+    (word) => titleWords.any((candidate) => candidate.startsWith(word)),
+  )) {
+    return 70;
+  }
+  if (q.length >= 3 && t.contains(q)) return 60;
   return 0;
 }
 

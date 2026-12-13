@@ -51,6 +51,7 @@ import '../services/pip_playback.dart';
 import '../services/playlist_playback.dart';
 import '../services/viewing_sessions.dart';
 import '../features/millitop_ai/mavae_access.dart';
+import '../features/millitop_ai/mavae_catalog_service.dart' show mediaSearchScore;
 import '../services/sleep_mode.dart';
 import '../services/live_tv_source.dart';
 import '../services/media_catalog_cache.dart';
@@ -2406,7 +2407,9 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       if (query.isEmpty) {
         return true;
       }
-      return item.title.toLowerCase().contains(query) ||
+      // The same matcher Home search uses, so a search finds the same titles
+      // from either place.
+      return mediaSearchScore(item.title, query) >= 55 ||
           (item.group ?? '').toLowerCase().contains(query);
     }).toList();
     if (sortMode == _MediaSortMode.title) {
