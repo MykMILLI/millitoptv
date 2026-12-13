@@ -399,6 +399,20 @@ class _DarkScreenHost extends StatelessWidget {
   }
 }
 
+/// Set by the Home screen while the TV music mini player is on screen. The mini
+/// player floats above the page, so the remote needs an explicit way into it.
+FocusNode? miniPlayerEntryNode;
+
+/// Moves remote focus into the mini player. Returns false when it isn't showing.
+bool focusMiniPlayer() {
+  final node = miniPlayerEntryNode;
+  if (node == null || node.context == null || !node.canRequestFocus) {
+    return false;
+  }
+  node.requestFocus();
+  return true;
+}
+
 class TvButton extends StatefulWidget {
   final String label;
   final IconData? icon;
@@ -469,7 +483,14 @@ class _TvButtonState extends State<TvButton> {
           final direction = directions[key];
 
           if (direction != null) {
-            node.focusInDirection(direction);
+            final moved = node.focusInDirection(direction);
+            // Pressing Down at the bottom edge of the page drops into the
+            // mini player, which floats above the page and has no other path.
+            if (!moved &&
+                direction == TraversalDirection.down &&
+                AndroidTvPlatform.instance.isTv) {
+              focusMiniPlayer();
+            }
             return KeyEventResult.handled;
           }
 
@@ -676,6 +697,8 @@ class _LauncherState extends State<Launcher>
   int _handledSleepPromptId = 0;
   bool _sleepPromptVisible = false;
   final TextEditingController musicMiniSearch = TextEditingController();
+  // Entry point for the remote: lets the D-pad / Menu key jump into the TV mini player.
+  final FocusNode _miniPlayFocus = FocusNode(debugLabel: 'mini-player-play');
   DateTime? loginPromptSnoozeUntilUtc;
   bool loginOverlayDismissed = false;
   SharedFamilyAlbumSettings sharedFamilyAlbumSettings =
@@ -745,6 +768,7 @@ class _LauncherState extends State<Launcher>
       duration: const Duration(seconds: 6),
     );
     MusicMiniPlayerService.instance.addListener(_onMusicMiniStateChanged);
+    miniPlayerEntryNode = _miniPlayFocus;
     ServiceFeatures.instance.addListener(_onServiceFeaturesChanged);
     unawaited(ServiceFeatures.instance.load());
     unawaited(_loadHomePreferences());
@@ -821,6 +845,8 @@ class _LauncherState extends State<Launcher>
     ServiceFeatures.instance.removeListener(_onServiceFeaturesChanged);
     musicMiniSpinController.dispose();
     musicMiniSearch.dispose();
+    if (identical(miniPlayerEntryNode, _miniPlayFocus)) miniPlayerEntryNode = null;
+    _miniPlayFocus.dispose();
     clock?.cancel();
     serviceAccessPoll?.cancel();
     welcomeFadeTimer?.cancel();
@@ -2762,6 +2788,7 @@ class _LauncherState extends State<Launcher>
                           icon: const Icon(Icons.skip_previous),
                         ),
                         IconButton.filled(
+                          focusNode: _miniPlayFocus,
                           onPressed: () => unawaited(
                             MusicMiniPlayerService.instance.togglePlayPause(),
                           ),
@@ -3611,6 +3638,15 @@ class _LauncherState extends State<Launcher>
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (page != 0) setState(() => page = 0);
+        },
+        // Remote keys that jump straight into the floating mini player.
+        if (AndroidTvPlatform.instance.isTv) ...{
+          const SingleActivator(LogicalKeyboardKey.contextMenu):
+              () => focusMiniPlayer(),
+          const SingleActivator(LogicalKeyboardKey.info):
+              () => focusMiniPlayer(),
+          const SingleActivator(LogicalKeyboardKey.gameButtonY):
+              () => focusMiniPlayer(),
         },
       },
       child: Scaffold(

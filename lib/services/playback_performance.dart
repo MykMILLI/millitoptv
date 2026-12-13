@@ -1,3 +1,4 @@
+import 'package:millitop_tv/services/android_tv_platform.dart';
 import 'package:millitop_tv/services/io_compat.dart';
 import 'package:media_kit/media_kit.dart';
 // ignore: unused_import
@@ -72,12 +73,22 @@ class PlaybackPerformanceSettings {
   }
 }
 
+/// Most memory (MB) the video cache may use on a TV box. These are mostly
+/// 32-bit processes on 2-3 GB devices; with the 96 MB default the app was
+/// already near 500 MB when Live TV opened, and Android ended it with a native
+/// crash a few seconds after playback started.
+const int tvBufferCapMb = 48;
+
 PlayerConfiguration playerConfigurationFor(
-  PlaybackPerformanceSettings settings,
-) {
-  final bufferMb = Platform.isAndroid
+  PlaybackPerformanceSettings settings, {
+  bool? tv,
+}) {
+  var bufferMb = Platform.isAndroid
       ? settings.androidBufferMb
       : settings.desktopBufferMb;
+  if ((tv ?? AndroidTvPlatform.instance.isTv) && bufferMb > tvBufferCapMb) {
+    bufferMb = tvBufferCapMb;
+  }
   return PlayerConfiguration(
     bufferSize: bufferMb * 1024 * 1024,
     // Warnings carry the network details (connection reset, HTTP errors)

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'android_tv_platform.dart';
 import 'app_log.dart';
 import 'device_connection.dart';
 import 'home_preferences.dart';
@@ -56,6 +57,8 @@ class MediaCatalogWarmupService {
     saveChannelCache,
     Future<List<LiveTvChannel>> Function(LiveTvSource source)? loadChannels,
     DateTime Function()? now,
+    bool Function()? lowPower,
+    Duration? startupDelay,
   }) : _connectionSnapshot =
            connectionSnapshot ??
            (() => (
@@ -85,7 +88,9 @@ class MediaCatalogWarmupService {
                (await const LiveTvPlaylistService().loadFromSource(
                  source,
                )).channels),
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       _lowPower = lowPower ?? (() => AndroidTvPlatform.instance.isTv),
+       _startupDelay = startupDelay ?? const Duration(seconds: 60);
 
   static final MediaCatalogWarmupService instance = MediaCatalogWarmupService();
 
@@ -136,6 +141,35 @@ class MediaCatalogWarmupService {
   _loadChannels;
   final DateTime Function() _now;
 
+  /// TV boxes are slow, 32-bit and short on memory. Parsing every provider's
+  /// movie, series and channel lists at once while the app is starting froze
+  /// the UI (Android reported "input dispatching timed out"). In this mode the
+  /// jobs wait for the app to settle, run strictly one at a time, and yield
+  /// to the UI between steps.
+  final bool Function() _lowPower;
+  final Duration _startupDelay;
+  Future<void> _lane = Future<void>.value();
+  bool _settled = false;
+
+  Future<void> _paced(Future<void> Function() job) {
+    if (!_lowPower()) {
+      return job();
+    }
+    final next = _lane.catchError((Object _) {}).then((_) async {
+      if (!_settled) {
+        await Future<void>.delayed(_startupDelay);
+        _settled = true;
+      }
+      return job();
+    });
+    _lane = next;
+    return next;
+  }
+
+  Future<void> _yieldToUi() => _lowPower()
+      ? Future<void>.delayed(const Duration(milliseconds: 250))
+      : Future<void>.value();
+
   final Map<String, Future<void>> _inFlightByProfile = {};
   final Map<int, Future<void>> _channelsInFlight = {};
 
@@ -147,7 +181,7 @@ class MediaCatalogWarmupService {
     if (running != null) {
       return running;
     }
-    final task = _warmChannelsInternal(profileId).whenComplete(() {
+    final task = _paced(() => _warmChannelsInternal(profileId)).whenComplete(() {
       _channelsInFlight.remove(profileId);
     });
     _channelsInFlight[profileId] = task;
@@ -159,12 +193,14 @@ class MediaCatalogWarmupService {
       final sources = (await _loadSources(
         profileId,
       )).where((item) => item.isM3u || item.isXtream).toList();
-      // Two at a time: this runs while the app is starting.
-      for (var start = 0; start < sources.length; start += 2) {
+      // Two at a time (one on a TV): this runs while the app is starting.
+      final batch = _lowPower() ? 1 : 2;
+      for (var start = 0; start < sources.length; start += batch) {
         await Future.wait([
-          for (final source in sources.skip(start).take(2))
+          for (final source in sources.skip(start).take(batch))
             _warmChannelSource(source),
         ]);
+        await _yieldToUi();
       }
     } catch (error, stack) {
       AppLog.warn(
@@ -208,7 +244,8 @@ class MediaCatalogWarmupService {
     if (running != null) {
       return running;
     }
-    final task = _warmProfileInternal(profileId, state.key).whenComplete(() {
+    final task = _paced(() => _warmProfileInternal(profileId, state.key))
+        .whenComplete(() {
       _inFlightByProfile.remove(key);
     });
     _inFlightByProfile[key] = task;
@@ -220,9 +257,19 @@ class MediaCatalogWarmupService {
     await _retainSources(profileId, sources.map((item) => item.id));
     await _warmManagedCatalog(profileId, connectionKey);
 
-    await Future.wait([
+    final direct = [
       for (final source in sources)
-        if (!_isManagedSource(source)) _warmSource(profileId, source),
+        if (!_isManagedSource(source)) source,
+    ];
+    if (_lowPower()) {
+      for (final source in direct) {
+        await _warmSource(profileId, source);
+        await _yieldToUi();
+      }
+      return;
+    }
+    await Future.wait([
+      for (final source in direct) _warmSource(profileId, source),
     ]);
   }
 
@@ -261,10 +308,14 @@ class MediaCatalogWarmupService {
           cached.age(_now()) <= MediaCatalogCache.freshFor) {
         return;
       }
-      final loaded = await Future.wait([
-        _loadMovies(source),
-        _loadSeries(source),
-      ]);
+      final List<List<LiveTvMediaItem>> loaded;
+      if (_lowPower()) {
+        final movies = await _loadMovies(source);
+        await _yieldToUi();
+        loaded = [movies, await _loadSeries(source)];
+      } else {
+        loaded = await Future.wait([_loadMovies(source), _loadSeries(source)]);
+      }
       await _saveSourceCache(
         profileId,
         source,
