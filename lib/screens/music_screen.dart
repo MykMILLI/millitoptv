@@ -4,6 +4,7 @@ import 'package:millitop_tv/widgets/net_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:millitop_tv/services/web_proxy.dart';
 import 'rooms_screen.dart';
+import '../widgets/play_on_button.dart';
 import '../services/sound/sound_hub_client.dart';
 import '../services/cast/cast_service.dart';
 import '../widgets/cast_button.dart';
@@ -864,6 +865,22 @@ class _MusicScreenState extends State<MusicScreen>
       return const <_QueueEntry>[];
     }
     return [for (final i in order.skip(at + 1)) activeQueue[i]];
+  }
+
+  /// What "Play on…" sends: this song and what is next, from where it is now.
+  PlayOnRequest? _playOnRequest() {
+    if (activeQueue.isEmpty ||
+        activeQueueIndex < 0 ||
+        activeQueueIndex >= activeQueue.length) {
+      return null;
+    }
+    return PlayOnRequest(
+      tracks: [
+        activeQueue[activeQueueIndex].track,
+        for (final e in _upcomingEntries.take(99)) e.track,
+      ],
+      position: position,
+    );
   }
 
   /// What the Cast button sends: the song playing now, then what plays next
@@ -8170,6 +8187,7 @@ class _MusicScreenState extends State<MusicScreen>
                                   icon: const Icon(Icons.stop_circle_outlined),
                                 ),
                                 CastButton(requestBuilder: _castRequest),
+                                PlayOnButton(requestBuilder: _playOnRequest),
                                 IconButton(
                                   tooltip: 'Favorite',
                                   onPressed: () =>
@@ -8331,6 +8349,7 @@ class _MusicScreenState extends State<MusicScreen>
                                       icon: const Icon(Icons.graphic_eq),
                                     ),
                                     CastButton(requestBuilder: _castRequest),
+                                    PlayOnButton(requestBuilder: _playOnRequest),
                                   ],
                                 ),
                               ),
@@ -9481,6 +9500,7 @@ class _MusicScreenState extends State<MusicScreen>
               icon: const MavaeMark(size: 24),
             ),
           CastButton(requestBuilder: _castRequest),
+          PlayOnButton(requestBuilder: _playOnRequest),
           const Spacer(),
           IconButton(
             onPressed: () => unawaited(_playPreviousTrackInQueue()),
@@ -9717,6 +9737,7 @@ class _MusicScreenState extends State<MusicScreen>
                   ),
                 ),
                 CastButton(requestBuilder: _castRequest),
+                PlayOnButton(requestBuilder: _playOnRequest),
                 PopupMenuButton<String>(
                   itemBuilder: (context) => const [
                     PopupMenuItem(value: 'share', child: Text('Share')),
