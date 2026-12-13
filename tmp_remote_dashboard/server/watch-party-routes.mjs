@@ -662,8 +662,13 @@ export function registerWatchPartyRoutes(app, pool, {
       await relay.handle(req, res);
     } catch (error) {
       if (res.headersSent) { res.destroy(); return; }
-      if (error?.name === 'AbortError') { res.status(504).type('text/plain').send('The stream server took too long to answer.'); return; }
-      if (error instanceof RelayError) { res.status(error.status).type('text/plain').send(error.message); return; }
+      if (error?.name === 'AbortError') { log.warn?.('Watch party relay timed out waiting for the stream server.'); res.status(504).type('text/plain').send('The stream server took too long to answer.'); return; }
+      if (error instanceof RelayError) {
+        // Say why a guest could not get the stream (never the upstream address).
+        log.warn?.(`Watch party relay refused ${req.path.includes('/s/') ? 'segment' : 'main'} request: ${error.status} ${error.message}`);
+        res.status(error.status).type('text/plain').send(error.message);
+        return;
+      }
       log.error(`Watch party relay failed: ${error?.name ?? 'Error'} ${error?.message ?? ''}`);
       res.status(502).type('text/plain').send('The stream could not be relayed.');
     }
