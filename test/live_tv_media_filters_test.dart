@@ -130,7 +130,11 @@ void main() {
     await tester.ensureVisible(genreButton.first);
     await tester.tap(genreButton.first);
     await tester.pumpAndSettle();
-    final horrorChip = find.widgetWithText(FilterChip, 'Horror').first;
+    // The genre row on the page also has a Horror chip; pick the dialog's.
+    final horrorChip = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(FilterChip, 'Horror'),
+    );
     await tester.tap(horrorChip);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
@@ -273,7 +277,12 @@ void main() {
     await tester.ensureVisible(genreButton.first);
     await tester.tap(genreButton.first);
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilterChip, 'Horror').first);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilterChip, 'Horror'),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
     await tester.pumpAndSettle();
