@@ -178,29 +178,56 @@ class _PodcastsScreenState extends State<PodcastsScreen> {
             children: [
               AnimatedBuilder(
                 animation: playback,
-                builder: (context, _) => ListTile(
-                  leading: _art(show.artwork, 56),
-                  title: Text(
-                    show.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Text(
-                    show.author,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: TextButton(
-                    onPressed: () =>
-                        unawaited(_run(() => playback.follow(show))),
-                    child: Text(
+                builder: (context, _) => Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                  child: Row(
+                    children: [
+                      _art(show.artwork, 88),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              show.title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              show.author,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: context.millitopTheme.mutedColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
                       playback.library.following.any((e) => e.id == show.id)
-                          ? 'Unfollow'
-                          : 'Follow',
-                    ),
+                          ? OutlinedButton(
+                              onPressed: () => unawaited(
+                                _run(() => playback.follow(show)),
+                              ),
+                              child: const Text('Following'),
+                            )
+                          : FilledButton(
+                              onPressed: () => unawaited(
+                                _run(() => playback.follow(show)),
+                              ),
+                              child: const Text('Follow'),
+                            ),
+                    ],
                   ),
                 ),
               ),
+              const Divider(height: 1),
               Expanded(
                 child: FutureBuilder<List<PodcastEpisode>>(
                   future: feed,
@@ -224,9 +251,8 @@ class _PodcastsScreenState extends State<PodcastsScreen> {
                       );
                     }
                     return ListView(
-                      children: [
-                        for (final episode in values) _episodeRow(episode),
-                      ],
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                      children: _groupedEpisodes(values),
                     );
                   },
                 ),
@@ -237,6 +263,140 @@ class _PodcastsScreenState extends State<PodcastsScreen> {
       ),
     );
   }
+
+  static const _months = [
+    'January', 'February', 'March', 'April', 'May', 'June', 'July',
+    'August', 'September', 'October', 'November', 'December',
+  ];
+
+  String _monthLabel(DateTime? d) {
+    if (d == null) return 'Earlier';
+    final now = DateTime.now();
+    if (d.year == now.year && d.month == now.month) return 'This month';
+    return d.year == now.year
+        ? _months[d.month - 1]
+        : '${_months[d.month - 1]} ${d.year}';
+  }
+
+  /// Episodes grouped under month headings, newest first, with room
+  /// between the cards so each one reads as its own item.
+  List<Widget> _groupedEpisodes(List<PodcastEpisode> list) {
+    final sorted = [...list]
+      ..sort(
+        (a, b) => (b.published ?? DateTime.fromMillisecondsSinceEpoch(0))
+            .compareTo(a.published ?? DateTime.fromMillisecondsSinceEpoch(0)),
+      );
+    final out = <Widget>[];
+    String? last;
+    for (final episode in sorted) {
+      final label = _monthLabel(episode.published);
+      if (label != last) {
+        last = label;
+        out.add(
+          Padding(
+            padding: EdgeInsets.only(top: out.isEmpty ? 4 : 20, bottom: 10),
+            child: Text(
+              label.toUpperCase(),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.2,
+                color: context.millitopTheme.mutedColor,
+              ),
+            ),
+          ),
+        );
+      }
+      out.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: _episodeRow(episode),
+        ),
+      );
+    }
+    return out;
+  }
+
+  Widget _showCard(PodcastShow show) {
+    final tokens = context.millitopTheme;
+    final following = playback.library.following.any((e) => e.id == show.id);
+    return _panel(
+      InkWell(
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
+        onTap: () => unawaited(_openShow(show)),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              _art(show.artwork, 96),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      show.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      show.author,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: tokens.mutedColor),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 32,
+                      child: following
+                          ? OutlinedButton(
+                              onPressed: () => unawaited(
+                                _run(() => playback.follow(show)),
+                              ),
+                              child: const Text('Following'),
+                            )
+                          : FilledButton(
+                              onPressed: () => unawaited(
+                                _run(() => playback.follow(show)),
+                              ),
+                              child: const Text('Follow'),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _showGrid(List<PodcastShow> list) => LayoutBuilder(
+    builder: (context, c) {
+      final columns = c.maxWidth >= 1100
+          ? 3
+          : c.maxWidth >= 700
+          ? 2
+          : 1;
+      const gap = 16.0;
+      final width = (c.maxWidth - gap * (columns - 1)) / columns;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          for (final show in list)
+            SizedBox(width: width, child: _showCard(show)),
+        ],
+      );
+    },
+  );
 
   Widget _art(String url, double size) => ClipRRect(
     borderRadius: BorderRadius.circular(10),
@@ -512,7 +672,6 @@ class _PodcastsScreenState extends State<PodcastsScreen> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: playback,
     builder: (context, _) {
-      final tokens = context.millitopTheme;
       final matching = episodes.where(_matches).take(40).toList();
       final resumed =
           playback.library.progress.values
@@ -559,7 +718,7 @@ class _PodcastsScreenState extends State<PodcastsScreen> {
           ),
         ),
         body: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
           children: [
             const Text(
               'Listen. Watch. Pick up where you left off.',
@@ -625,7 +784,10 @@ class _PodcastsScreenState extends State<PodcastsScreen> {
             if (downloads.where(_matches).isNotEmpty) ...[
               _heading('Downloaded episodes'),
               for (final episode in downloads.where(_matches))
-                _episodeRow(episode),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _episodeRow(episode),
+                ),
             ],
             if (playback.active?.video == true &&
                 playback.videoController != null) ...[
@@ -652,8 +814,8 @@ class _PodcastsScreenState extends State<PodcastsScreen> {
             if (resumed.isNotEmpty) ...[
               _heading('Continue listening & watching'),
               Wrap(
-                spacing: 8,
-                runSpacing: 8,
+                spacing: 16,
+                runSpacing: 16,
                 children: [
                   for (final item in resumed.take(6))
                     if (_matches(
@@ -704,89 +866,25 @@ class _PodcastsScreenState extends State<PodcastsScreen> {
                   ? 'Discover on Apple Podcasts'
                   : 'Search results',
             ),
-            SizedBox(
-              height: 180,
-              child: shows.isEmpty && !loading
-                  ? Center(
-                      child: Text(
-                        filter == _PodcastFilter.following
-                            ? 'Follow a show to see it here.'
-                            : 'No podcasts found.',
-                      ),
-                    )
-                  : ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        for (final show in shows)
-                          SizedBox(
-                            width: 280,
-                            child: _panel(
-                              InkWell(
-                                borderRadius: BorderRadius.circular(
-                                  tokens.cardRadius,
-                                ),
-                                onTap: () => unawaited(_openShow(show)),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Row(
-                                    children: [
-                                      _art(show.artwork, 88),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              show.title,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
-                                            Text(
-                                              show.author,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: tokens.mutedColor,
-                                              ),
-                                            ),
-                                            TextButton(
-                                              onPressed: () => unawaited(
-                                                _run(
-                                                  () => playback.follow(show),
-                                                ),
-                                              ),
-                                              child: Text(
-                                                playback.library.following.any(
-                                                      (e) => e.id == show.id,
-                                                    )
-                                                    ? 'Following'
-                                                    : 'Follow',
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-            ),
+            if (shows.isEmpty && !loading)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Center(
+                  child: Text(
+                    filter == _PodcastFilter.following
+                        ? 'Follow a show to see it here.'
+                        : 'No podcasts found.',
+                  ),
+                ),
+              )
+            else
+              _showGrid(shows),
             _heading('Latest episodes'),
             if (matching.isEmpty && !loading)
               const Text(
                 'No matching episodes. Open a show or search for another podcast.',
               ),
-            for (final episode in matching) _episodeRow(episode),
+            ..._groupedEpisodes(matching),
           ],
         ),
       );
@@ -794,10 +892,10 @@ class _PodcastsScreenState extends State<PodcastsScreen> {
   );
 
   Widget _heading(String title) => Padding(
-    padding: const EdgeInsets.only(top: 20, bottom: 10),
+    padding: const EdgeInsets.only(top: 32, bottom: 14),
     child: Text(
       title,
-      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
     ),
   );
 }
