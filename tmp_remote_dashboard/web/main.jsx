@@ -9,6 +9,7 @@ import ProvidersPanel from './ProvidersPanel.jsx';
 import SmbSharesPanel from './SmbSharesPanel.jsx';
 import HouseholdLoginsPanel from './HouseholdLoginsPanel.jsx';
 import AppAccessPanel from './AppAccessPanel.jsx';
+import HouseholdControlsPanel from './HouseholdControlsPanel.jsx';
 import PlaybackDiagnosticsPanel from './PlaybackDiagnosticsPanel.jsx';
 import MavaeLessonsPanel from './MavaeLessonsPanel.jsx';
 import MavaeJournalPanel from './MavaeJournalPanel.jsx';
@@ -303,7 +304,7 @@ function App() {
     );
   }
 
-  const navigation = [['overview','Overview'],['households','Households'],['logins','Household logins'],['access','App access'],['devices','Devices'],['playback','Playback diagnostics'],['lessons',"Mavae's lessons"],['journal',"Mavae's journal"],['providers','Live TV providers'],['smb','SMB Shares'],['billing','Billing & projects'],['webapps','Web apps'],['messages','Messages'],['community','Support & content'],['releases','Releases'],['watchparty','Watch parties']];
+  const navigation = [['overview','Overview'],['households','Households'],['logins','Household logins'],['access','App access'],['controls','Service controls'],['devices','Devices'],['playback','Playback diagnostics'],['lessons',"Mavae's lessons"],['journal',"Mavae's journal"],['providers','Live TV providers'],['smb','SMB Shares'],['billing','Billing & projects'],['webapps','Web apps'],['messages','Messages'],['community','Support & content'],['releases','Releases'],['watchparty','Watch parties']];
   return <div className="admin-shell">
     <a className="skip-link" href="#workspace">Skip to workspace</a>
     <aside className="sidebar"><div className="sidebar-brand">MILLITOP TV<small>ADMIN CONSOLE</small></div>
@@ -387,6 +388,7 @@ function App() {
 </>}
       {page==='logins'&&<HouseholdLoginsPanel request={request} token={token} households={households}/>}
 {page==='access'&&<AppAccessPanel request={request} token={token} households={households}/>}
+      {page==='controls'&&<HouseholdControlsPanel request={request} token={token} households={households}/>}
       {page==='playback'&&<PlaybackDiagnosticsPanel request={request} token={token}/>}
       {page==='lessons'&&<MavaeLessonsPanel request={request} token={token}/>}
       {page==='journal'&&<MavaeJournalPanel request={request} token={token}/>}

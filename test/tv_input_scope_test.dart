@@ -82,4 +82,43 @@ void main() {
     expect(FocusManager.instance.highlightStrategy, previous);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('D-pad focus on a field leaves the keyboard closed until Select', (
+    tester,
+  ) async {
+    final button = FocusNode();
+    final fieldFocus = FocusNode();
+    addTearDown(button.dispose);
+    addTearDown(fieldFocus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TvInputScope(
+          enabled: true,
+          child: Scaffold(
+            body: Column(
+              children: [
+                FilledButton(
+                  focusNode: button,
+                  onPressed: () {},
+                  child: const Text('Before'),
+                ),
+                TextField(focusNode: fieldFocus),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    button.requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(fieldFocus.hasFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }

@@ -286,12 +286,16 @@ class DeviceConnection {
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final message = data['error'];
+        final text = message is String && message.length <= 500
+            ? message
+            : 'Account request could not be completed. Retry or contact support.';
         throw BillingTransportException(
           response.statusCode,
           'http',
-          message is String && message.length <= 500
-              ? message
-              : 'Account request could not be completed. Retry or contact support.',
+          // Name the missing route so a stale server is obvious from the screen.
+          response.statusCode == 404 && text == 'API route not found.'
+              ? '$text ($route on ${server.host})'
+              : text,
         );
       }
       if (data.isEmpty) {
@@ -1034,7 +1038,11 @@ class DeviceConnection {
       );
     } on DeviceRequestFailure catch (error) {
       throw StateError(
-        error.message.isNotEmpty ? error.message : 'Request failed (HTTP ${error.statusCode}).',
+        error.statusCode == 404 && error.message == 'API route not found.'
+            ? '${error.message} ($route)'
+            : error.message.isNotEmpty
+            ? error.message
+            : 'Request failed (HTTP ${error.statusCode}).',
       );
     }
   }

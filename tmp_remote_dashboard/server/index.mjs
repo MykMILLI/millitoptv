@@ -14,6 +14,7 @@ import {registerProfileSyncRoutes} from './profile-sync-routes.mjs';
 import {TmdbDiscovery,registerTmdbDiscoveryRoutes} from './tmdb-discovery.mjs';
 import {registerCommunityRoutes} from './community-routes.mjs';
 import { registerBillingRoutes, billingRateKey } from './billing-routes.mjs';
+import { registerHouseholdControlRoutes } from './household-controls.mjs';
 import { registerWebAppRoutes } from './web-app-routes.mjs';
 import { registerUpdateRoutes } from './update-routes.mjs';
 import { registerMessageRoutes } from './message-routes.mjs';
@@ -585,6 +586,7 @@ registerListeningSessionRoutes(
 );
 registerSoundRoutes(app, pool, rateLimit({windowMs:60000,limit:600,keyGenerator:billingRateKey,standardHeaders:'draft-8',legacyHeaders:false}));
 registerBillingRoutes(app, pool, {device:rateLimit({windowMs:60000,limit:120,standardHeaders:'draft-8',legacyHeaders:false}),unlock:rateLimit({windowMs:900000,limit:10,keyGenerator:billingRateKey,standardHeaders:'draft-8',legacyHeaders:false})});
+registerHouseholdControlRoutes(app, pool, {deviceLimit:rateLimit({windowMs:60000,limit:240,keyGenerator:billingRateKey,standardHeaders:'draft-8',legacyHeaders:false})});
 registerWebAppRoutes(app, pool, rateLimit({windowMs:60000,limit:120,standardHeaders:'draft-8',legacyHeaders:false}));
 
 // Same-origin relay so the browser build can reach IPTV providers and play their
