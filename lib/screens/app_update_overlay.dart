@@ -184,9 +184,10 @@ class _TvUpdateModalState extends State<_TvUpdateModal> {
       final current = FocusManager.instance.primaryFocus;
       if (current != null && current.canRequestFocus) return;
     }
-    if (_install.canRequestFocus) {
+    // A node only counts once a button is using it (a notice has no Install).
+    if (_install.context != null && _install.canRequestFocus) {
       _install.requestFocus();
-    } else if (_secondary.canRequestFocus) {
+    } else if (_secondary.context != null && _secondary.canRequestFocus) {
       _secondary.requestFocus();
     }
   }
