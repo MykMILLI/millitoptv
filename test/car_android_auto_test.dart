@@ -276,7 +276,7 @@ void main() {
       for (final tab in root) {
         expect(
           tab.artUri.toString(),
-          startsWith('android.resource://com.example.millitop_tv/drawable/ic_auto_'),
+          startsWith('android.resource://com.technxit.millitoptv/drawable/ic_auto_'),
           reason: '${tab.title} needs a tab icon',
         );
       }

@@ -136,7 +136,7 @@ class CarLibrary {
   static const _categoryListStyle = 3;
 
   /// Package that owns the `ic_auto_*` vector icons (white, tinted by the car).
-  static const iconPackage = 'com.example.millitop_tv';
+  static const iconPackage = 'com.technxit.millitoptv';
   static Uri icon(String name) =>
       Uri.parse('android.resource://$iconPackage/drawable/$name');
 
