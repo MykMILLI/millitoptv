@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:millitop_tv/services/live_tv_playlist.dart';
 import 'package:millitop_tv/services/live_tv_source.dart';
