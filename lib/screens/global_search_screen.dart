@@ -28,7 +28,8 @@ class GlobalSearchSources {
 
   factory GlobalSearchSources.fromAgent(MavaeAgentService agent) =>
       GlobalSearchSources(
-        media: (query) => agent.catalog.search(query),
+        media: (query) =>
+            agent.catalog.search(query, keyword: true, limit: 60),
         channels: agent.searchChannels,
         music: agent.searchMusic,
         onTv: agent.searchOnTv,

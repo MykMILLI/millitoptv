@@ -145,6 +145,39 @@ class _PcAgentCardState extends State<PcAgentCard> {
                 style: TextStyle(color: Colors.white54, fontSize: 12),
               ),
             ),
+          if (!connected && !_checking)
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Installed it but still not found?',
+                  style: TextStyle(color: Colors.white70, fontSize: 13),
+                ),
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: SelectableText(
+                      '1. Open http://127.0.0.1:47831/health in a new tab. If it '
+                      'shows "millitop-pc-agent", the agent is running and the '
+                      'browser is the one blocking it. If the page will not load, '
+                      'start millitop-agent.exe again.\n'
+                      '2. Chrome and Edge ask before a website may reach devices '
+                      'on your own computer or network. Click the tune/lock icon '
+                      'left of the address bar, open Site settings, set "Local '
+                      'network access" (or "Local network") to Allow, then reload.\n'
+                      '3. This page\'s address is ${agent.pageOrigin}. The agent '
+                      'only accepts https://tvadmin.millitop.net unless you add '
+                      'this address on its own line in origins.txt in the '
+                      'agent\'s folder, then restart the agent.'
+                      '${agent.lastFailure.isEmpty ? '' : '\n\nLast result: ${agent.lastFailure}'}',
+                      style: const TextStyle(color: Colors.white60, fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (_note.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 8),

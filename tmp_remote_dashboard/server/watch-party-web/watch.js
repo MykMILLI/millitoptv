@@ -481,8 +481,11 @@ async function startRelay(media) {
       engine.hls = hls;
       hls.on(window.Hls.Events.ERROR, (_, data) => {
         if (!data.fatal) return;
-        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
-        else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+          engine.netRetries = (engine.netRetries ?? 0) + 1;
+          if (engine.netRetries > 3) playbackFailed();
+          else setTimeout(() => { if (state.engine === engine) hls.startLoad(); }, 1500 * engine.netRetries);
+        } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
         else playbackFailed();
       });
       hls.loadSource(url);
@@ -509,12 +512,31 @@ async function startRelay(media) {
   }
 }
 
+// Asks the relay directly why it will not deliver the stream, so the guest (and
+// whoever they report it to) sees the real reason instead of a bare "stopped".
+async function relayReason(media) {
+  try {
+    const response = await fetch(`/watch-relay/${state.me.relayKey}/${media.rev}/main`, {
+      headers: { Range: 'bytes=0-0' }, cache: 'no-store'
+    });
+    if (response.ok || response.status === 206) return '';
+    let text = '';
+    try { text = (await response.text()).replace(/\s+/g, ' ').slice(0, 160); } catch {}
+    return `The server said ${response.status}${text ? `: ${text}` : ''}`;
+  } catch {
+    return 'Your browser could not reach the party server.';
+  }
+}
+
 function playbackFailed() {
   const media = state.media;
   if (!media) return;
   stageMessage(media.relay?.type === 'file'
     ? 'Your browser cannot play this file format. Ask the host to pick a different version, or join from the MILLITOP TV app.'
     : 'The stream stopped. Trying again…');
+  relayReason(media).then(reason => {
+    if (reason && state.media === media) stageMessage(`The stream stopped. ${reason}`);
+  });
   if (media.relay?.type !== 'file') setTimeout(() => { if (state.media === media) { teardownEngine(); startRelay(media); } }, 4000);
 }
 

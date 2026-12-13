@@ -24,6 +24,12 @@ class PcAgent {
   String? version;
   bool keepAwakeOn = false;
 
+  /// Why the last check failed, in plain words, for the troubleshooting hint.
+  String lastFailure = '';
+
+  /// The address of the page asking, which the agent must allow.
+  String get pageOrigin => kIsWeb ? Uri.base.origin : '';
+
   bool get connected => version != null;
 
   /// True when this build can use an agent at all.
@@ -40,18 +46,25 @@ class PcAgent {
           .timeout(const Duration(seconds: 2));
       if (response.statusCode != 200) {
         version = null;
+        lastFailure = 'The agent answered with status ${response.statusCode}.';
         return false;
       }
       final data = jsonDecode(response.body);
       if (data is! Map || data['agent'] != 'millitop-pc-agent') {
         version = null;
+        lastFailure = 'Something answered on port 47831 but it is not the agent.';
         return false;
       }
       version = data['version']?.toString() ?? '1';
       keepAwakeOn = data['keepAwake'] == true;
+      lastFailure = '';
       return true;
-    } catch (_) {
+    } catch (error) {
       version = null;
+      lastFailure = error is TimeoutException
+          ? 'No answer within 2 seconds.'
+          : 'The browser could not reach the agent (it is not running, or the '
+                'browser blocked the request).';
       return false;
     }
   }

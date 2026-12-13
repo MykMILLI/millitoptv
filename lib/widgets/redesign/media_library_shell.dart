@@ -26,6 +26,7 @@ class MediaLibraryShell extends StatelessWidget {
     required this.filters,
     required this.content,
     this.collections = const [],
+    this.genreChips = const [],
     this.alphabetRail,
     this.onBack,
     this.onVoiceSearch,
@@ -45,6 +46,11 @@ class MediaLibraryShell extends StatelessWidget {
   final VoidCallback onToggleFilters, onCloseFilters;
   final Widget filters, content;
   final List<Widget> collections;
+
+  /// One scrolling row of category chips (All, Recently added, In theatres
+  /// and the library's genres) so categories are visible without opening a
+  /// filter panel.
+  final List<Widget> genreChips;
   final Widget? alphabetRail;
   final VoidCallback? onBack, onVoiceSearch;
   final List<Widget> appBarActions;
@@ -173,6 +179,20 @@ class MediaLibraryShell extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(summary, style: theme.textTheme.bodySmall),
+              if (genreChips.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                SizedBox(
+                  height: 44,
+                  child: ListView.separated(
+                    key: const ValueKey('media-genre-rail'),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: genreChips.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (_, index) =>
+                        Center(child: genreChips[index]),
+                  ),
+                ),
+              ],
               if (collections.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Wrap(

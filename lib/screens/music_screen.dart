@@ -4,6 +4,7 @@ import 'package:millitop_tv/widgets/net_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:millitop_tv/services/web_proxy.dart';
 import 'rooms_screen.dart';
+import '../widgets/play_on_button.dart';
 import '../services/sound/sound_hub_client.dart';
 import '../services/cast/cast_service.dart';
 import '../widgets/cast_button.dart';
@@ -47,7 +48,16 @@ import '../services/app_log.dart';
 import '../theme/millitop_visual_theme.dart';
 import 'sleep_mode_panel.dart';
 
-enum _MusicSection { home, songs, albums, artists, playlists, favorites, radio }
+enum _MusicSection {
+  home,
+  discover,
+  songs,
+  albums,
+  artists,
+  playlists,
+  favorites,
+  radio,
+}
 
 enum _NowPlayingPane {
   vinyl,
@@ -855,6 +865,22 @@ class _MusicScreenState extends State<MusicScreen>
       return const <_QueueEntry>[];
     }
     return [for (final i in order.skip(at + 1)) activeQueue[i]];
+  }
+
+  /// What "Play on…" sends: this song and what is next, from where it is now.
+  PlayOnRequest? _playOnRequest() {
+    if (activeQueue.isEmpty ||
+        activeQueueIndex < 0 ||
+        activeQueueIndex >= activeQueue.length) {
+      return null;
+    }
+    return PlayOnRequest(
+      tracks: [
+        activeQueue[activeQueueIndex].track,
+        for (final e in _upcomingEntries.take(99)) e.track,
+      ],
+      position: position,
+    );
   }
 
   /// What the Cast button sends: the song playing now, then what plays next
@@ -5183,6 +5209,378 @@ class _MusicScreenState extends State<MusicScreen>
     unawaited(_persistUiState());
   }
 
+
+  // ---- Discover ------------------------------------------------------------
+  List<MusicTrack>? _discoverNew;
+  List<MusicTrack>? _discoverMissed;
+  bool _discoverLoading = false;
+  String? _moodBusy;
+
+  static const _moods = <(String, IconData, List<String>, int?)>[
+    ('Chill', Icons.spa_outlined, ['Chill', 'Ambient', 'Lo-Fi', 'Acoustic', 'Jazz', 'Soul'], null),
+    ('Focus', Icons.center_focus_strong_outlined, ['Instrumental', 'Classical', 'Ambient', 'Electronic', 'Soundtrack'], null),
+    ('Workout', Icons.fitness_center, ['Hip-Hop', 'Rock', 'Electronic', 'Dance', 'Metal', 'Rap'], null),
+    ('Party', Icons.celebration_outlined, ['Dance', 'Pop', 'Hip-Hop', 'R&B', 'Funk'], null),
+    ('Late night', Icons.nightlight_outlined, ['R&B', 'Soul', 'Jazz', 'Blues', 'Trip Hop'], null),
+    ('Throwback', Icons.history, ['Rock', 'Pop', 'Soul', 'Funk', 'Disco'], 2005),
+  ];
+
+  Future<void> _loadDiscover({bool force = false}) async {
+    final nav = client;
+    if (nav == null || _discoverLoading) return;
+    if (!force && _discoverNew != null) return;
+    setState(() => _discoverLoading = true);
+    List<MusicTrack> fresh = const [];
+    List<MusicTrack> missed = const [];
+    try {
+      fresh = await nav.newestSongs(albums: 10);
+    } catch (_) {}
+    try {
+      final pool = await nav.randomSongs(limit: 60);
+      missed = [
+        for (final track in pool)
+          if ((playCounts[track.id] ?? 0) == 0) track,
+      ];
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _discoverNew = fresh;
+      _discoverMissed = missed.take(14).toList();
+      _discoverLoading = false;
+    });
+  }
+
+  /// A mood mix: tries each genre for the mood until the library has enough
+  /// songs, falls back to a random mix, then plays it.
+  Future<void> _playMood(
+    String label,
+    List<String> genres,
+    int? beforeYear,
+  ) async {
+    final nav = client;
+    if (nav == null || _moodBusy != null) return;
+    setState(() => _moodBusy = label);
+    var songs = <MusicTrack>[];
+    try {
+      for (final genre in genres) {
+        final found = await nav.randomSongs(
+          limit: 30,
+          genre: genre,
+          toYear: beforeYear,
+        );
+        final known = {for (final song in songs) song.id};
+        songs = [
+          ...songs,
+          for (final song in found)
+            if (!known.contains(song.id)) song,
+        ];
+        if (songs.length >= 30) break;
+      }
+      if (songs.length < 10) {
+        songs = [...songs, ...await nav.randomSongs(limit: 30)];
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _moodBusy = null);
+    if (songs.isEmpty) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(content: Text('Could not build that mix right now.')),
+      );
+      return;
+    }
+    songs = songs.take(40).toList()..shuffle();
+    await _playFromList(songs, 0);
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text('$label mix · ${songs.length} songs'),
+        action: SnackBarAction(
+          label: 'Save as playlist',
+          onPressed: () => unawaited(_saveMoodPlaylist(label, songs)),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _saveMoodPlaylist(String label, List<MusicTrack> songs) async {
+    final nav = client;
+    if (nav == null) return;
+    try {
+      await nav.createPlaylist('$label mix', [for (final s in songs) s.id]);
+      playlists = await music.playlists(widget.profileId);
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(content: Text('Saved "$label mix" to Playlists.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('Could not save the playlist.')),
+        );
+      }
+    }
+  }
+
+  Widget _discoverShelfTitle(String title, {String? subtitle}) => Padding(
+    padding: const EdgeInsets.only(top: 22, bottom: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+        ),
+        if (subtitle != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              subtitle,
+              style: TextStyle(color: _MusicPaint.onSurface70),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _discoverTrackRow(List<MusicTrack> tracks, bool compact) {
+    final width = compact ? 150.0 : 180.0;
+    return SizedBox(
+      height: width + 64,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: tracks.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, index) {
+          final track = tracks[index];
+          return SizedBox(
+            width: width,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => unawaited(_playFromList(tracks, index)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: width,
+                    height: width,
+                    child: _coverArt(track, radius: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    track.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    track.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _MusicPaint.onSurface70,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _discoverBody(bool compact) {
+    if (_discoverNew == null && !_discoverLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadDiscover());
+      });
+    }
+    final tracks = librarySongs.isNotEmpty ? librarySongs : _libraryTracks;
+    final byArtist = <String, int>{};
+    var totalPlays = 0;
+    for (final track in tracks) {
+      final count = playCounts[track.id] ?? 0;
+      if (count <= 0 || track.artist.trim().isEmpty) continue;
+      totalPlays += count;
+      byArtist[track.artist] = (byArtist[track.artist] ?? 0) + count;
+    }
+    final topArtists = byArtist.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final yours = [
+      for (final list in playlists)
+        if (list.tracks.isNotEmpty) list,
+    ]..sort((a, b) => b.createdAtUtc.compareTo(a.createdAtUtc));
+    final fresh = _discoverNew ?? const <MusicTrack>[];
+    final missed = _discoverMissed ?? const <MusicTrack>[];
+    return ListView(
+      key: const PageStorageKey('discover-list'),
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Discover',
+                style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Refresh',
+              onPressed: _discoverLoading
+                  ? null
+                  : () => unawaited(_loadDiscover(force: true)),
+              icon: _discoverLoading
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        Text(
+          'New arrivals, mixes for your mood and songs you have not heard yet.',
+          style: TextStyle(color: _MusicPaint.onSurface70),
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.music_note_rounded, size: 18),
+              label: const Text('Songs'),
+              onPressed: () => _setSection(_MusicSection.songs),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.album_outlined, size: 18),
+              label: const Text('Albums'),
+              onPressed: () => _setSection(_MusicSection.albums),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.person_outline, size: 18),
+              label: const Text('Artists'),
+              onPressed: () => _setSection(_MusicSection.artists),
+            ),
+            ActionChip(
+              avatar: const Icon(Icons.queue_music, size: 18),
+              label: const Text('Playlists'),
+              onPressed: () => _setSection(_MusicSection.playlists),
+            ),
+          ],
+        ),
+        _discoverShelfTitle(
+          'Mix for your mood',
+          subtitle: 'Pick one and it starts playing. Save it if you like it.',
+        ),
+        Wrap(
+          key: const ValueKey('music-mood-chips'),
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            for (final mood in _moods)
+              FilledButton.tonalIcon(
+                onPressed: _moodBusy == null
+                    ? () => unawaited(_playMood(mood.$1, mood.$3, mood.$4))
+                    : null,
+                icon: _moodBusy == mood.$1
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Icon(mood.$2),
+                label: Text(mood.$1),
+              ),
+          ],
+        ),
+        if (fresh.isNotEmpty) ...[
+          _discoverShelfTitle(
+            'New in your library',
+            subtitle: 'The newest albums on your server.',
+          ),
+          _discoverTrackRow(fresh.take(20).toList(), compact),
+        ],
+        const SizedBox(height: 22),
+        _curatedByMavaeShelf(compact),
+        if (yours.isNotEmpty) ...[
+          _discoverShelfTitle('Your playlists'),
+          SizedBox(
+            height: compact ? 210 : 240,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: yours.length.clamp(0, 12),
+              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              itemBuilder: (context, index) {
+                final list = yours[index];
+                final size = compact ? 150.0 : 180.0;
+                return SizedBox(
+                  width: size,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => unawaited(_playFromList(list.tracks, 0)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: size,
+                          height: size,
+                          child: _coverArt(list.tracks.first, radius: 12),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          list.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        Text(
+                          '${list.tracks.length} songs',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _MusicPaint.onSurface70,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+        if (missed.isNotEmpty) ...[
+          _discoverShelfTitle(
+            'You may have missed',
+            subtitle: 'Songs in your library you have never played.',
+          ),
+          _discoverTrackRow(missed, compact),
+        ],
+        if (topArtists.isNotEmpty) ...[
+          _discoverShelfTitle(
+            'Your listening',
+            subtitle: '$totalPlays plays across ${byArtist.length} artists.',
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final entry in topArtists.take(8))
+                Chip(
+                  avatar: const Icon(Icons.person_outline, size: 16),
+                  label: Text('${entry.key} · ${entry.value}'),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 24),
+      ],
+    );
+  }
+
   /// The "Curated by Mavae" shelf on Music's home: her playlists, newest
   /// first, and a card to ask her for a new one.
   Widget _curatedByMavaeShelf(bool compact) {
@@ -7789,6 +8187,7 @@ class _MusicScreenState extends State<MusicScreen>
                                   icon: const Icon(Icons.stop_circle_outlined),
                                 ),
                                 CastButton(requestBuilder: _castRequest),
+                                PlayOnButton(requestBuilder: _playOnRequest),
                                 IconButton(
                                   tooltip: 'Favorite',
                                   onPressed: () =>
@@ -7950,6 +8349,7 @@ class _MusicScreenState extends State<MusicScreen>
                                       icon: const Icon(Icons.graphic_eq),
                                     ),
                                     CastButton(requestBuilder: _castRequest),
+                                    PlayOnButton(requestBuilder: _playOnRequest),
                                   ],
                                 ),
                               ),
@@ -8164,6 +8564,8 @@ class _MusicScreenState extends State<MusicScreen>
     }
     final tracks = librarySongs.isNotEmpty ? librarySongs : _libraryTracks;
     switch (section) {
+      case _MusicSection.discover:
+        return _discoverBody(compact);
       case _MusicSection.songs:
         final filtered = _sortedSongs(tracks);
         return Column(
@@ -8968,7 +9370,7 @@ class _MusicScreenState extends State<MusicScreen>
           ),
           const SizedBox(height: 8),
           navItem('Listen now', Icons.play_circle_outline, _MusicSection.home),
-          navItem('Discover', Icons.explore_outlined, _MusicSection.songs),
+          navItem('Discover', Icons.explore_outlined, _MusicSection.discover),
           navItem('Radio', Icons.radio_outlined, _MusicSection.radio),
           const SizedBox(height: 12),
           if (!compactRail)
@@ -9098,6 +9500,7 @@ class _MusicScreenState extends State<MusicScreen>
               icon: const MavaeMark(size: 24),
             ),
           CastButton(requestBuilder: _castRequest),
+          PlayOnButton(requestBuilder: _playOnRequest),
           const Spacer(),
           IconButton(
             onPressed: () => unawaited(_playPreviousTrackInQueue()),
@@ -9334,6 +9737,7 @@ class _MusicScreenState extends State<MusicScreen>
                   ),
                 ),
                 CastButton(requestBuilder: _castRequest),
+                PlayOnButton(requestBuilder: _playOnRequest),
                 PopupMenuButton<String>(
                   itemBuilder: (context) => const [
                     PopupMenuItem(value: 'share', child: Text('Share')),
@@ -9684,14 +10088,14 @@ class _MusicScreenState extends State<MusicScreen>
                       showUnselectedLabels: true,
                       currentIndex: [
                         _MusicSection.home,
-                        _MusicSection.songs,
+                        _MusicSection.discover,
                         _MusicSection.radio,
                         _MusicSection.favorites,
                       ].indexOf(section).clamp(0, 3),
                       onTap: (value) {
                         final sections = [
                           _MusicSection.home,
-                          _MusicSection.songs,
+                          _MusicSection.discover,
                           _MusicSection.radio,
                           _MusicSection.favorites,
                         ];
