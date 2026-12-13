@@ -536,6 +536,208 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                 .contains(query));
   }
 
+  static String _typeLabel(HubMediaType kind) => switch (kind) {
+    HubMediaType.channel => 'Channels',
+    HubMediaType.movie => 'Movies',
+    HubMediaType.series => 'Series',
+    HubMediaType.episode => 'Episodes',
+    HubMediaType.song => 'Songs',
+    HubMediaType.podcast => 'Podcasts',
+    HubMediaType.youtube => 'YouTube',
+  };
+
+  Widget _shelfTitle(String title, {String? subtitle}) => Padding(
+    padding: const EdgeInsets.only(top: 18, bottom: 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+        ),
+        if (subtitle != null)
+          Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    ),
+  );
+
+  Widget _artShelf(List<HubItem> items) => SizedBox(
+    height: 210,
+    child: ListView.separated(
+      scrollDirection: Axis.horizontal,
+      itemCount: items.length,
+      separatorBuilder: (_, _) => const SizedBox(width: 12),
+      itemBuilder: (context, index) => _HubArtCard(
+        item: items[index],
+        favorite: _favorite(items[index]),
+        onOpen: () => unawaited(_open(items[index])),
+      ),
+    ),
+  );
+
+  /// Discover, laid out as shelves: a glance at what you watch and listen
+  /// to, then jump-back-in, picks for you, and your collections.
+  List<Widget> _discoverSections(
+    List<HubItem> personal,
+    List<HubPlaylist> collections,
+  ) {
+    final recent = data.recent.where(_matches).toList();
+    final picks = personal.where(_matches).toList();
+    final counts = <HubMediaType, int>{};
+    for (final item in data.recent) {
+      counts[item.type] = (counts[item.type] ?? 0) + 1;
+    }
+    final ranked = counts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final peak = ranked.isEmpty ? 1 : ranked.first.value;
+    final empty = !loading && recent.isEmpty && picks.isEmpty;
+    return [
+      _shelfTitle(
+        'Your trends',
+        subtitle: ranked.isEmpty
+            ? 'Watch and listen across the app and your trends show up here.'
+            : 'What you have been enjoying lately. Tap one to filter.',
+      ),
+      Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        children: [
+          _statTile(Icons.favorite_outline, '${data.favorites.length}', 'Favorites'),
+          _statTile(Icons.queue_music, '${data.playlists.length}', 'Playlists'),
+          _statTile(Icons.history, '${data.recent.length}', 'Recently enjoyed'),
+        ],
+      ),
+      if (ranked.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        for (final entry in ranked.take(5))
+          InkWell(
+            onTap: () => setState(() => type = entry.key),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 96,
+                    child: Text(_typeLabel(entry.key)),
+                  ),
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        minHeight: 10,
+                        value: entry.value / peak,
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 44,
+                    child: Text('${entry.value}', textAlign: TextAlign.end),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+      if (recent.isNotEmpty) ...[
+        _shelfTitle('Jump back in', subtitle: 'Pick up where you left off.'),
+        _artShelf(recent.take(14).toList()),
+      ],
+      if (picks.isNotEmpty) ...[
+        _shelfTitle('For you', subtitle: 'Picked from your favorites and history.'),
+        _artShelf(picks.take(14).toList()),
+      ],
+      if (collections.isNotEmpty) ...[
+        _shelfTitle('Your collections'),
+        SizedBox(
+          height: 210,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: collections.take(12).length,
+            separatorBuilder: (_, _) => const SizedBox(width: 12),
+            itemBuilder: (context, index) {
+              final list = collections[index];
+              final cover = list.items
+                  .map((item) => item.artwork)
+                  .firstWhere((art) => art.isNotEmpty, orElse: () => '');
+              return SizedBox(
+                width: 150,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => unawaited(_view(list)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 150,
+                        height: 150,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: cover.isEmpty
+                              ? const ColoredBox(
+                                  color: Colors.black26,
+                                  child: Icon(Icons.playlist_play, size: 48),
+                                )
+                              : NetImage(
+                                  cover,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const ColoredBox(
+                                    color: Colors.black26,
+                                    child: Icon(Icons.playlist_play, size: 48),
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        list.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        '${list.items.length} items',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+      if (empty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 32),
+          child: Text(
+            'Nothing here yet. Watch a show, play a song or save a favorite and Discover fills in.',
+          ),
+        ),
+      const SizedBox(height: 24),
+    ];
+  }
+
+  Widget _statTile(IconData icon, String value, String label) => Container(
+    width: 150,
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: context.millitopTheme.panelColor,
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon),
+        const SizedBox(height: 8),
+        Text(
+          value,
+          style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+        ),
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    ),
+  );
+
   Widget _row(HubItem item) => _HubItemTile(
     item: item,
     favorite: _favorite(item),
@@ -759,6 +961,9 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                       ),
                     ...favorites.map(_row),
                   ] else ...[
+                    if (widget.view == PlaylistHubView.discover)
+                      ..._discoverSections(personal, collections)
+                    else ...[
                     if (showDiscovery && personal.any(_matches)) ...[
                       const Text(
                         'For you',
@@ -843,6 +1048,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                           ),
                         ),
                       ),
+                    ],
                   ],
                 ],
               ),
@@ -932,6 +1138,74 @@ class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
       ),
       FilledButton(onPressed: _save, child: const Text('Save')),
     ],
+  );
+}
+
+class _HubArtCard extends StatelessWidget {
+  final HubItem item;
+  final bool favorite;
+  final VoidCallback onOpen;
+  const _HubArtCard({
+    required this.item,
+    required this.favorite,
+    required this.onOpen,
+  });
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 140,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onOpen,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 140,
+            height: 140,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  item.artwork.isEmpty
+                      ? ColoredBox(
+                          color: Colors.black26,
+                          child: Icon(_mediaIcon(item.type), size: 44),
+                        )
+                      : NetImage(
+                          item.artwork,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => ColoredBox(
+                            color: Colors.black26,
+                            child: Icon(_mediaIcon(item.type), size: 44),
+                          ),
+                        ),
+                  if (favorite)
+                    const Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Icon(Icons.favorite, size: 18, color: Colors.white),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            item.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          Text(
+            '${item.label} · ${item.subtitle.isEmpty ? item.sourceName : item.subtitle}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    ),
   );
 }
 
