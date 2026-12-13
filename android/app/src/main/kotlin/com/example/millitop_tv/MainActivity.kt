@@ -63,12 +63,47 @@ class MainActivity : AudioServiceActivity() {
                     "importance" to info.importance,
                     "pssKb" to info.pss,
                     "rssKb" to info.rss,
-                    "status" to info.status
+                    "status" to info.status,
+                    "trace" to mainThreadTrace(info)
                 )
             }
         } catch (e: Exception) {
             Log.w("MillitopExit", "Could not read exit reasons", e)
             emptyList()
+        }
+    }
+
+    /**
+     * For a freeze (ANR) Android keeps the stack of every thread at the
+     * moment it was detected. The main thread's stack says what the app was
+     * stuck doing, so keep just that, trimmed.
+     */
+    private fun mainThreadTrace(info: ApplicationExitInfo): String? {
+        if (info.reason != ApplicationExitInfo.REASON_ANR) return null
+        return try {
+            val text = info.traceInputStream?.use { stream ->
+                val out = StringBuilder()
+                val buffer = CharArray(8192)
+                stream.bufferedReader().use { reader ->
+                    while (out.length < 1_500_000) {
+                        val n = reader.read(buffer)
+                        if (n < 0) break
+                        out.append(buffer, 0, n)
+                    }
+                }
+                out.toString()
+            } ?: return null
+            val start = text.indexOf("\"main\" prio")
+            if (start < 0) return null
+            val end = text.indexOf("\n\n", start).let { if (it < 0) text.length else it }
+            text.substring(start, end).lines()
+                .map { it.trim() }
+                .filter { it.startsWith("at ") || it.startsWith("native:") || it.startsWith("\"main\"") || it.startsWith("- ") }
+                .take(40)
+                .joinToString(" | ") { it.take(110) }
+        } catch (e: Exception) {
+            Log.w("MillitopExit", "Could not read the ANR trace", e)
+            null
         }
     }
 

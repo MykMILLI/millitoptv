@@ -57,6 +57,22 @@ class ExitReport {
     return out;
   }
 
+  /// The dashboard keeps 500 characters per detail, so a long main-thread
+  /// stack is split across a few keys (mainThread1, mainThread2, ...).
+  @visibleForTesting
+  static Map<String, Object?> traceDetails(Object? trace, {int parts = 4}) {
+    if (trace is! String || trace.trim().isEmpty) {
+      return const {};
+    }
+    final out = <String, Object?>{};
+    const size = 480;
+    for (var i = 0; i < parts && i * size < trace.length; i++) {
+      final end = (i + 1) * size > trace.length ? trace.length : (i + 1) * size;
+      out['mainThread${i + 1}'] = trace.substring(i * size, end);
+    }
+    return out;
+  }
+
   static Future<void> reportPreviousRun() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
       return;
@@ -91,6 +107,7 @@ class ExitReport {
             'importance': entry['importance'],
             'memoryRssMb': ((entry['rssKb'] as int?) ?? 0) ~/ 1024,
             'memoryPssMb': ((entry['pssKb'] as int?) ?? 0) ~/ 1024,
+            ...traceDetails(entry['trace']),
           },
         );
       }

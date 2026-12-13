@@ -23,6 +23,16 @@ void main() {
     expect(picked.map((e) => e['reason']), ['LOW_MEMORY', 'CRASH_NATIVE']);
   });
 
+  test('a long main-thread stack is split into 500-character-safe parts', () {
+    final trace = List.filled(1100, 'x').join();
+    final parts = ExitReport.traceDetails(trace);
+    expect(parts.keys, ['mainThread1', 'mainThread2', 'mainThread3']);
+    expect(parts.values.every((v) => (v! as String).length <= 480), isTrue);
+    expect(parts.values.map((v) => (v! as String).length).reduce((a, b) => a + b), 1100);
+    expect(ExitReport.traceDetails(null), isEmpty);
+    expect(ExitReport.traceDetails('  '), isEmpty);
+  });
+
   test('nothing is selected when everything was already reported', () {
     expect(ExitReport.select([_exit('CRASH', 5)], since: 5), isEmpty);
   });
