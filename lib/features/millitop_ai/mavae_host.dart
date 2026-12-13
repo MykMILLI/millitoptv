@@ -27,7 +27,6 @@ import '../../screens/mavae_stories_screen.dart';
 import 'mavae_manual.dart';
 import 'mavae_access.dart';
 import '../../services/mavae_music_curator.dart';
-import '../../widgets/mavae_mark.dart';
 import '../../widgets/home_hub_button.dart';
 import '../../services/device_connection.dart';
 
@@ -325,28 +324,9 @@ class _MavaeHostState extends State<MavaeHost> {
     },
     child: Stack(
       fit: StackFit.expand,
-      children: [
-        widget.child,
-        Positioned(
-          right: 18,
-          bottom: 150,
-          child: SafeArea(
-            child: Material(
-              elevation: 6,
-              color: Theme.of(context).colorScheme.primaryContainer,
-              shape: const CircleBorder(),
-              child: IconButton(
-                key: const ValueKey('mavae-launcher'),
-                tooltip: 'Open Mavae',
-                iconSize: 28,
-                padding: const EdgeInsets.all(16),
-                onPressed: _show,
-                icon: const MavaeMark(size: 28),
-              ),
-            ),
-          ),
-        ),
-      ],
+      // Mavae opens from the Ask Mavae button at the top of each screen, from
+      // F2 or the search key, and by voice. There is no floating circle.
+      children: [widget.child],
     ),
   ),
   );

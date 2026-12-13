@@ -163,6 +163,17 @@ for db in "${DB_CANDIDATES[@]}"; do
           warn "Media cache tables could not be created. Run server/media-cache-schema.sql as the database owner. Subtitles and saved lists use temporary files until then."
         fi
       fi
+      # Household controls: payment lockdown and optional features (additive, safe to re-run).
+      # Without the table every household stays unlocked and extras stay off.
+      if [[ -f server/household-controls-schema.sql ]]; then
+        if { [[ -n "$owner" && "$owner" != "$user" ]] && echo "SET ROLE \"$owner\";"; cat server/household-controls-schema.sql; } \
+          | docker exec -i -u postgres "$db" psql -q -U "$user" -d "$DB_NAME" -v ON_ERROR_STOP=1 >/dev/null 2>/tmp/mtv-controls-psql.err; then
+          ok "household controls table ready in $db"
+        else
+          cat /tmp/mtv-controls-psql.err >&2
+          warn "Household controls table could not be created. Run server/household-controls-schema.sql as the database owner. Lockdown and feature toggles stay off until then."
+        fi
+      fi
       SCHEMA_OK=1
     else
       cat /tmp/mtv-account-psql.err >&2

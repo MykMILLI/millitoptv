@@ -27,6 +27,7 @@ import 'live_tv_media_screen.dart';
 import 'music_screen.dart';
 import 'podcasts_screen.dart';
 import 'youtube_screen.dart';
+import '../services/service_features.dart';
 import 'app_settings_screen.dart';
 import 'web_app_screen.dart';
 
@@ -127,6 +128,8 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     tileFx = CurvedAnimation(parent: tileFxController, curve: Curves.easeInOut);
     catalog = widget.catalog ?? WebAppCatalog.instance;
     catalog.addListener(_changed);
+    ServiceFeatures.instance.addListener(_featuresChanged);
+    unawaited(ServiceFeatures.instance.load());
     podcastPlayback = widget.podcastPlayback ?? PodcastPlayback.instance;
     podcastPlayback.addListener(_podcastChanged);
     unawaited(_refreshPodcasts());
@@ -135,6 +138,10 @@ class _HomeAppTilesState extends State<HomeAppTiles>
 
   void _changed() {
     unawaited(_load());
+  }
+
+  void _featuresChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -381,6 +388,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     livePulseController.dispose();
     tileFxController.dispose();
     catalog.removeListener(_changed);
+    ServiceFeatures.instance.removeListener(_featuresChanged);
     super.dispose();
   }
 
@@ -1084,7 +1092,10 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           app: app,
         ),
     };
-    tiles.removeWhere((id, _) => hiddenApps.contains(id));
+    tiles.removeWhere(
+      (id, _) =>
+          hiddenApps.contains(id) || !ServiceFeatures.instance.tileAllowed(id),
+    );
     final order = mergeAppOrder(tiles.keys.toList(), savedOrder);
     if (AndroidTvPlatform.instance.isTv && !_tvShowExtras) {
       return Column(
@@ -1156,7 +1167,9 @@ class _HomeAppTilesState extends State<HomeAppTiles>
               : 'Pick up where you left off',
           onPressed: () => unawaited(_openRecentMedia(item)),
         ),
-      if (recentMusicAvailable && recentMusicTrack != null)
+      if (ServiceFeatures.instance.musicOn &&
+          recentMusicAvailable &&
+          recentMusicTrack != null)
         HomeContinueCard(
           key: const ValueKey('home-continue-music'),
           width: cardWidth,
@@ -1171,7 +1184,10 @@ class _HomeAppTilesState extends State<HomeAppTiles>
               : null,
           onPressed: () => unawaited(_openRecentMusic()),
         ),
-      for (final entry in recentPodcasts.take(2))
+      for (final entry
+          in ServiceFeatures.instance.podcastsOn
+              ? recentPodcasts.take(2)
+              : const <PodcastResumeEntry>[])
         HomeContinueCard(
           key: ValueKey('home-continue-podcast-${entry.episode.key}'),
           width: cardWidth,

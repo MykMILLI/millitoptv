@@ -2,6 +2,8 @@
 
 import 'package:millitop_tv/widgets/net_image.dart';
 import 'package:flutter/foundation.dart';
+import 'package:millitop_tv/services/service_features.dart';
+import 'package:millitop_tv/widgets/feature_off_screen.dart';
 import 'package:millitop_tv/services/web_proxy.dart';
 import 'rooms_screen.dart';
 import '../widgets/play_on_button.dart';
@@ -10129,6 +10131,9 @@ class _MusicScreenState extends State<MusicScreen>
 
   @override
   Widget build(BuildContext context) {
+    if (!ServiceFeatures.instance.musicOn) {
+      return const FeatureOffScreen(name: 'Music');
+    }
     final compact = MediaQuery.sizeOf(context).width < 1100;
     final preset = context.millitopTheme.layoutPreset;
     if (compact) {

@@ -12,6 +12,7 @@ RUN node --check server/web-app-routes.mjs && node --check server/migrate-web-ap
 RUN node --check server/billing-routes.mjs && node --check server/verify-billing-schema.mjs && node --check server/configure-square-secret.mjs && node --test server/billing-routes.test.mjs && node --test server/square-accounts-errors.test.mjs
 RUN node --check server/community-routes.mjs && node --check server/verify-community-schema.mjs && node --test server/community-routes.test.mjs
 RUN node --check server/tmdb-discovery.mjs && node --test server/tmdb-discovery.test.mjs
+RUN node --check server/household-controls.mjs && node --test server/household-controls.test.mjs
 RUN node --check server/media-cache-stores.mjs && node --test server/media-cache-stores.test.mjs
 RUN node --check server/subtitle-library.mjs && node --test server/subtitle-library.test.mjs
 RUN node --check server/jellyfin-subtitle-import.mjs && node --test server/jellyfin-subtitle-import.test.mjs

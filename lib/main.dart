@@ -24,6 +24,8 @@ import 'services/preview_playback.dart';
 import 'screens/household_logins_card.dart';
 import 'screens/live_tv_media_screen.dart';
 import 'widgets/launcher_sidebar.dart';
+import 'widgets/tv_density_scale.dart';
+import 'services/service_features.dart';
 import 'widgets/mobile_shell.dart';
 import 'screens/app_settings_screen.dart';
 import 'screens/customer_account_panel.dart';
@@ -292,7 +294,8 @@ class _MillitopAppState extends State<MillitopApp> {
         ],
         title: 'MILLITOP TV',
         debugShowCheckedModeBanner: false,
-        builder: (context, child) => Listener(
+        builder: (context, child) => TvDensityScale(
+          child: Listener(
           onPointerDown: (_) => DeviceConnection.instance.noteInteraction(),
           onPointerHover: (_) => DeviceConnection.instance.noteInteraction(),
           onPointerSignal: (_) => DeviceConnection.instance.noteInteraction(),
@@ -336,6 +339,7 @@ class _MillitopAppState extends State<MillitopApp> {
                 ),
               ),
             ),
+          ),
           ),
         ),
         theme: MillitopThemeController.instance.materialTheme,
@@ -741,6 +745,8 @@ class _LauncherState extends State<Launcher>
       duration: const Duration(seconds: 6),
     );
     MusicMiniPlayerService.instance.addListener(_onMusicMiniStateChanged);
+    ServiceFeatures.instance.addListener(_onServiceFeaturesChanged);
+    unawaited(ServiceFeatures.instance.load());
     unawaited(_loadHomePreferences());
     DeviceConnection.instance.status.addListener(_onConnectionStatusChanged);
     unawaited(
@@ -812,6 +818,7 @@ class _LauncherState extends State<Launcher>
       );
     }
     MusicMiniPlayerService.instance.removeListener(_onMusicMiniStateChanged);
+    ServiceFeatures.instance.removeListener(_onServiceFeaturesChanged);
     musicMiniSpinController.dispose();
     musicMiniSearch.dispose();
     clock?.cancel();
@@ -1392,6 +1399,10 @@ class _LauncherState extends State<Launcher>
     unawaited(MediaCatalogWarmupService.instance.warmProfile(widget.profileId));
   }
 
+  void _onServiceFeaturesChanged() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _refreshServiceAccess() async {
     final connection = DeviceConnection.instance.connectionKey;
     if (connection.isEmpty || !DeviceConnection.instance.isConnected) {
@@ -1402,6 +1413,7 @@ class _LauncherState extends State<Launcher>
         });
         _evaluateLoginActionOverlay();
       }
+      ServiceFeatures.instance.reset();
       return;
     }
     try {
@@ -1416,6 +1428,7 @@ class _LauncherState extends State<Launcher>
         serviceLocked = response['locked'] == true;
         serviceLockReason = response['reason']?.toString().trim() ?? '';
       });
+      unawaited(ServiceFeatures.instance.apply(response['features']));
       _evaluateLoginActionOverlay();
     } catch (_) {}
   }
@@ -1918,7 +1931,8 @@ class _LauncherState extends State<Launcher>
                   () => LiveTvMediaScreen(profileId: widget.profileId),
                 ),
               ),
-            if (!_hiddenApps.contains('native:music'))
+            if (!_hiddenApps.contains('native:music') &&
+                ServiceFeatures.instance.musicOn)
               SidebarEntry(
                 key: const ValueKey('sidebar-music'),
                 label: 'Music',
@@ -3733,13 +3747,14 @@ class _LauncherState extends State<Launcher>
             !showWelcomeSplash && showLoginActionOverlay
                 ? Positioned.fill(child: _loginActionOverlay())
                 : const SizedBox.shrink(),
-            _buildMusicMiniPlayerOverlay(),
+            if (ServiceFeatures.instance.musicOn) _buildMusicMiniPlayerOverlay(),
             _buildSleepSoundsOverlay(),
             AnimatedBuilder(
               animation: PodcastPlayback.instance,
               builder: (context, _) {
                 final podcasts = PodcastPlayback.instance;
-                if (podcasts.profileId != widget.profileId ||
+                if (!ServiceFeatures.instance.podcastsOn ||
+                    podcasts.profileId != widget.profileId ||
                     podcasts.active == null) {
                   return const SizedBox.shrink();
                 }

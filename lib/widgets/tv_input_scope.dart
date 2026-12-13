@@ -78,9 +78,32 @@ class _TvInputScopeState extends State<TvInputScope>
         DateTime.now().difference(_pointerAt!) <
             const Duration(milliseconds: 500)) {
       _editingNode = primary;
+    } else if (primary != null && primary != _editingNode && _editable() != null) {
+      // Landing on a field with the D-pad must not pop the keyboard up. Flutter
+      // opens it whenever a field gains focus; close it again until the person
+      // presses Select (or types, or taps) on the field.
+      _suppressKeyboard(primary);
     }
     // No global post-frame scroll/focus callback. Flutter's traversal policy
     // handles visibility, and custom TvButton already reveals itself.
+  }
+
+  void _hideIme() {
+    unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.hide'));
+  }
+
+  void _suppressKeyboard(FocusNode target) {
+    _hideIme();
+    // The keyboard can be requested a moment after focus lands, so check once
+    // more after the frame, but never override a field the person is editing.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          enabled &&
+          FocusManager.instance.primaryFocus == target &&
+          _editingNode != target) {
+        _hideIme();
+      }
+    });
   }
 
   @override

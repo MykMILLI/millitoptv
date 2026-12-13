@@ -5,6 +5,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:millitop_tv/services/io_compat.dart';
 import 'package:flutter/material.dart';
+import 'package:millitop_tv/services/service_features.dart';
+import 'package:millitop_tv/widgets/feature_off_screen.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -1868,7 +1870,9 @@ class _YouTubeScreenState extends State<YouTubeScreen> {
   );
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) => !ServiceFeatures.instance.youtubeOn
+      ? const FeatureOffScreen(name: 'YouTube')
+      : LayoutBuilder(
     builder: (context, constraints) {
       final desktop = constraints.maxWidth >= 850;
       return PopScope(
