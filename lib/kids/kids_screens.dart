@@ -1,0 +1,1825 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/material.dart';
+
+import '../screens/live_tv_media_screen.dart';
+import '../services/home_preferences.dart';
+import '../services/media_catalog_cache.dart';
+import 'kids_logic.dart';
+import 'kids_store.dart';
+
+/// Builds a destination behind a parent toggle, for the grown-up library
+/// profile the Kids profile borrows its sources from.
+typedef KidsExtraBuilder = Widget Function(
+  BuildContext context,
+  int sourceProfileId,
+);
+
+const _cream = Color(0xFFFFF4E3);
+const _navy = Color(0xFF1B2A49);
+const _slate = Color(0xFF4A5875);
+const _yellow = Color(0xFFFFC83D);
+const _green = Color(0xFF2FA574);
+const _kidColors = [Color(0xFFFF8E7B), Color(0xFF5BBFF5)];
+const _tileColors = [
+  Color(0xFFFFC83D),
+  Color(0xFFA9D8F7),
+  Color(0xFFFFB98A),
+  Color(0xFF80E0B8),
+  Color(0xFFC3B3FF),
+  Color(0xFFFF8E7B),
+];
+
+Color _tileColor(String title) {
+  var hash = 0;
+  for (final unit in title.codeUnits) {
+    hash = (hash * 31 + unit) & 0x7fffffff;
+  }
+  return _tileColors[hash % _tileColors.length];
+}
+
+TextStyle _heading(double size) => TextStyle(
+  fontSize: size,
+  fontWeight: FontWeight.w800,
+  color: _navy,
+  height: 1.1,
+);
+
+/// The Kids experience for the shared Kids profile: its own home, turn taking,
+/// parent settings, and nothing else of the app.
+class KidsHome extends StatefulWidget {
+  const KidsHome({
+    super.key,
+    required this.profileId,
+    required this.sourceProfileId,
+    required this.onLeave,
+    this.sourceChoices = const {},
+    this.extras = const {},
+    this.store,
+    this.now,
+  });
+
+  /// The Kids profile itself.
+  final int profileId;
+
+  /// The grown-up profile whose movie and show sources feed the shelves.
+  final int sourceProfileId;
+
+  /// Return to "Who is watching?".
+  final VoidCallback onLeave;
+
+  /// Profiles a parent can pick as the library source (id -> name).
+  final Map<int, String> sourceChoices;
+
+  /// Optional destinations behind the parent toggles: `liveTv`, `youtube`,
+  /// `podcasts`. A toggle with no destination is not shown.
+  final Map<String, KidsExtraBuilder> extras;
+
+  final KidsStore? store;
+  final DateTime Function()? now;
+
+  @override
+  State<KidsHome> createState() => _KidsHomeState();
+}
+
+class _KidsHomeState extends State<KidsHome> {
+  late final KidsStore _store = widget.store ?? KidsStore();
+  final Random _random = Random();
+  KidsConfig _config = const KidsConfig();
+  KidsTurn _turn = KidsTurn.start(const KidsConfig());
+  KidsWatchBreak _break = const KidsWatchBreak();
+  List<KidsTitle> _all = const [];
+  Set<String> _favoriteKeys = {};
+  late int _sourceProfileId = widget.sourceProfileId;
+  bool _loading = true;
+  bool _bedtime = false;
+  String _tab = 'home';
+  Timer? _clock;
+
+  DateTime get _now => (widget.now ?? DateTime.now)();
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+    _clock = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => _checkBedtime(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _clock?.cancel();
+    super.dispose();
+  }
+
+  void _checkBedtime() {
+    final value = _config.hideAfterBedtime && KidsConfig.isBedtime(_now);
+    if (value != _bedtime && mounted) setState(() => _bedtime = value);
+  }
+
+  Future<void> _load() async {
+    final config = await _store.config();
+    final turn = await _store.turn(config);
+    final source = await _store.sourceProfileId() ?? widget.sourceProfileId;
+    if (!mounted) return;
+    setState(() {
+      _config = config;
+      _turn = turn;
+      _sourceProfileId = source;
+    });
+    _checkBedtime();
+    unawaited(_loadTitles());
+    if (!config.hasPin) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_offerPinSetup());
+      });
+    }
+  }
+
+  Future<void> _loadTitles() async {
+    final prefs = HomePreferences();
+    final cache = MediaCatalogCache();
+    final titles = <KidsTitle>[];
+    final favorites = <String>{};
+    try {
+      final sources = await prefs.liveTvSources(_sourceProfileId);
+      for (final source in sources) {
+        final entry = await cache.source(_sourceProfileId, source);
+        if (entry == null) continue;
+        for (final item in [...entry.movies, ...entry.series]) {
+          titles.add(KidsTitle(sourceId: source.id, item: item));
+        }
+      }
+      for (final fav in await prefs.liveTvFavorites(_sourceProfileId)) {
+        favorites.add(fav.key);
+      }
+    } catch (_) {
+      // An unreadable library shows the empty state rather than crashing.
+    }
+    if (!mounted) return;
+    setState(() {
+      _all = titles;
+      _favoriteKeys = favorites;
+      _loading = false;
+    });
+  }
+
+  List<KidsTitle> get _allowed => KidsPicker.allowed(_all, _config);
+  List<KidsTitle> get _movies => [
+    for (final t in _allowed)
+      if (!t.isSeries) t,
+  ];
+  List<KidsTitle> get _shows => [
+    for (final t in _allowed)
+      if (t.isSeries) t,
+  ];
+
+  Future<void> _saveConfig(KidsConfig next) async {
+    final namesChanged = next.names.join() != _turn.names.join();
+    setState(() {
+      _config = next;
+      if (namesChanged) _turn = _turn.withNames(next.names);
+    });
+    await _store.saveConfig(next);
+    if (namesChanged) await _store.saveTurn(_turn);
+    _checkBedtime();
+  }
+
+  Future<void> _offerPinSetup() async {
+    final pin = await showKidsPinSetup(context);
+    if (pin == null || !mounted) return;
+    await _saveConfig(KidsPin.set(_config, pin));
+  }
+
+  Future<bool> _askParent([String title = 'Parent PIN']) async {
+    if (!_config.hasPin) {
+      final pin = await showKidsPinSetup(context);
+      if (pin == null || !mounted) return false;
+      await _saveConfig(KidsPin.set(_config, pin));
+      return true;
+    }
+    return showKidsPinCheck(context, _config, title: title);
+  }
+
+  Future<void> _openParentSettings() async {
+    if (!await _askParent()) return;
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => KidsParentSettings(
+          config: _config,
+          sourceProfileId: _sourceProfileId,
+          sourceChoices: widget.sourceChoices,
+          availableExtras: widget.extras.keys.toSet(),
+          onChanged: _saveConfig,
+          onSourceChanged: (id) async {
+            await _store.setSourceProfileId(id);
+            setState(() {
+              _sourceProfileId = id;
+              _loading = true;
+            });
+            unawaited(_loadTitles());
+          },
+          onLeave: widget.onLeave,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _tryLeave() async {
+    if (_config.pinToLeave) {
+      if (!await _askParent('Parent PIN to leave Kids')) return;
+    }
+    widget.onLeave();
+  }
+
+  Future<void> _play(KidsTitle title) async {
+    final next = _turn.recordPick(
+      title,
+      alternate: _config.alternate,
+      now: _now,
+    );
+    setState(() => _turn = next);
+    unawaited(_store.saveTurn(next));
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => LiveTvMediaScreen(
+          profileId: _sourceProfileId,
+          initialSourceId: title.sourceId,
+          initialMediaType: title.mediaType,
+          initialMediaId: title.id,
+          autoResume: true,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    final (state, ask) = _break.finished(isSeries: title.isSeries);
+    _break = state;
+    if (ask && _config.askParentAfter) await _breakTime();
+  }
+
+  /// The grown-up check after a movie or two episodes. Kids cannot dismiss it.
+  Future<void> _breakTime() async {
+    while (mounted) {
+      final ok = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => PopScope(
+          canPop: false,
+          child: AlertDialog(
+            backgroundColor: _cream,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(28),
+            ),
+            title: Text('Time for a break', style: _heading(30)),
+            content: Text(
+              'Ask a grown-up if you can watch more.',
+              style: const TextStyle(fontSize: 20, color: _slate),
+            ),
+            actions: [
+              FilledButton(
+                autofocus: true,
+                style: FilledButton.styleFrom(
+                  backgroundColor: _yellow,
+                  foregroundColor: _navy,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 28,
+                    vertical: 16,
+                  ),
+                ),
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text(
+                  'A grown-up says yes',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (ok != true) continue;
+      if (!mounted) return;
+      if (!_config.hasPin) return;
+      if (await showKidsPinCheck(context, _config, title: 'Parent PIN')) {
+        return;
+      }
+    }
+  }
+
+  Future<void> _pickForUs() async {
+    final pool = KidsPicker.pool(
+      _allowed,
+      _config.autoSource,
+      favoriteKeys: _favoriteKeys,
+    );
+    var chosen = KidsPicker.choose(pool, _turn.picks, _random);
+    while (chosen != null && mounted) {
+      final answer = await showDialog<String>(
+        context: context,
+        builder: (_) => _PickReveal(title: chosen!, who: _turn.currentName),
+      );
+      if (answer == 'play') {
+        await _play(chosen);
+        return;
+      }
+      if (answer != 'again') return;
+      chosen = KidsPicker.choose(pool, _turn.picks, _random);
+    }
+  }
+
+  Future<void> _openTurnScreen() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => KidsTurnScreen(
+          turn: _turn,
+          titles: _allowed,
+          onSwap: () async {
+            final next = _turn.swap();
+            setState(() => _turn = next);
+            await _store.saveTurn(next);
+            return next;
+          },
+          onPlay: _play,
+          onPickForUs: _pickForUs,
+          currentTurn: () => _turn,
+        ),
+      ),
+    );
+  }
+
+  void _openExtra(String key) {
+    final builder = widget.extras[key];
+    if (builder == null) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (context) => builder(context, _sourceProfileId)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_bedtime) {
+      return _BedtimeCover(
+        onUnlock: () async {
+          if (await _askParent()) {
+            // A parent unlocked it: the cover stays off until the next check.
+            setState(() => _bedtime = false);
+          }
+        },
+        onLeave: widget.onLeave,
+      );
+    }
+    final tabs = <(String, String)>[
+      ('home', 'Home'),
+      if (_config.showMovies) ('movies', 'Movies'),
+      if (_config.showShows) ('shows', 'Shows'),
+      if (_config.showLiveTv && widget.extras.containsKey('liveTv'))
+        ('liveTv', 'Live TV'),
+      if (_config.showYoutube && widget.extras.containsKey('youtube'))
+        ('youtube', 'YouTube'),
+      if (_config.showPodcasts && widget.extras.containsKey('podcasts'))
+        ('podcasts', 'Podcasts'),
+    ];
+    if (!tabs.any((t) => t.$1 == _tab)) _tab = 'home';
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_tryLeave());
+      },
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          brightness: Brightness.light,
+          scaffoldBackgroundColor: _cream,
+        ),
+        child: Scaffold(
+          backgroundColor: _cream,
+          body: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(28, 18, 28, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _header(tabs),
+                  const SizedBox(height: 14),
+                  Expanded(child: _body()),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _header(List<(String, String)> tabs) {
+    return Row(
+      children: [
+        KidsAvatars(names: _config.names, size: 46),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            _config.title,
+            overflow: TextOverflow.ellipsis,
+            style: _heading(26),
+          ),
+        ),
+        const Spacer(),
+        Flexible(
+          flex: 3,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final tab in tabs)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    child: _Pill(
+                      label: tab.$2,
+                      selected: _tab == tab.$1,
+                      onTap: () {
+                        if (tab.$1 == 'liveTv' ||
+                            tab.$1 == 'youtube' ||
+                            tab.$1 == 'podcasts') {
+                          _openExtra(tab.$1);
+                        } else {
+                          setState(() => _tab = tab.$1);
+                        }
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const Spacer(),
+        _RoundIconButton(
+          icon: Icons.lock_outline,
+          tooltip: 'Parent settings',
+          onTap: _openParentSettings,
+        ),
+      ],
+    );
+  }
+
+  Widget _body() {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator(color: _navy));
+    }
+    if (_all.isEmpty) {
+      return _EmptyLibrary(
+        onRefresh: () {
+          setState(() => _loading = true);
+          unawaited(_loadTitles());
+        },
+      );
+    }
+    switch (_tab) {
+      case 'movies':
+        return _grid(_movies);
+      case 'shows':
+        return _grid(_shows);
+      default:
+        return _homeTab();
+    }
+  }
+
+  Widget _grid(List<KidsTitle> titles) {
+    if (titles.isEmpty) return const _NothingHere();
+    return LayoutBuilder(
+      builder: (context, box) {
+        final columns = max(2, (box.maxWidth / 230).floor());
+        return GridView.builder(
+          padding: const EdgeInsets.only(bottom: 24),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisSpacing: 14,
+            crossAxisSpacing: 14,
+            childAspectRatio: 1.65,
+          ),
+          itemCount: titles.length,
+          itemBuilder: (context, index) => KidsTile(
+            title: titles[index],
+            autofocus: index == 0,
+            onTap: () => _play(titles[index]),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _homeTab() {
+    final movies = _movies.take(14).toList();
+    final shows = _shows.take(14).toList();
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        _TurnHero(
+          turn: _turn,
+          onPickForUs: _pickForUs,
+          onChoose: () => setState(() {
+            _tab = _config.showMovies ? 'movies' : 'shows';
+          }),
+          onOpenTurn: _openTurnScreen,
+        ),
+        const SizedBox(height: 14),
+        if (_config.showMovies && movies.isNotEmpty)
+          _Shelf(label: 'Movies', titles: movies, onPlay: _play),
+        if (_config.showShows && shows.isNotEmpty)
+          _Shelf(label: 'Shows', titles: shows, onPlay: _play),
+        if (movies.isEmpty && shows.isEmpty) const _NothingHere(),
+      ],
+    );
+  }
+}
+
+// ----------------------------------------------------------------- widgets
+
+class KidsAvatars extends StatelessWidget {
+  const KidsAvatars({super.key, required this.names, required this.size});
+
+  final List<String> names;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget dot(int i) => Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: _kidColors[i],
+        shape: BoxShape.circle,
+        border: Border.all(color: _cream, width: size * 0.06),
+      ),
+      child: Text(
+        names[i].isEmpty ? '?' : names[i][0].toUpperCase(),
+        style: _heading(size * 0.5),
+      ),
+    );
+    return SizedBox(
+      width: size * 1.7,
+      height: size,
+      child: Stack(
+        children: [
+          Positioned(left: 0, child: dot(0)),
+          Positioned(left: size * 0.7, child: dot(1)),
+        ],
+      ),
+    );
+  }
+}
+
+class KidsTile extends StatefulWidget {
+  const KidsTile({
+    super.key,
+    required this.title,
+    required this.onTap,
+    this.autofocus = false,
+    this.width,
+  });
+
+  final KidsTitle title;
+  final VoidCallback onTap;
+  final bool autofocus;
+  final double? width;
+
+  @override
+  State<KidsTile> createState() => _KidsTileState();
+}
+
+class _KidsTileState extends State<KidsTile> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _tileColor(widget.title.title);
+    final poster = widget.title.item.posterUrl;
+    return SizedBox(
+      width: widget.width,
+      child: AnimatedScale(
+        scale: _focused ? 1.04 : 1,
+        duration: const Duration(milliseconds: 120),
+        child: Material(
+          color: color,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+            side: BorderSide(
+              color: _focused ? _navy : Colors.transparent,
+              width: 4,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            autofocus: widget.autofocus,
+            onFocusChange: (value) => setState(() => _focused = value),
+            onTap: widget.onTap,
+            child: Stack(
+              children: [
+                Positioned(
+                  top: -26,
+                  right: -26,
+                  child: Container(
+                    width: 92,
+                    height: 92,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.white.withValues(alpha: 0.35),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: poster == null || poster.isEmpty
+                        ? null
+                        : Image.network(
+                            poster,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => const SizedBox(),
+                          ),
+                  ),
+                ),
+                Positioned(
+                  left: 14,
+                  right: 14,
+                  bottom: 12,
+                  child: Text(
+                    widget.title.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: _heading(19),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Shelf extends StatelessWidget {
+  const _Shelf({
+    required this.label,
+    required this.titles,
+    required this.onPlay,
+  });
+
+  final String label;
+  final List<KidsTitle> titles;
+  final Future<void> Function(KidsTitle) onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: _heading(26)),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 118,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              itemCount: titles.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 14),
+              itemBuilder: (context, i) => KidsTile(
+                width: 200,
+                title: titles[i],
+                onTap: () => onPlay(titles[i]),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TurnHero extends StatelessWidget {
+  const _TurnHero({
+    required this.turn,
+    required this.onPickForUs,
+    required this.onChoose,
+    required this.onOpenTurn,
+  });
+
+  final KidsTurn turn;
+  final VoidCallback onPickForUs;
+  final VoidCallback onChoose;
+  final VoidCallback onOpenTurn;
+
+  @override
+  Widget build(BuildContext context) {
+    final other = turn.lastPickByOther;
+    final name = turn.currentName;
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(30),
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(24),
+                onTap: onOpenTurn,
+                child: Row(
+                  children: [
+                    _TurnBadge(turn: turn, size: 84),
+                    const SizedBox(width: 18),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text("$name's turn to pick", style: _heading(32)),
+                          if (other != null) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              '${other.who} picked last time: ${other.title}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                                color: _slate,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            _BigButton(
+              label: 'Pick for us',
+              icon: Icons.casino_outlined,
+              filled: true,
+              onTap: onPickForUs,
+            ),
+            const SizedBox(width: 12),
+            _BigButton(label: '$name chooses', onTap: onChoose),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TurnBadge extends StatelessWidget {
+  const _TurnBadge({required this.turn, required this.size});
+
+  final KidsTurn turn;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = turn.currentName;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: _kidColors[turn.current],
+        shape: BoxShape.circle,
+      ),
+      child: Text(
+        name.isEmpty ? '?' : name[0].toUpperCase(),
+        style: _heading(size * 0.5),
+      ),
+    );
+  }
+}
+
+class _BigButton extends StatelessWidget {
+  const _BigButton({
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.filled = false,
+  });
+
+  final String label;
+  final IconData? icon;
+  final bool filled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final child = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (icon != null) ...[Icon(icon, size: 26), const SizedBox(width: 8)],
+        Text(
+          label,
+          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+        ),
+      ],
+    );
+    final padding = const EdgeInsets.symmetric(horizontal: 22, vertical: 18);
+    final shape = const StadiumBorder();
+    return filled
+        ? FilledButton(
+            onPressed: onTap,
+            style: FilledButton.styleFrom(
+              backgroundColor: _yellow,
+              foregroundColor: _navy,
+              padding: padding,
+              shape: shape,
+            ),
+            child: child,
+          )
+        : OutlinedButton(
+            onPressed: onTap,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: _navy,
+              side: const BorderSide(color: _navy, width: 2.5),
+              padding: padding,
+              shape: shape,
+            ),
+            child: child,
+          );
+  }
+}
+
+class _Pill extends StatelessWidget {
+  const _Pill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? _navy : Colors.white,
+      shape: const StadiumBorder(),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w700,
+              color: selected ? Colors.white : _navy,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RoundIconButton extends StatelessWidget {
+  const _RoundIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.white,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Icon(icon, color: _navy, size: 24),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyLibrary extends StatelessWidget {
+  const _EmptyLibrary({required this.onRefresh});
+
+  final VoidCallback onRefresh;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('No movies or shows yet', style: _heading(30)),
+          const SizedBox(height: 10),
+          const Text(
+            'A grown-up needs to open Movies & Series once on a grown-up '
+            'profile so the library loads. Then try again.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 18, color: _slate),
+          ),
+          const SizedBox(height: 18),
+          _BigButton(label: 'Try again', onTap: onRefresh),
+        ],
+      ),
+    );
+  }
+}
+
+class _NothingHere extends StatelessWidget {
+  const _NothingHere();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 40),
+      child: Center(
+        child: Text(
+          'Nothing here yet. A grown-up can change what shows in settings.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 20, color: _slate),
+        ),
+      ),
+    );
+  }
+}
+
+class _PickReveal extends StatelessWidget {
+  const _PickReveal({required this.title, required this.who});
+
+  final KidsTitle title;
+  final String who;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: _cream,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32)),
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text("$who's pick", style: _heading(22)),
+              const SizedBox(height: 14),
+              SizedBox(
+                height: 150,
+                width: 260,
+                child: KidsTile(title: title, onTap: () {}),
+              ),
+              const SizedBox(height: 22),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton(
+                    autofocus: true,
+                    onPressed: () => Navigator.pop(context, 'play'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _yellow,
+                      foregroundColor: _navy,
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 30,
+                        vertical: 18,
+                      ),
+                    ),
+                    child: const Text(
+                      'Play it',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  _BigButton(
+                    label: 'Pick again',
+                    onTap: () => Navigator.pop(context, 'again'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BedtimeCover extends StatelessWidget {
+  const _BedtimeCover({required this.onUnlock, required this.onLeave});
+
+  final VoidCallback onUnlock;
+  final VoidCallback onLeave;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF14203A),
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.bedtime_outlined, size: 84, color: _yellow),
+            const SizedBox(height: 16),
+            const Text(
+              'Sleep tight',
+              style: TextStyle(
+                fontSize: 44,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Kids is resting until morning.',
+              style: TextStyle(fontSize: 20, color: Color(0xFFB8C4DD)),
+            ),
+            const SizedBox(height: 26),
+            FilledButton(
+              autofocus: true,
+              style: FilledButton.styleFrom(
+                backgroundColor: _yellow,
+                foregroundColor: _navy,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 28,
+                  vertical: 16,
+                ),
+              ),
+              onPressed: onUnlock,
+              child: const Text(
+                'Parent unlock',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+              ),
+            ),
+            TextButton(
+              onPressed: onLeave,
+              child: const Text(
+                'Back to profiles',
+                style: TextStyle(color: Color(0xFFB8C4DD), fontSize: 16),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------- turn screen
+
+/// "Whose turn": the current picker, recent picks, and the auto picker.
+class KidsTurnScreen extends StatefulWidget {
+  const KidsTurnScreen({
+    super.key,
+    required this.turn,
+    required this.titles,
+    required this.onSwap,
+    required this.onPlay,
+    required this.onPickForUs,
+    required this.currentTurn,
+  });
+
+  final KidsTurn turn;
+  final List<KidsTitle> titles;
+  final Future<KidsTurn> Function() onSwap;
+  final Future<void> Function(KidsTitle) onPlay;
+  final Future<void> Function() onPickForUs;
+  final KidsTurn Function() currentTurn;
+
+  @override
+  State<KidsTurnScreen> createState() => _KidsTurnScreenState();
+}
+
+class _KidsTurnScreenState extends State<KidsTurnScreen> {
+  late KidsTurn _turn = widget.turn;
+  String _filter = 'all';
+
+  List<KidsTitle> get _shown => [
+    for (final t in widget.titles)
+      if (_filter == 'all' ||
+          (_filter == 'movies' && !t.isSeries) ||
+          (_filter == 'shows' && t.isSeries))
+        t,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final name = _turn.currentName;
+    final shown = _shown.take(8).toList();
+    return Scaffold(
+      backgroundColor: _cream,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  _Pill(
+                    label: '‹  Kids home',
+                    selected: false,
+                    onTap: () => Navigator.of(context).maybePop(),
+                  ),
+                  const Spacer(),
+                  Text(
+                    'Last four picks: ${_turn.lastFourSummary}',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: _slate,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: 330, child: _leftColumn(name)),
+                    const SizedBox(width: 24),
+                    Expanded(child: _rightColumn(name, shown)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _leftColumn(String name) {
+    return ListView(
+      children: [
+        Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(28),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              children: [
+                _TurnBadge(turn: _turn, size: 90),
+                const SizedBox(height: 12),
+                Text(
+                  "$name's turn to pick",
+                  textAlign: TextAlign.center,
+                  style: _heading(28),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Then it is ${_turn.nextName}\'s turn',
+                  style: const TextStyle(fontSize: 18, color: _slate),
+                ),
+                const SizedBox(height: 12),
+                _BigButton(
+                  label: 'Swap turn',
+                  onTap: () async {
+                    final next = await widget.onSwap();
+                    if (mounted) setState(() => _turn = next);
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(28),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Recent picks', style: _heading(22)),
+                const SizedBox(height: 10),
+                if (_turn.picks.isEmpty)
+                  const Text(
+                    'Nothing picked yet.',
+                    style: TextStyle(fontSize: 18, color: _slate),
+                  ),
+                for (final pick in _turn.picks.take(4))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 14,
+                          height: 14,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color:
+                                _kidColors[_turn.names
+                                    .indexOf(pick.who) <
+                                        1
+                                    ? 0
+                                    : _turn.names.indexOf(pick.who)],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Text(
+                            '${pick.who} picked ${pick.title}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                              color: _navy,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _rightColumn(String name, List<KidsTitle> shown) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            for (final (id, label) in const [
+              ('all', 'Everything'),
+              ('movies', 'Movies'),
+              ('shows', 'Shows'),
+            ])
+              Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: _Pill(
+                  label: label,
+                  selected: _filter == id,
+                  onTap: () => setState(() => _filter = id),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Expanded(
+          child: shown.isEmpty
+              ? const _NothingHere()
+              : GridView.builder(
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 4,
+                    mainAxisSpacing: 14,
+                    crossAxisSpacing: 14,
+                    childAspectRatio: 1.7,
+                  ),
+                  itemCount: shown.length,
+                  itemBuilder: (context, i) => KidsTile(
+                    title: shown[i],
+                    onTap: () async {
+                      await widget.onPlay(shown[i]);
+                      if (mounted) setState(() => _turn = widget.currentTurn());
+                    },
+                  ),
+                ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: () async {
+              await widget.onPickForUs();
+              if (mounted) setState(() => _turn = widget.currentTurn());
+            },
+            icon: const Icon(Icons.casino_outlined, size: 32),
+            label: Text(
+              'Pick for $name',
+              style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800),
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: _yellow,
+              foregroundColor: _navy,
+              shape: const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(vertical: 22),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Center(
+          child: Text(
+            'Or let $name choose from the shelves.',
+            style: const TextStyle(fontSize: 18, color: _slate),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------- parent settings
+
+class KidsParentSettings extends StatefulWidget {
+  const KidsParentSettings({
+    super.key,
+    required this.config,
+    required this.onChanged,
+    required this.onLeave,
+    required this.sourceProfileId,
+    required this.sourceChoices,
+    required this.availableExtras,
+    required this.onSourceChanged,
+  });
+
+  final KidsConfig config;
+  final Future<void> Function(KidsConfig) onChanged;
+  final VoidCallback onLeave;
+  final int sourceProfileId;
+  final Map<int, String> sourceChoices;
+  final Set<String> availableExtras;
+  final Future<void> Function(int) onSourceChanged;
+
+  @override
+  State<KidsParentSettings> createState() => _KidsParentSettingsState();
+}
+
+class _KidsParentSettingsState extends State<KidsParentSettings> {
+  late KidsConfig _config = widget.config;
+  late int _source = widget.sourceProfileId;
+
+  void _update(KidsConfig next) {
+    setState(() => _config = next);
+    unawaited(widget.onChanged(next));
+  }
+
+  Future<void> _changePin() async {
+    final pin = await showKidsPinSetup(context, change: true);
+    if (pin != null) _update(KidsPin.set(_config, pin));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _config;
+    return Scaffold(
+      backgroundColor: _cream,
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(28),
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('${c.title}: parent settings', style: _heading(34)),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Only visible after the parent PIN',
+                        style: TextStyle(fontSize: 18, color: _slate),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    widget.onLeave();
+                  },
+                  child: const Text(
+                    'Leave Kids',
+                    style: TextStyle(fontSize: 18, color: _slate),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  autofocus: true,
+                  onPressed: () => Navigator.of(context).pop(),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _navy,
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 32,
+                      vertical: 16,
+                    ),
+                  ),
+                  child: const Text(
+                    'Done',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            LayoutBuilder(
+              builder: (context, box) {
+                final wide = box.maxWidth > 900;
+                final cards = [
+                  _card('What they can watch', [
+                    _choiceRow<KidsRating>(
+                      'Highest rating',
+                      KidsRating.values,
+                      c.maxRating,
+                      (v) => v.label,
+                      (v) => _update(c.copyWith(maxRating: v)),
+                    ),
+                    _switchRow(
+                      'Family and animated titles only',
+                      c.familyOnly,
+                      (v) => _update(c.copyWith(familyOnly: v)),
+                    ),
+                    _switchRow(
+                      'Hide titles not tagged for kids',
+                      c.hideUntagged,
+                      (v) => _update(c.copyWith(hideUntagged: v)),
+                    ),
+                    if (widget.sourceChoices.length > 1)
+                      _choiceRow<int>(
+                        'Library from',
+                        widget.sourceChoices.keys.toList(),
+                        _source,
+                        (v) => widget.sourceChoices[v] ?? '$v',
+                        (v) {
+                          setState(() => _source = v);
+                          unawaited(widget.onSourceChanged(v));
+                        },
+                      ),
+                  ]),
+                  _card('What shows on screen', [
+                    _switchRow(
+                      'Movies',
+                      c.showMovies,
+                      (v) => _update(c.copyWith(showMovies: v)),
+                    ),
+                    _switchRow(
+                      'Shows',
+                      c.showShows,
+                      (v) => _update(c.copyWith(showShows: v)),
+                    ),
+                    if (widget.availableExtras.contains('liveTv'))
+                      _switchRow(
+                        'Live TV',
+                        c.showLiveTv,
+                        (v) => _update(c.copyWith(showLiveTv: v)),
+                      ),
+                    if (widget.availableExtras.contains('youtube'))
+                      _switchRow(
+                        'YouTube',
+                        c.showYoutube,
+                        (v) => _update(c.copyWith(showYoutube: v)),
+                      ),
+                    if (widget.availableExtras.contains('podcasts'))
+                      _switchRow(
+                        'Podcasts',
+                        c.showPodcasts,
+                        (v) => _update(c.copyWith(showPodcasts: v)),
+                      ),
+                  ]),
+                  _card('Taking turns', [
+                    _switchRow(
+                      'Alternate picks automatically',
+                      c.alternate,
+                      (v) => _update(c.copyWith(alternate: v)),
+                    ),
+                    _choiceRow<int>(
+                      'Who picks first',
+                      const [0, 1],
+                      c.firstPicker,
+                      (v) => c.names[v],
+                      (v) => _update(c.copyWith(firstPicker: v)),
+                    ),
+                    _choiceRow<KidsAutoSource>(
+                      'Auto picker uses',
+                      KidsAutoSource.values,
+                      c.autoSource,
+                      (v) => v.label,
+                      (v) => _update(c.copyWith(autoSource: v)),
+                    ),
+                  ]),
+                  _card('Time and leaving', [
+                    _switchRow(
+                      'Ask a parent after a movie or 2 episodes',
+                      c.askParentAfter,
+                      (v) => _update(c.copyWith(askParentAfter: v)),
+                    ),
+                    _switchRow(
+                      'Parent PIN needed to leave Kids',
+                      c.pinToLeave,
+                      (v) => _update(c.copyWith(pinToLeave: v)),
+                    ),
+                    _switchRow(
+                      'Hide the Kids profile after bedtime (8 PM to 6 AM)',
+                      c.hideAfterBedtime,
+                      (v) => _update(c.copyWith(hideAfterBedtime: v)),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: _changePin,
+                        child: Text(
+                          c.hasPin ? 'Change parent PIN' : 'Set parent PIN',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: _navy,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ]),
+                ];
+                if (!wide) {
+                  return Column(
+                    children: [
+                      for (final card in cards)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: card,
+                        ),
+                    ],
+                  );
+                }
+                return Column(
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: cards[0]),
+                        const SizedBox(width: 16),
+                        Expanded(child: cards[1]),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: cards[2]),
+                        const SizedBox(width: 16),
+                        Expanded(child: cards[3]),
+                      ],
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _card(String title, List<Widget> rows) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(28),
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: _heading(26)),
+            const SizedBox(height: 10),
+            ...rows,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _switchRow(String label, bool value, ValueChanged<bool> onChanged) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w600,
+                color: _navy,
+              ),
+            ),
+          ),
+          Switch(
+            value: value,
+            onChanged: onChanged,
+            activeTrackColor: _green,
+            activeThumbColor: Colors.white,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _choiceRow<T>(
+    String label,
+    List<T> values,
+    T selected,
+    String Function(T) text,
+    ValueChanged<T> onPick,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w600,
+              color: _navy,
+            ),
+          ),
+          const SizedBox(width: 8),
+          for (final v in values)
+            ChoiceChip(
+              label: Text(
+                text(v),
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: v == selected ? Colors.white : _navy,
+                ),
+              ),
+              selected: v == selected,
+              showCheckmark: false,
+              selectedColor: _navy,
+              backgroundColor: Colors.white,
+              side: const BorderSide(color: _navy, width: 1.5),
+              shape: const StadiumBorder(),
+              onSelected: (_) => onPick(v),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------ PIN dialogs
+
+/// Asks for the parent PIN. Returns true when it matches.
+Future<bool> showKidsPinCheck(
+  BuildContext context,
+  KidsConfig config, {
+  String title = 'Parent PIN',
+}) async {
+  final controller = TextEditingController();
+  var failed = false;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setState) {
+        void submit() {
+          if (KidsPin.matches(config, controller.text.trim())) {
+            Navigator.pop(dialogContext, true);
+          } else {
+            controller.clear();
+            setState(() => failed = true);
+          }
+        }
+
+        return AlertDialog(
+          backgroundColor: _cream,
+          title: Text(title, style: _heading(26)),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            obscureText: true,
+            keyboardType: TextInputType.number,
+            maxLength: 8,
+            style: const TextStyle(fontSize: 26, letterSpacing: 8),
+            decoration: InputDecoration(
+              counterText: '',
+              hintText: 'PIN',
+              errorText: failed ? 'That PIN is not right' : null,
+            ),
+            onSubmitted: (_) => submit(),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: submit,
+              style: FilledButton.styleFrom(
+                backgroundColor: _navy,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('OK'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  controller.dispose();
+  return ok == true;
+}
+
+/// Asks a parent to choose a PIN. Returns it, or null when cancelled.
+Future<String?> showKidsPinSetup(
+  BuildContext context, {
+  bool change = false,
+}) async {
+  final first = TextEditingController();
+  final second = TextEditingController();
+  String? error;
+  final pin = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (context, setState) {
+        void submit() {
+          final a = first.text.trim();
+          if (!KidsPin.isValid(a)) {
+            setState(() => error = 'Use 4 to 8 digits');
+          } else if (a != second.text.trim()) {
+            setState(() => error = 'The two PINs do not match');
+          } else {
+            Navigator.pop(dialogContext, a);
+          }
+        }
+
+        return AlertDialog(
+          backgroundColor: _cream,
+          title: Text(
+            change ? 'Change parent PIN' : 'Choose a parent PIN',
+            style: _heading(26),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'The PIN opens parent settings and lets a grown-up leave Kids.',
+                style: TextStyle(fontSize: 16, color: _slate),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: first,
+                autofocus: true,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                maxLength: 8,
+                decoration: const InputDecoration(
+                  counterText: '',
+                  labelText: 'New PIN',
+                ),
+              ),
+              TextField(
+                controller: second,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                maxLength: 8,
+                decoration: InputDecoration(
+                  counterText: '',
+                  labelText: 'Type it again',
+                  errorText: error,
+                ),
+                onSubmitted: (_) => submit(),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(change ? 'Cancel' : 'Not now'),
+            ),
+            FilledButton(
+              onPressed: submit,
+              style: FilledButton.styleFrom(
+                backgroundColor: _navy,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Save PIN'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+  first.dispose();
+  second.dispose();
+  return pin;
+}

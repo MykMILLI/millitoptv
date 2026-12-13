@@ -1,3 +1,4 @@
+import 'package:millitop_tv/services/playback_performance.dart';
 import 'package:millitop_tv/services/web_fullscreen.dart';
 import 'package:millitop_tv/services/player_fullscreen.dart';
 // ignore_for_file: prefer_collection_literals
@@ -209,7 +210,10 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
       final next = Player();
       player = next;
       if (widget.item.kind == LibraryMediaKind.video) {
-        video = VideoController(next);
+        video = VideoController(
+          next,
+          configuration: videoControllerConfigurationFor(),
+        );
       }
       active = true;
       DeviceConnection.instance.setMediaActive(session, true);

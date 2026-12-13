@@ -12,12 +12,22 @@ import '../services/live_tv_source.dart';
 import '../theme/millitop_visual_theme.dart';
 import 'avatar_image.dart';
 import 'household_store.dart';
+import '../kids/kids_logic.dart';
+import '../kids/kids_screens.dart';
+import '../kids/kids_store.dart';
 import 'sign_in_view.dart';
 
 class ProfileGate extends StatefulWidget {
   final Widget Function(HouseholdProfile profile) builder;
 
-  const ProfileGate({super.key, required this.builder});
+  /// Screens a parent can switch on inside the Kids profile.
+  final Map<String, KidsExtraBuilder> kidsExtras;
+
+  const ProfileGate({
+    super.key,
+    required this.builder,
+    this.kidsExtras = const {},
+  });
 
   @override
   State<ProfileGate> createState() => _ProfileGateState();
@@ -37,6 +47,9 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
   String? error;
   String? syncError;
   int _themeSelectionGeneration = 0;
+  final KidsStore _kidsStore = KidsStore();
+  int? _kidsId;
+  KidsConfig _kidsConfig = const KidsConfig();
 
   DeviceConnection get connection => DeviceConnection.instance;
 
@@ -79,9 +92,18 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
         MillitopThemeController.instance.setTheme(themeId);
       }
       final values = await HouseholdStore.instance.profiles();
+      var kidsId = await _kidsStore.kidsProfileId();
+      if (kidsId != null && !values.any((p) => p.id == kidsId)) {
+        // The Kids profile was removed elsewhere.
+        await _kidsStore.setKidsProfileId(null);
+        kidsId = null;
+      }
+      final kidsConfig = await _kidsStore.config();
       if (mounted) {
         setState(() {
           profiles = values;
+          _kidsId = kidsId;
+          _kidsConfig = kidsConfig;
           error = null;
         });
       }
@@ -439,6 +461,7 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
       }
       await HouseholdStore.instance.deleteProfile(profile.id);
       await HomePreferences().clearProfileData(profile.id);
+      if (profile.id == _kidsId) await _kidsStore.clear();
       await load();
     } catch (exception) {
       showError(exception);
@@ -459,6 +482,44 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
       setState(() => selected = profile);
     }
     unawaited(prefs.setLastActiveProfileId(profile.id));
+  }
+
+  Future<void> addKidsProfile() async {
+    try {
+      final config = await _kidsStore.config();
+      final id = await HouseholdStore.instance.createProfile(config.title);
+      await _kidsStore.setKidsProfileId(id);
+      await _syncRemoteProfile(id);
+      await load();
+    } catch (exception) {
+      showError(exception);
+    }
+  }
+
+  /// Profiles shown in "Who is watching?": the Kids profile steps aside after
+  /// bedtime when a parent asked for that.
+  List<HouseholdProfile> get _pickerProfiles {
+    final hideKids =
+        _kidsConfig.hideAfterBedtime && KidsConfig.isBedtime(DateTime.now());
+    return [
+      for (final p in profiles)
+        if (!(hideKids && p.id == _kidsId)) p,
+    ];
+  }
+
+  Widget _kidsHome(HouseholdProfile kids) {
+    final grownUps = [
+      for (final p in profiles)
+        if (p.id != kids.id) p,
+    ];
+    return KidsHome(
+      key: ValueKey('kids-${kids.id}'),
+      profileId: kids.id,
+      sourceProfileId: grownUps.isEmpty ? kids.id : grownUps.first.id,
+      sourceChoices: {for (final p in grownUps) p.id: p.name},
+      extras: widget.kidsExtras,
+      onLeave: () => setState(() => selected = null),
+    );
   }
 
   void showError(Object exception) {
@@ -505,7 +566,9 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
       return SelectedProfileScope(
         profile: current,
         switchProfile: () => setState(() => selected = null),
-        child: widget.builder(current),
+        child: current.id == _kidsId
+            ? _kidsHome(current)
+            : widget.builder(current),
       );
     }
 
@@ -594,7 +657,7 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
                     spacing: compact ? 12 : 28,
                     runSpacing: compact ? 12 : 28,
                     children: [
-                      for (final profile in profiles)
+                      for (final profile in _pickerProfiles)
                         SizedBox(
                           width: tileWidth,
                           child: Column(
@@ -606,13 +669,36 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(22),
                                   ),
+                                  backgroundColor: profile.id == _kidsId
+                                      ? const Color(0xFFFFF4E3)
+                                      : null,
+                                  foregroundColor: profile.id == _kidsId
+                                      ? const Color(0xFF1B2A49)
+                                      : null,
+                                  side: profile.id == _kidsId
+                                      ? const BorderSide(
+                                          color: Color(0xFFFFC83D),
+                                          width: 4,
+                                        )
+                                      : null,
                                 ),
                                 onPressed: () {
                                   unawaited(_selectProfile(profile));
                                 },
                                 child: Column(
                                   children: [
-                                    avatar(profile),
+                                    if (profile.id == _kidsId)
+                                      SizedBox(
+                                        height: 110,
+                                        child: Center(
+                                          child: KidsAvatars(
+                                            names: _kidsConfig.names,
+                                            size: 72,
+                                          ),
+                                        ),
+                                      )
+                                    else
+                                      avatar(profile),
                                     const SizedBox(height: 18),
                                     Text(
                                       profile.name,
@@ -621,6 +707,28 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
                                         fontSize: compact ? 18 : 24,
                                       ),
                                     ),
+                                    if (profile.id == _kidsId) ...[
+                                      const SizedBox(height: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 4,
+                                        ),
+                                        decoration: const BoxDecoration(
+                                          color: Color(0xFFFFC83D),
+                                          borderRadius: BorderRadius.all(
+                                            Radius.circular(20),
+                                          ),
+                                        ),
+                                        child: const Text(
+                                          'Kids',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 15,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
@@ -663,6 +771,29 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
                           ),
                         ),
                       ),
+                      if (_kidsId == null)
+                        SizedBox(
+                          width: tileWidth,
+                          height: compact ? 170 : 220,
+                          child: OutlinedButton(
+                            onPressed: addKidsProfile,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.child_care_outlined,
+                                  size: compact ? 46 : 65,
+                                ),
+                                SizedBox(height: compact ? 12 : 20),
+                                Text(
+                                  'Add Kids profile',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(fontSize: compact ? 18 : 23),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ],

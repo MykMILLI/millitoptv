@@ -1,3 +1,4 @@
+import 'package:millitop_tv/services/playback_performance.dart';
 import 'package:millitop_tv/widgets/net_image.dart';
 import 'features/millitop_ai/mavae_host.dart';
 import 'widgets/cast_button.dart';
@@ -72,6 +73,7 @@ import 'services/sound/sound_hub_client.dart';
 import 'screens/rooms_screen.dart';
 import 'widgets/podcast_player_bar.dart';
 import 'screens/live_tv_screen.dart';
+import 'screens/youtube_screen.dart';
 import 'theme/millitop_visual_theme.dart';
 import 'services/app_log.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -344,6 +346,11 @@ class _MillitopAppState extends State<MillitopApp> {
         ),
         theme: MillitopThemeController.instance.materialTheme,
         home: ProfileGate(
+          kidsExtras: {
+            'liveTv': (context, id) => LiveTvScreen(profileId: id),
+            'youtube': (context, id) => YouTubeScreen(profileId: id),
+            'podcasts': (context, id) => PodcastsScreen(profileId: id),
+          },
           builder: (profile) => MavaeHost(
             key: ValueKey('mavae-profile-${profile.id}'),
             profileId: profile.id,
@@ -1021,7 +1028,10 @@ class _LauncherState extends State<Launcher>
     }
     MediaKit.ensureInitialized();
     final created = Player();
-    final controller = VideoController(created);
+    final controller = VideoController(
+        created,
+        configuration: videoControllerConfigurationFor(),
+      );
     sharedFamilyPlayer = created;
     sharedFamilyVideoController = controller;
     sharedFamilySubscriptions.add(

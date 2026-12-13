@@ -43,3 +43,5 @@ Saved provider lists and the subtitle library now live in the dashboard database
 Subtitles: the dashboard now holds the subtitle provider keys and your Jellyfin address as app-wide settings and copies the subtitles Jellyfin already has into the shared library on its own (at start-up and every few hours), so no one has to enter anything in the app.
 
 Movies & Series no longer shows the large Continue Watching bar above the grids; Continue Watching and Next Up on the Home tab use smaller cards so there is room to browse. The Home question no longer clips the tails of p, y and g, and the search and Ask Mavae buttons stack and scale when the screen is narrow. A file name with a stray percent sign no longer stops Movies & Series from loading.
+Android TV: live channels now decode video in the TV's hardware again (copy mode). The old setting started the decoder before the video surface existed, so it fell back to software and sports stuttered. The log now records which decoder is active.
+- New Kids profile for Avery & Harley: one shared profile with its own home, whose-turn picker that flips automatically, auto picker, and PIN-protected parent settings.

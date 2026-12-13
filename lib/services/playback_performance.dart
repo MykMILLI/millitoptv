@@ -1,6 +1,8 @@
 import 'package:millitop_tv/services/android_tv_platform.dart';
 import 'package:millitop_tv/services/io_compat.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:millitop_tv/services/app_log.dart';
 // ignore: unused_import
 import 'package:millitop_tv/services/mpv_property_access.dart';
 
@@ -97,6 +99,41 @@ PlayerConfiguration playerConfigurationFor(
   );
 }
 
+/// The hardware decoder mode Android TV boxes use.
+///
+/// The player library's Android default (`auto-safe`) picks `mediacodec`,
+/// which hands decoded frames straight to a video surface. On many TV boxes
+/// the decoder starts before that surface exists and logs
+/// "h264_mediacodec: Both surface and native_window are NULL"; the player
+/// then falls back to software decoding, which is far too slow for live
+/// sports. `mediacodec-copy` still decodes in hardware but copies frames
+/// back, so it does not need the surface at start-up.
+const String tvHardwareDecoder = 'mediacodec-copy';
+
+/// [tvHardwareDecoder] on Android TV unless hardware decoding is switched
+/// off in the settings; null everywhere else (the library's own default).
+String? tvHardwareDecoderFor(PlaybackPerformanceSettings? settings, {bool? tv}) {
+  if (!Platform.isAndroid || !(tv ?? AndroidTvPlatform.instance.isTv)) {
+    return null;
+  }
+  if (settings?.hardwareDecoding == HardwareDecodingMode.disabled) {
+    return null;
+  }
+  return tvHardwareDecoder;
+}
+
+/// Use for every [VideoController] that plays video, so the decoder choice
+/// is made when the controller is created (it would overwrite a property
+/// set earlier).
+VideoControllerConfiguration videoControllerConfigurationFor([
+  PlaybackPerformanceSettings? settings,
+]) {
+  final hwdec = tvHardwareDecoderFor(settings);
+  return hwdec == null
+      ? const VideoControllerConfiguration()
+      : VideoControllerConfiguration(hwdec: hwdec);
+}
+
 Future<void> applyNativePlaybackPerformance(
   Player player,
   PlaybackPerformanceSettings settings,
@@ -106,11 +143,13 @@ Future<void> applyNativePlaybackPerformance(
     return;
   }
 
-  final hwdec = switch (settings.hardwareDecoding) {
-    HardwareDecodingMode.auto => 'auto-safe',
-    HardwareDecodingMode.enabled => 'yes',
-    HardwareDecodingMode.disabled => 'no',
-  };
+  final hwdec =
+      tvHardwareDecoderFor(settings) ??
+      switch (settings.hardwareDecoding) {
+        HardwareDecodingMode.auto => 'auto-safe',
+        HardwareDecodingMode.enabled => 'yes',
+        HardwareDecodingMode.disabled => 'no',
+      };
   await platform.setProperty('hwdec', hwdec);
 
   if (Platform.isAndroid) {
@@ -208,6 +247,37 @@ Future<String> currentAudioOutput(Player player) async {
   }
 }
 
+final Expando<String> _loggedDecoder = Expando<String>('loggedDecoder');
+
+/// Records which decoder is really running (once per change per player), so
+/// choppy playback can be traced to software decoding from the log.
+void _logActiveDecoder(
+  Player player,
+  String current,
+  bool hardware,
+  PlaybackPerformanceSettings settings,
+) {
+  final shown = current.isEmpty ? 'none' : current;
+  if (_loggedDecoder[player] == shown) {
+    return;
+  }
+  _loggedDecoder[player] = shown;
+  final details = <String, Object?>{
+    'hwdec-current': shown,
+    'requested': tvHardwareDecoderFor(settings) ?? settings.hardwareDecoding.name,
+    'tv': AndroidTvPlatform.instance.isTv,
+  };
+  if (hardware) {
+    AppLog.info(LogCategory.playback, 'Video decoder: hardware', details: details);
+  } else {
+    AppLog.warn(
+      LogCategory.playback,
+      'Video decoder: software (may stutter on live sports)',
+      details: details,
+    );
+  }
+}
+
 Future<String> playbackEngineStatusLabel(
   Player player,
   PlaybackPerformanceSettings settings,
@@ -227,6 +297,7 @@ Future<String> playbackEngineStatusLabel(
       current != 'no' &&
       current != 'null' &&
       current != 'unknown';
+  _logActiveDecoder(player, current, active, settings);
   switch (settings.hardwareDecoding) {
     case HardwareDecodingMode.disabled:
       return active ? 'GPU decode: active' : 'GPU decode: disabled';

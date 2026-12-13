@@ -9343,7 +9343,10 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
           );
         }
       }
-      final controller = VideoController(created);
+      final controller = VideoController(
+        created,
+        configuration: videoControllerConfigurationFor(widget.playbackPerformance),
+      );
       outputEnvironment = _detectOutputEnvironment();
       _listenToPlayer(created);
       final startMs = _chosenStartMs ?? 0;

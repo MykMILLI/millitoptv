@@ -2043,7 +2043,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     MediaKit.ensureInitialized();
     final created = await _createConfiguredPlayer();
     _ensurePlaybackStatusPolling();
-    final controller = VideoController(created);
+    final controller = VideoController(
+        created,
+        configuration: videoControllerConfigurationFor(playbackPerformance),
+      );
     subscriptions.add(
       created.stream.duration.listen((value) {
         lastDuration = value;
@@ -2255,7 +2258,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     MediaKit.ensureInitialized();
     final created = await _createConfiguredPlayer();
     _ensurePlaybackStatusPolling();
-    final controller = VideoController(created);
+    final controller = VideoController(
+        created,
+        configuration: videoControllerConfigurationFor(playbackPerformance),
+      );
     secondaryPlayer = created;
     secondaryVideo = controller;
     try {
@@ -2273,7 +2279,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     MediaKit.ensureInitialized();
     final created = await _createConfiguredPlayer();
     _ensurePlaybackStatusPolling();
-    final controller = VideoController(created);
+    final controller = VideoController(
+        created,
+        configuration: videoControllerConfigurationFor(playbackPerformance),
+      );
     tertiaryPlayer = created;
     tertiaryVideo = controller;
     try {
@@ -2291,7 +2300,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
     MediaKit.ensureInitialized();
     final created = await _createConfiguredPlayer();
     _ensurePlaybackStatusPolling();
-    final controller = VideoController(created);
+    final controller = VideoController(
+        created,
+        configuration: videoControllerConfigurationFor(playbackPerformance),
+      );
     quaternaryPlayer = created;
     quaternaryVideo = controller;
     try {
