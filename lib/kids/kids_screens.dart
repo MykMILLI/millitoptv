@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../screens/live_tv_media_screen.dart';
 import '../services/home_preferences.dart';
+import '../services/live_tv_playlist.dart';
 import 'kids_library.dart';
 import 'kids_logic.dart';
 import 'kids_metadata.dart';
@@ -1528,7 +1529,6 @@ class KidsParentSettings extends StatefulWidget {
 
 class _KidsParentSettingsState extends State<KidsParentSettings> {
   late KidsConfig _config = widget.config;
-  late int _source = widget.sourceProfileId;
 
   void _update(KidsConfig next) {
     setState(() => _config = next);
