@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../screens/live_tv_media_screen.dart';
 import '../services/home_preferences.dart';
-import '../services/media_catalog_cache.dart';
+import 'kids_library.dart';
 import 'kids_logic.dart';
 import 'kids_metadata.dart';
 import 'kids_store.dart';
@@ -54,6 +55,7 @@ class KidsHome extends StatefulWidget {
     super.key,
     required this.profileId,
     required this.sourceProfileId,
+    this.donorProfileIds = const [],
     required this.onLeave,
     this.sourceChoices = const {},
     this.extras = const {},
@@ -66,6 +68,10 @@ class KidsHome extends StatefulWidget {
 
   /// The grown-up profile whose movie and show sources feed the shelves.
   final int sourceProfileId;
+
+  /// Other household profiles whose sources are copied the first time, when
+  /// the Kids profile has none of its own.
+  final List<int> donorProfileIds;
 
   /// Return to "Who is watching?".
   final VoidCallback onLeave;
@@ -97,7 +103,9 @@ class _KidsHomeState extends State<KidsHome> {
   int _enrichRun = 0;
   int _pending = 0;
   Set<String> _favoriteKeys = {};
-  late int _sourceProfileId = widget.sourceProfileId;
+  late int _sourceProfileId = widget.profileId;
+  List<(String, LiveTvMediaItem)> _raw = const [];
+  bool _settingUp = false;
   bool _loading = true;
   bool _bedtime = false;
   String _tab = 'home';
@@ -131,53 +139,72 @@ class _KidsHomeState extends State<KidsHome> {
   Future<void> _load() async {
     final config = await _store.config();
     final turn = await _store.turn(config);
-    final source = await _store.sourceProfileId() ?? widget.sourceProfileId;
     if (!mounted) return;
     setState(() {
       _config = config;
       _turn = turn;
-      _sourceProfileId = source;
     });
     _checkBedtime();
     unawaited(_loadTitles());
-    if (!config.hasPin) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_offerPinSetup());
-      });
-    }
   }
 
+  /// Loads the library: the Kids profile's own, set up on first use. Nothing
+  /// has to be opened on a grown-up profile first.
   Future<void> _loadTitles() async {
     final prefs = HomePreferences();
-    final cache = MediaCatalogCache();
-    final titles = <KidsTitle>[];
     final favorites = <String>{};
+    var libraryId = widget.profileId;
+    var raw = <(String, LiveTvMediaItem)>[];
     try {
-      final sources = await prefs.liveTvSources(_sourceProfileId);
-      for (final source in sources) {
-        final entry = await cache.source(_sourceProfileId, source);
-        if (entry == null) continue;
-        for (final item in [...entry.movies, ...entry.series]) {
-          titles.add(KidsTitle(sourceId: source.id, item: item));
-        }
+      final ids = [widget.profileId, ...widget.donorProfileIds];
+      await KidsLibrary.ensureSources(widget.profileId, widget.donorProfileIds);
+      var catalog = await KidsLibrary.read(ids);
+      if (catalog.entries.isEmpty) {
+        // Nothing saved anywhere yet: let the Kids profile load its own.
+        if (mounted) setState(() => _settingUp = true);
+        await KidsLibrary.warm(widget.profileId);
+        catalog = await KidsLibrary.read(ids);
       }
-      for (final fav in await prefs.liveTvFavorites(_sourceProfileId)) {
+      libraryId = catalog.profileId;
+      raw = catalog.entries;
+      for (final fav in await prefs.liveTvFavorites(libraryId)) {
         favorites.add(fav.key);
       }
     } catch (_) {
       // An unreadable library shows the empty state rather than crashing.
     }
     await _meta.load();
-    final tmdbKey = await prefs.tmdbApiKey(_sourceProfileId);
+    var tmdbKey = (await prefs.tmdbApiKey(widget.profileId)).trim();
+    if (tmdbKey.isEmpty) tmdbKey = (await prefs.tmdbApiKey(libraryId)).trim();
     if (!mounted) return;
     setState(() {
-      _tmdbKey = tmdbKey.trim();
-      _all = [for (final t in titles) _decorate(t)];
+      _sourceProfileId = libraryId;
+      _raw = raw;
+      _tmdbKey = tmdbKey;
       _favoriteKeys = favorites;
+    });
+    await _refilter();
+    if (!mounted) return;
+    setState(() {
       _loading = false;
-      _recompute();
+      _settingUp = false;
     });
     unawaited(_enrich());
+  }
+
+  /// Applies the label rules to the whole catalog away from the screen's
+  /// thread (a catalog can hold tens of thousands of titles).
+  Future<void> _refilter() async {
+    final raw = _raw;
+    final keep = await kidsPrefilterAsync([for (final e in raw) e.$2], _config);
+    if (!mounted) return;
+    setState(() {
+      _all = [
+        for (final i in keep)
+          _decorate(KidsTitle(sourceId: raw[i].$1, item: raw[i].$2)),
+      ];
+      _recompute();
+    });
   }
 
   KidsTitle _decorate(KidsTitle t) {
@@ -232,14 +259,19 @@ class _KidsHomeState extends State<KidsHome> {
     if (mounted) setState(() => _pending = queue.length);
     var next = 0;
     var sinceUpdate = 0;
+    var lastApply = DateTime.now();
     Future<void> worker() async {
       while (mounted && run == _enrichRun) {
         final i = next++;
         if (i >= queue.length) break;
         await _meta.resolve(queue[i], key);
         if (mounted && run == _enrichRun) _pending = max(0, _pending - 1);
-        if (++sinceUpdate >= 6) {
+        sinceUpdate++;
+        final now = DateTime.now();
+        if (sinceUpdate >= 40 ||
+            now.difference(lastApply) > const Duration(seconds: 3)) {
           sinceUpdate = 0;
+          lastApply = now;
           _applyMeta();
         }
       }
@@ -265,21 +297,20 @@ class _KidsHomeState extends State<KidsHome> {
 
   Future<void> _saveConfig(KidsConfig next) async {
     final namesChanged = next.names.join() != _turn.names.join();
+    final rulesChanged =
+        next.maxRating != _config.maxRating ||
+        next.familyOnly != _config.familyOnly ||
+        next.hideUntagged != _config.hideUntagged;
     setState(() {
       _config = next;
       if (namesChanged) _turn = _turn.withNames(next.names);
       _recompute();
     });
+    if (rulesChanged) await _refilter();
     unawaited(_enrich());
     await _store.saveConfig(next);
     if (namesChanged) await _store.saveTurn(_turn);
     _checkBedtime();
-  }
-
-  Future<void> _offerPinSetup() async {
-    final pin = await showKidsPinSetup(context);
-    if (pin == null || !mounted) return;
-    await _saveConfig(KidsPin.set(_config, pin));
   }
 
   Future<bool> _askParent([String title = 'Parent PIN']) async {
@@ -300,17 +331,10 @@ class _KidsHomeState extends State<KidsHome> {
         builder: (_) => KidsParentSettings(
           config: _config,
           sourceProfileId: _sourceProfileId,
-          sourceChoices: widget.sourceChoices,
+          sourceChoices: const {},
           availableExtras: widget.extras.keys.toSet(),
           onChanged: _saveConfig,
-          onSourceChanged: (id) async {
-            await _store.setSourceProfileId(id);
-            setState(() {
-              _sourceProfileId = id;
-              _loading = true;
-            });
-            unawaited(_loadTitles());
-          },
+          onSourceChanged: (_) async {},
           onLeave: widget.onLeave,
         ),
       ),
@@ -479,8 +503,13 @@ class _KidsHomeState extends State<KidsHome> {
         if (!didPop) unawaited(_tryLeave());
       },
       child: Theme(
-        data: Theme.of(context).copyWith(
+        data: ThemeData(
+          useMaterial3: true,
           brightness: Brightness.light,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: _yellow,
+            brightness: Brightness.light,
+          ),
           scaffoldBackgroundColor: _cream,
         ),
         child: Scaffold(
@@ -555,7 +584,21 @@ class _KidsHomeState extends State<KidsHome> {
 
   Widget _body() {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator(color: _navy));
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(color: _navy),
+            if (_settingUp) ...[
+              const SizedBox(height: 16),
+              const Text(
+                'Setting up the Kids library… this can take a minute',
+                style: TextStyle(fontSize: 22, color: _slate),
+              ),
+            ],
+          ],
+        ),
+      );
     }
     if (_allowedList.isEmpty && _pending > 0) {
       return const Center(
@@ -1574,17 +1617,6 @@ class _KidsParentSettingsState extends State<KidsParentSettings> {
                       c.hideUntagged,
                       (v) => _update(c.copyWith(hideUntagged: v)),
                     ),
-                    if (widget.sourceChoices.length > 1)
-                      _choiceRow<int>(
-                        'Library from',
-                        widget.sourceChoices.keys.toList(),
-                        _source,
-                        (v) => widget.sourceChoices[v] ?? '$v',
-                        (v) {
-                          setState(() => _source = v);
-                          unawaited(widget.onSourceChanged(v));
-                        },
-                      ),
                   ]),
                   _card('What shows on screen', [
                     _switchRow(
@@ -1802,147 +1834,220 @@ class _KidsParentSettingsState extends State<KidsParentSettings> {
 
 // ------------------------------------------------------------ PIN dialogs
 
-/// Asks for the parent PIN. Returns true when it matches.
+/// Asks for the parent PIN on a number pad that works with a TV remote.
+/// Returns true when it matches.
 Future<bool> showKidsPinCheck(
   BuildContext context,
   KidsConfig config, {
   String title = 'Parent PIN',
 }) async {
-  final controller = TextEditingController();
-  var failed = false;
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setState) {
-        void submit() {
-          if (KidsPin.matches(config, controller.text.trim())) {
-            Navigator.pop(dialogContext, true);
-          } else {
-            controller.clear();
-            setState(() => failed = true);
-          }
-        }
-
-        return AlertDialog(
-          backgroundColor: _cream,
-          title: Text(title, style: _heading(26)),
-          content: TextField(
-            controller: controller,
-            autofocus: true,
-            obscureText: true,
-            keyboardType: TextInputType.number,
-            maxLength: 8,
-            style: const TextStyle(fontSize: 26, letterSpacing: 8),
-            decoration: InputDecoration(
-              counterText: '',
-              hintText: 'PIN',
-              errorText: failed ? 'That PIN is not right' : null,
-            ),
-            onSubmitted: (_) => submit(),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: submit,
-              style: FilledButton.styleFrom(
-                backgroundColor: _navy,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('OK'),
-            ),
-          ],
-        );
-      },
-    ),
-  );
-  controller.dispose();
-  return ok == true;
+  String? error;
+  while (true) {
+    if (!context.mounted) return false;
+    final pin = await showDialog<String>(
+      context: context,
+      builder: (_) => _PinPad(title: title, error: error),
+    );
+    if (pin == null) return false;
+    if (KidsPin.matches(config, pin)) return true;
+    error = 'That PIN is not right';
+  }
 }
 
-/// Asks a parent to choose a PIN. Returns it, or null when cancelled.
+/// Asks a parent to choose a PIN (twice). Returns it, or null when cancelled.
 Future<String?> showKidsPinSetup(
   BuildContext context, {
   bool change = false,
 }) async {
-  final first = TextEditingController();
-  final second = TextEditingController();
   String? error;
-  final pin = await showDialog<String>(
-    context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setState) {
-        void submit() {
-          final a = first.text.trim();
-          if (!KidsPin.isValid(a)) {
-            setState(() => error = 'Use 4 to 8 digits');
-          } else if (a != second.text.trim()) {
-            setState(() => error = 'The two PINs do not match');
-          } else {
-            Navigator.pop(dialogContext, a);
-          }
-        }
+  while (true) {
+    if (!context.mounted) return null;
+    final first = await showDialog<String>(
+      context: context,
+      builder: (_) => _PinPad(
+        title: change ? 'Change parent PIN' : 'Choose a parent PIN',
+        subtitle: 'Use 4 to 8 numbers',
+        error: error,
+      ),
+    );
+    if (first == null) return null;
+    if (!context.mounted) return null;
+    final second = await showDialog<String>(
+      context: context,
+      builder: (_) => const _PinPad(title: 'Type it again'),
+    );
+    if (second == null) return null;
+    if (first == second) return first;
+    error = 'The two PINs did not match';
+  }
+}
 
-        return AlertDialog(
-          backgroundColor: _cream,
-          title: Text(
-            change ? 'Change parent PIN' : 'Choose a parent PIN',
-            style: _heading(26),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'The PIN opens parent settings and lets a grown-up leave Kids.',
-                style: TextStyle(fontSize: 16, color: _slate),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: first,
-                autofocus: true,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                maxLength: 8,
-                decoration: const InputDecoration(
-                  counterText: '',
-                  labelText: 'New PIN',
+/// A number pad dialog: big buttons that a TV remote's arrow keys can reach,
+/// with typing from a keyboard or remote number keys as well.
+class _PinPad extends StatefulWidget {
+  const _PinPad({required this.title, this.subtitle, this.error});
+
+  final String title;
+  final String? subtitle;
+  final String? error;
+
+  @override
+  State<_PinPad> createState() => _PinPadState();
+}
+
+class _PinPadState extends State<_PinPad> {
+  String _pin = '';
+
+  void _add(String digit) {
+    if (_pin.length < 8) setState(() => _pin += digit);
+  }
+
+  void _back() {
+    if (_pin.isNotEmpty) setState(() => _pin = _pin.substring(0, _pin.length - 1));
+  }
+
+  void _done() {
+    if (KidsPin.isValid(_pin)) Navigator.of(context).pop(_pin);
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final digits = <LogicalKeyboardKey, String>{
+      LogicalKeyboardKey.digit0: '0',
+      LogicalKeyboardKey.digit1: '1',
+      LogicalKeyboardKey.digit2: '2',
+      LogicalKeyboardKey.digit3: '3',
+      LogicalKeyboardKey.digit4: '4',
+      LogicalKeyboardKey.digit5: '5',
+      LogicalKeyboardKey.digit6: '6',
+      LogicalKeyboardKey.digit7: '7',
+      LogicalKeyboardKey.digit8: '8',
+      LogicalKeyboardKey.digit9: '9',
+      LogicalKeyboardKey.numpad0: '0',
+      LogicalKeyboardKey.numpad1: '1',
+      LogicalKeyboardKey.numpad2: '2',
+      LogicalKeyboardKey.numpad3: '3',
+      LogicalKeyboardKey.numpad4: '4',
+      LogicalKeyboardKey.numpad5: '5',
+      LogicalKeyboardKey.numpad6: '6',
+      LogicalKeyboardKey.numpad7: '7',
+      LogicalKeyboardKey.numpad8: '8',
+      LogicalKeyboardKey.numpad9: '9',
+    };
+    final digit = digits[key];
+    if (digit != null) {
+      _add(digit);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.backspace) {
+      _back();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Widget _key(String label, VoidCallback onTap, {bool autofocus = false}) {
+    return FilledButton(
+      autofocus: autofocus,
+      onPressed: onTap,
+      style: FilledButton.styleFrom(
+        backgroundColor: label == '✓' ? _green : Colors.white,
+        foregroundColor: label == '✓' ? Colors.white : _navy,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: _cream,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      child: Focus(
+        onKeyEvent: _onKey,
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: SizedBox(
+            width: 320,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(widget.title, style: _heading(26), textAlign: TextAlign.center),
+                if (widget.subtitle != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    widget.subtitle!,
+                    style: const TextStyle(fontSize: 16, color: _slate),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                SizedBox(
+                  height: 28,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      for (var i = 0; i < max(4, _pin.length); i++)
+                        Container(
+                          width: 18,
+                          height: 18,
+                          margin: const EdgeInsets.symmetric(horizontal: 5),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: i < _pin.length ? _navy : Colors.transparent,
+                            border: Border.all(color: _navy, width: 2),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-              TextField(
-                controller: second,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                maxLength: 8,
-                decoration: InputDecoration(
-                  counterText: '',
-                  labelText: 'Type it again',
-                  errorText: error,
+                SizedBox(
+                  height: 28,
+                  child: Center(
+                    child: widget.error == null
+                        ? null
+                        : Text(
+                            widget.error!,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              color: Color(0xFFC0392B),
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                  ),
                 ),
-                onSubmitted: (_) => submit(),
-              ),
-            ],
+                GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 1.5,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    for (final d in ['1', '2', '3', '4', '5', '6', '7', '8', '9'])
+                      _key(d, () => _add(d), autofocus: d == '5'),
+                    _key('⌫', _back),
+                    _key('0', () => _add('0')),
+                    _key('✓', _done),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(fontSize: 18, color: _slate),
+                  ),
+                ),
+              ],
+            ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text(change ? 'Cancel' : 'Not now'),
-            ),
-            FilledButton(
-              onPressed: submit,
-              style: FilledButton.styleFrom(
-                backgroundColor: _navy,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Save PIN'),
-            ),
-          ],
-        );
-      },
-    ),
-  );
-  first.dispose();
-  second.dispose();
-  return pin;
+        ),
+      ),
+    );
+  }
 }

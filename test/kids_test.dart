@@ -289,4 +289,26 @@ void main() {
       expect(second.episodes, 0);
     });
   });
+
+  group('prefilter', () {
+    test('keeps only kid-safe items and returns indices', () async {
+      final items = [
+        item('Frozen', group: 'Kids | Disney', genres: const ['TV-G']),
+        item('Die Hard', group: 'Action', genres: const ['R']),
+        item('Bluey', group: 'Kids', genres: const ['TV-Y'], series: true),
+      ];
+      final keep = await kidsPrefilterAsync(items, const KidsConfig());
+      expect(keep, contains(0));
+      expect(keep, isNot(contains(1)));
+    });
+
+    test('caps the working set', () async {
+      final items = [
+        for (var i = 0; i < kidsMaxTitles + 50; i++)
+          item('Kid $i', group: 'Kids', genres: const ['TV-Y']),
+      ];
+      final keep = await kidsPrefilterAsync(items, const KidsConfig());
+      expect(keep.length, lessThanOrEqualTo(kidsMaxTitles));
+    });
+  });
 }

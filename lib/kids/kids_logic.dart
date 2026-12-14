@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show compute;
+
 import 'package:crypto/crypto.dart';
 
 import '../services/adult_content.dart';
@@ -30,8 +32,30 @@ enum KidsAutoSource {
 }
 
 /// A title the Kids profile can show, tied to the source it came from.
+/// Facts about a catalog item that never change, worked out once: titles are
+/// cleaned and matched with regular expressions, which adds up over tens of
+/// thousands of items.
+class _Derived {
+  _Derived(String raw, int? providedYear)
+    : title = kidsDisplayTitle(raw),
+      year = providedYear ?? _yearIn(raw);
+
+  final String title;
+  final int? year;
+
+  static int? _yearIn(String raw) {
+    final match = RegExp(r'\(((?:19|20)\d{2})\)').firstMatch(raw);
+    return match == null ? null : int.parse(match.group(1)!);
+  }
+}
+
+final Expando<_Derived> _derivedByItem = Expando<_Derived>('kidsDerived');
+
+_Derived _derive(LiveTvMediaItem item) =>
+    _derivedByItem[item] ??= _Derived(item.title, item.year);
+
 class KidsTitle {
-  const KidsTitle({
+  KidsTitle({
     required this.sourceId,
     required this.item,
     this.level,
@@ -58,7 +82,7 @@ class KidsTitle {
 
   /// The title as shown to children: provider prefixes ("4K-D+ - "), years and
   /// quality tags removed.
-  String get title => kidsDisplayTitle(item.title);
+  String get title => _derive(item).title;
   String get rawTitle => item.title;
 
   /// The best poster known.
@@ -69,10 +93,7 @@ class KidsTitle {
     return found.isEmpty ? null : found;
   }
 
-  int? get year {
-    final match = RegExp(r'\(((?:19|20)\d{2})\)').firstMatch(item.title);
-    return item.year ?? (match == null ? null : int.parse(match.group(1)!));
-  }
+  int? get year => _derive(item).year;
   bool get isSeries => item.series;
   String get mediaType => item.series ? 'series' : 'movie';
   String get key => '$sourceId|$mediaType|$id';
@@ -112,8 +133,15 @@ class KidsRules {
     caseSensitive: false,
   );
 
+  static final Expando<_Labels> _labelCache = Expando<_Labels>('kidsLabels');
+
+  static _Labels _labelsOf(LiveTvMediaItem item) =>
+      _labelCache[item] ??= _Labels.of(item);
+
   /// 0 = TV-Y ... 5 = R / TV-MA / NC-17, or null when no rating is written.
-  static int? ratingLevel(LiveTvMediaItem item) {
+  static int? ratingLevel(LiveTvMediaItem item) => _labelsOf(item).level;
+
+  static int? _computeLevel(LiveTvMediaItem item) {
     int? worst;
     for (final label in [item.group, ...item.genres]) {
       final text = label?.trim() ?? '';
@@ -141,8 +169,9 @@ class KidsRules {
     return null;
   }
 
-  static bool isKidsTagged(LiveTvMediaItem item) {
-    final level = ratingLevel(item);
+  static bool isKidsTagged(LiveTvMediaItem item) => _labelsOf(item).tagged;
+
+  static bool _computeTagged(LiveTvMediaItem item, int? level) {
     if (level != null && level <= 1) return true;
     return [item.group, ...item.genres].any(
       (label) => label != null && _kidsLabel.hasMatch(label),
@@ -159,8 +188,9 @@ class KidsRules {
     int? knownLevel,
     bool requireVerified = false,
   }) {
-    if (AdultContent.isAdult(item)) return false;
-    final level = knownLevel ?? ratingLevel(item);
+    final labels = _labelsOf(item);
+    if (labels.adult) return false;
+    final level = knownLevel ?? labels.level;
     if (level != null && level > config.maxRating.level) return false;
     if (requireVerified && level == null) return false;
     if (config.hideUntagged || config.familyOnly) {
@@ -168,10 +198,56 @@ class KidsRules {
       // TV-Y / TV-Y7 / G; otherwise a kids / family / animation label is
       // needed.
       final ratedForKids = level != null && level <= 2;
-      if (!ratedForKids && !isKidsTagged(item)) return false;
+      if (!ratedForKids && !labels.tagged) return false;
     }
     return true;
   }
+}
+
+class _Labels {
+  _Labels._(this.adult, this.level, this.tagged);
+
+  factory _Labels.of(LiveTvMediaItem item) {
+    final level = KidsRules._computeLevel(item);
+    return _Labels._(
+      AdultContent.isAdult(item),
+      level,
+      KidsRules._computeTagged(item, level),
+    );
+  }
+
+  final bool adult;
+  final int? level;
+  final bool tagged;
+}
+
+/// Input for [kidsPrefilter].
+class KidsPrefilterJob {
+  const KidsPrefilterJob(this.items, this.config);
+
+  final List<LiveTvMediaItem> items;
+  final KidsConfig config;
+}
+
+/// Indices of the catalog items that pass the label rules (not adult, rating
+/// label under the cap, kid tags). A catalog can hold tens of thousands of
+/// items, so this runs away from the screen's thread, see [kidsPrefilterAsync].
+List<int> kidsPrefilter(KidsPrefilterJob job) => [
+  for (var i = 0; i < job.items.length; i++)
+    if (KidsRules.allows(job.items[i], job.config)) i,
+];
+
+/// Most titles the Kids profile works with at once.
+const int kidsMaxTitles = 3000;
+
+Future<List<int>> kidsPrefilterAsync(
+  List<LiveTvMediaItem> items,
+  KidsConfig config,
+) async {
+  final keep = items.length < 400
+      ? kidsPrefilter(KidsPrefilterJob(items, config))
+      : await compute(kidsPrefilter, KidsPrefilterJob(items, config));
+  return keep.length > kidsMaxTitles ? keep.sublist(0, kidsMaxTitles) : keep;
 }
 
 /// Parent-controlled settings of the shared Kids profile.

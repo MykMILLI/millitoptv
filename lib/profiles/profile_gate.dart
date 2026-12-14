@@ -516,7 +516,7 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
       key: ValueKey('kids-${kids.id}'),
       profileId: kids.id,
       sourceProfileId: grownUps.isEmpty ? kids.id : grownUps.first.id,
-      sourceChoices: {for (final p in grownUps) p.id: p.name},
+      donorProfileIds: [for (final p in grownUps) p.id],
       extras: widget.kidsExtras,
       onLeave: () => setState(() => selected = null),
     );
