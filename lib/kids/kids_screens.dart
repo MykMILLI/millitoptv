@@ -726,7 +726,7 @@ class _KidsTileState extends State<KidsTile> {
                 if (hasPoster)
                   Positioned.fill(
                     child: Image.network(
-                      poster!,
+                      poster,
                       fit: BoxFit.cover,
                       alignment: const Alignment(0, -0.4),
                       cacheWidth: 420,

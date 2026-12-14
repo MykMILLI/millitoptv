@@ -69,6 +69,7 @@ $added = @(
   'server/mavae-coach.mjs', 'server/mavae-coach.test.mjs', 'server/mavae-food.mjs', 'server/mavae-food.test.mjs', 'server/hub-tv-routes.mjs', 'server/hub-tv-routes.test.mjs', 'server/hub-tv-routes-vod.mjs', 'server/hub-tv-routes-vod.test.mjs', 'server/hub-tv-routes-sports.mjs', 'server/hub-tv-routes-sports.test.mjs', 'server/hub-tv-routes-calls.mjs', 'server/hub-tv-routes-calls.test.mjs', 'server/live-tv-routes.mjs', 'server/subtitle-routes.mjs', 'server/subtitle-routes.test.mjs', 'server/profile-state-merge.mjs', 'server/profile-state-merge.test.mjs',
   # Standards-aligned classes (Ohio K-12 / HLC college / professional) and the verified Ohio standards catalog.
   'server/mavae-curriculum.mjs', 'server/mavae-curriculum.test.mjs', 'server/ohio-standards.mjs',
+  'server/mavae-school.mjs', 'server/mavae-school.test.mjs', 'server/mavae-standards.mjs', 'server/mavae-standards.test.mjs',
   'server/model-priority.mjs', 'server/model-priority.test.mjs', 'server/app-access.mjs', 'server/app-access.test.mjs', 'server/drive-calendar-routes.mjs', 'server/drive-calendar-routes.test.mjs', 'web/AppAccessPanel.jsx',
   'server/moodist-bridge.js', 'server/moodist-bridge-route.mjs', 'server/moodist-bridge-route.test.mjs', 'server/data/ohio-standards/math.json', 'server/data/ohio-standards/ela.json', 'server/data/ohio-standards/science.json', 'server/data/ohio-standards/social.json'
 )

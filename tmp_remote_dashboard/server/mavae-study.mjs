@@ -22,6 +22,7 @@ import {
   meetingOn, nextMeeting, planFrame, planUnit, slideForStudent, subjectOf, unitsOfSpans, writeLessonPlan, writeSlides
 } from './mavae-curriculum.mjs';
 import { OhioStandards } from './ohio-standards.mjs';
+import { schoolActions } from './mavae-school.mjs';
 import { inBackground } from './model-priority.mjs';
 
 /** How many lessons ahead Mavae keeps fully scripted and voiced. */
@@ -297,11 +298,13 @@ const VOICE_RATE = Math.min(4, Math.max(0.2, Number(process.env.MAVAE_VOICE_RATE
 const PART_SECONDS = 220;
 
 export class StudyService {
-  constructor({ store, model, voice = null, voiceRate = VOICE_RATE, standards = new OhioStandards(), search = null, hub = null, now = () => new Date(), log = console }) {
+  constructor({ store, model, writer = null, voice = null, voiceRate = VOICE_RATE, standards = new OhioStandards(), search = null, hub = null, now = () => new Date(), log = console }) {
     this.now = now;
     // Home Hub (to-dos and the family calendar) for homework due dates; null when not set up.
     this.hub = hub;
-    this.store = store; this.model = model; this.voice = voice; this.voiceRate = voiceRate; this.log = log;
+    this.store = store; this.model = model; this.voice = voice;
+    // Writes the courses (plans, readings, discussions, exams): slower and larger than the model that chats in class.
+    this.writer = writer ?? model; this.voiceRate = voiceRate; this.log = log;
     this.standards = standards; this.search = search;
     this.making = new Map();
     this.planning = new Map();
@@ -355,7 +358,7 @@ export class StudyService {
     const spans = material ? bookSpans(material.chapters, lvl, subjectKey) : null;
     const minutes = LESSON_MINUTES[lvl] ?? 60;
     const research = material ? [] : await this.research(`${topic} ${lvl} course syllabus`, 5);
-    const frame = await planFrame(this.model, {
+    const frame = await planFrame(this.writer, {
       framework, subject: topic, level: lvl, goals, material, spans, standards, gradeInfo, subjectKey, sources: research,
       credits: req.credits, contactHours: req.hours
     });
@@ -430,7 +433,7 @@ export class StudyService {
       const unit = build.units[i];
       if (course.lessons.some(l => l.content?.meta?.unit_index === i)) { build.next_unit = i + 1; continue; }
       const allowed = (unit.standards ?? []).map(code => this.standards.get(code)).filter(Boolean);
-      const made = await planUnit(this.model, {
+      const made = await planUnit(this.writer, {
         course, framework, unit, count: unit.lessons, standards: allowed, material, spans: unit.spans ?? null,
         previous: course.lessons.map(l => l.title)
       });
@@ -486,7 +489,7 @@ export class StudyService {
         const framework = course.syllabus?.framework?.framework ?? 'professional';
         const standards = (lesson.content?.meta?.standards ?? []).map(code => this.standards.get(code)).filter(Boolean);
         const sources = await this.lessonSources(course, lesson, book, standards);
-        const plan = await writeLessonPlan(this.model, { course, framework, lesson, standards, sources, minutes: course.syllabus?.minutes ?? 60 });
+        const plan = await writeLessonPlan(this.writer, { course, framework, lesson, standards, sources, minutes: course.syllabus?.minutes ?? 60 });
         await this.store.setLessonPlan(lesson.id, plan);
         return plan;
       })().finally(() => this.planning.delete(lesson.id));
@@ -1209,7 +1212,7 @@ const ACTIONS = {
     const lessons = course.lessons.filter(l => !wanted || wanted.has(l.id));
     if (!lessons.length) throw new StudyError(400, 'Pick at least one lesson.');
     const kind = args.kind === 'test' ? 'test' : 'quiz';
-    const quiz = await makeQuiz(this.model, { course, lessons, kind, count: Number(args.count) || (kind === 'test' ? 15 : 8),
+    const quiz = await makeQuiz(this.writer, { course, lessons, kind, count: Number(args.count) || (kind === 'test' ? 15 : 8),
       excerpt: await this.courseExcerpt(course, lessons[0].chapter, 8000) });
     const row = { id: randomUUID(), course_id: course.id, lesson_id: lessons.length === 1 ? lessons[0].id : null, kind, title: quiz.title, questions: quiz.questions };
     await this.store.addQuiz(row);
@@ -1497,5 +1500,7 @@ async function applyMastery(courseId, email, results) {
   return current;
 }
 
+// Readings, discussions, exams, the audit and the certificate (mavae-school.mjs).
+Object.assign(ACTIONS, schoolActions({ StudyError }));
 export const STUDY_ACTIONS = Object.keys(ACTIONS);
 export { partsFor };

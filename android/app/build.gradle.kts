@@ -25,9 +25,9 @@ android {
     }
 
     defaultConfig {
-        // The installed app's identity. `namespace` above stays com.example.millitop_tv on
-        // purpose: it only names the Kotlin package and R class, and changing it would mean
-        // moving source files and rewriting the manifest for no user-visible benefit.
+        // DO NOT CHANGE AGAIN: this is the installed app's identity (switched from
+        // com.example.millitop_tv on 2026-12-13). A different id installs
+        // as a second app beside the old one and enrolls as a duplicate device.
         applicationId = "com.technxit.millitoptv"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

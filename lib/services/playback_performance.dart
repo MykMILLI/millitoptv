@@ -119,7 +119,73 @@ String? tvHardwareDecoderFor(PlaybackPerformanceSettings? settings, {bool? tv}) 
   if (settings?.hardwareDecoding == HardwareDecodingMode.disabled) {
     return null;
   }
-  return tvHardwareDecoder;
+  return _tvDecoderLadder[_learnedRung];
+}
+
+/// Decoder modes tried in order on a TV box. On some boxes the first two log
+/// "h264_mediacodec: Both surface and native_window are NULL" and mpv drops
+/// to software decoding, so playback tries the next mode until one really
+/// decodes in hardware, and later players start with the mode that worked.
+const List<String> _tvDecoderLadder = [tvHardwareDecoder, 'mediacodec', 'no'];
+int _learnedRung = 0;
+final Expando<int> _decoderRung = Expando<int>('decoderRung');
+final Expando<DateTime> _decoderSince = Expando<DateTime>('decoderSince');
+
+/// Resets what was learned (for tests).
+void resetTvDecoderLearningForTest() => _learnedRung = 0;
+
+Future<void> _tuneSoftwareDecoding(NativePlayer platform) async {
+  for (final entry in const {
+    'vd-lavc-fast': 'yes',
+    'vd-lavc-skiploopfilter': 'all',
+    'vd-lavc-threads': '4',
+  }.entries) {
+    try {
+      await platform.setProperty(entry.key, entry.value);
+    } catch (_) {}
+  }
+}
+
+/// Called while a video plays. When the decoder in use is not hardware and
+/// the box is a TV, switches to the next mode in [_tvDecoderLadder].
+Future<void> _adaptTvDecoder(
+  Player player,
+  NativePlayer platform,
+  bool hardwareActive,
+  PlaybackPerformanceSettings settings,
+) async {
+  if (tvHardwareDecoderFor(settings) == null) return;
+  if ((player.state.width ?? 0) == 0 || !player.state.playing) return;
+  final rung = _decoderRung[player] ?? _learnedRung;
+  if (hardwareActive) {
+    _learnedRung = rung;
+    _decoderRung[player] = rung;
+    return;
+  }
+  final since = _decoderSince[player];
+  final now = DateTime.now();
+  if (since == null) {
+    _decoderSince[player] = now;
+    return;
+  }
+  if (now.difference(since) < const Duration(seconds: 6)) return;
+  final next = rung + 1;
+  if (next >= _tvDecoderLadder.length) return;
+  final mode = _tvDecoderLadder[next];
+  _decoderRung[player] = next;
+  _decoderSince[player] = now;
+  try {
+    await platform.setProperty('hwdec', mode);
+    if (mode == 'no') {
+      _learnedRung = next;
+      await _tuneSoftwareDecoding(platform);
+    }
+    AppLog.warn(
+      LogCategory.playback,
+      'Video decoder: trying $mode',
+      details: {'previous': _tvDecoderLadder[rung]},
+    );
+  } catch (_) {}
 }
 
 /// Use for every [VideoController] that plays video, so the decoder choice
@@ -151,6 +217,26 @@ Future<void> applyNativePlaybackPerformance(
         HardwareDecodingMode.disabled => 'no',
       };
   await platform.setProperty('hwdec', hwdec);
+
+  if (Platform.isAndroid && AndroidTvPlatform.instance.isTv) {
+    // Cheap scalers and no post-processing: a TV box's GPU and CPU are
+    // already busy with live 1080p.
+    for (final entry in const {
+      'scale': 'bilinear',
+      'cscale': 'bilinear',
+      'dscale': 'bilinear',
+      'correct-downscaling': 'no',
+      'linear-downscaling': 'no',
+      'sigmoid-upscaling': 'no',
+      'deband': 'no',
+      'interpolation': 'no',
+    }.entries) {
+      try {
+        await platform.setProperty(entry.key, entry.value);
+      } catch (_) {}
+    }
+    if (hwdec == 'no') await _tuneSoftwareDecoding(platform);
+  }
 
   if (Platform.isAndroid) {
     await platform.setProperty(
@@ -298,6 +384,7 @@ Future<String> playbackEngineStatusLabel(
       current != 'null' &&
       current != 'unknown';
   _logActiveDecoder(player, current, active, settings);
+  await _adaptTvDecoder(player, platform, active, settings);
   switch (settings.hardwareDecoding) {
     case HardwareDecodingMode.disabled:
       return active ? 'GPU decode: active' : 'GPU decode: disabled';

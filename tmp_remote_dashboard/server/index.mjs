@@ -447,6 +447,8 @@ registerMavaeVoiceRoutes(app, { pool, limiter: rateLimit, bridgeKey: readBridgeK
 // Classes follow Ohio / HLC standards; without a book she researches the web for sources to cite.
 const mavaeStudy = new StudyService({
   store: new PgStudyStore(pool), model: createStudyModel(),
+  // Course writing (plans, readings, discussions, exams) can use a larger model: MAVAE_COURSE_MODEL (default: the chat model, with longer time allowed).
+  writer: createStudyModel({ ...(process.env.MAVAE_COURSE_MODEL ? { model: process.env.MAVAE_COURSE_MODEL } : {}), timeoutMs: 900000 }),
   voice: { prepare: segments => mavaeVoice.prepare(segments), ready: segments => mavaeVoice.expressive() ? mavaeVoice.ready(segments) : null },
   search: studySearchEnabled() ? (query, options) => studyWebSearch(query, options) : null,
   // Homework due dates go on the student's Home Hub to-dos and the family calendar.
