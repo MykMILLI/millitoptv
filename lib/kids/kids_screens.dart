@@ -7,6 +7,7 @@ import '../screens/live_tv_media_screen.dart';
 import '../services/home_preferences.dart';
 import '../services/media_catalog_cache.dart';
 import 'kids_logic.dart';
+import 'kids_metadata.dart';
 import 'kids_store.dart';
 
 /// Builds a destination behind a parent toggle, for the grown-up library
@@ -90,6 +91,11 @@ class _KidsHomeState extends State<KidsHome> {
   KidsTurn _turn = KidsTurn.start(const KidsConfig());
   KidsWatchBreak _break = const KidsWatchBreak();
   List<KidsTitle> _all = const [];
+  List<KidsTitle> _allowedList = const [];
+  final KidsMetadata _meta = KidsMetadata();
+  String _tmdbKey = '';
+  int _enrichRun = 0;
+  int _pending = 0;
   Set<String> _favoriteKeys = {};
   late int _sourceProfileId = widget.sourceProfileId;
   bool _loading = true;
@@ -111,6 +117,8 @@ class _KidsHomeState extends State<KidsHome> {
 
   @override
   void dispose() {
+    _enrichRun++;
+    _meta.close();
     _clock?.cancel();
     super.dispose();
   }
@@ -159,15 +167,93 @@ class _KidsHomeState extends State<KidsHome> {
     } catch (_) {
       // An unreadable library shows the empty state rather than crashing.
     }
+    await _meta.load();
+    final tmdbKey = await prefs.tmdbApiKey(_sourceProfileId);
     if (!mounted) return;
     setState(() {
-      _all = titles;
+      _tmdbKey = tmdbKey.trim();
+      _all = [for (final t in titles) _decorate(t)];
       _favoriteKeys = favorites;
       _loading = false;
+      _recompute();
+    });
+    unawaited(_enrich());
+  }
+
+  KidsTitle _decorate(KidsTitle t) {
+    final meta = _meta.peek(t);
+    return meta == null
+        ? t
+        : t.withMeta(level: meta.level, posterUrl: meta.posterUrl);
+  }
+
+  /// With a TMDB key, a title is shown only once its age rating is known, so
+  /// nothing unrated slips onto a shelf while the lookups are still running.
+  bool get _requireVerified =>
+      _tmdbKey.isNotEmpty && (_config.hideUntagged || _config.familyOnly);
+
+  void _recompute() {
+    _allowedList = KidsPicker.allowed(
+      _all,
+      _config,
+      requireVerified: _requireVerified,
+    );
+  }
+
+  void _applyMeta() {
+    if (!mounted) return;
+    setState(() {
+      _all = [for (final t in _all) _decorate(t)];
+      _recompute();
     });
   }
 
-  List<KidsTitle> get _allowed => KidsPicker.allowed(_all, _config);
+  /// Looks up posters and US age ratings on TMDB (four at a time), saving
+  /// each answer on the device so the next visit is instant.
+  Future<void> _enrich() async {
+    final key = _tmdbKey;
+    if (key.isEmpty) return;
+    final run = ++_enrichRun;
+    final movies = <KidsTitle>[];
+    final shows = <KidsTitle>[];
+    for (final t in _all) {
+      if (_meta.known(t)) continue;
+      if (!(t.isSeries ? _config.showShows : _config.showMovies)) continue;
+      if (!KidsRules.allows(t.item, _config, knownLevel: t.level)) continue;
+      (t.isSeries ? shows : movies).add(t);
+    }
+    final queue = <KidsTitle>[];
+    for (var i = 0; i < max(movies.length, shows.length) && queue.length < 600;
+        i++) {
+      if (i < movies.length) queue.add(movies[i]);
+      if (i < shows.length) queue.add(shows[i]);
+    }
+    if (queue.isEmpty) return;
+    if (mounted) setState(() => _pending = queue.length);
+    var next = 0;
+    var sinceUpdate = 0;
+    Future<void> worker() async {
+      while (mounted && run == _enrichRun) {
+        final i = next++;
+        if (i >= queue.length) break;
+        await _meta.resolve(queue[i], key);
+        if (mounted && run == _enrichRun) _pending = max(0, _pending - 1);
+        if (++sinceUpdate >= 6) {
+          sinceUpdate = 0;
+          _applyMeta();
+        }
+      }
+    }
+
+    await Future.wait([for (var w = 0; w < 4; w++) worker()]);
+    await _meta.flush();
+    if (mounted && run == _enrichRun) {
+      _pending = 0;
+      _applyMeta();
+    }
+  }
+
+  List<KidsTitle> get _allowed => _allowedList;
   List<KidsTitle> get _movies => [
     for (final t in _allowed)
       if (!t.isSeries) t,
@@ -182,7 +268,9 @@ class _KidsHomeState extends State<KidsHome> {
     setState(() {
       _config = next;
       if (namesChanged) _turn = _turn.withNames(next.names);
+      _recompute();
     });
+    unawaited(_enrich());
     await _store.saveConfig(next);
     if (namesChanged) await _store.saveTurn(_turn);
     _checkBedtime();
@@ -263,7 +351,8 @@ class _KidsHomeState extends State<KidsHome> {
 
   /// The grown-up check after a movie or two episodes. Kids cannot dismiss it.
   Future<void> _breakTime() async {
-    while (mounted) {
+    while (true) {
+      if (!mounted) return;
       final ok = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
@@ -468,6 +557,21 @@ class _KidsHomeState extends State<KidsHome> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator(color: _navy));
     }
+    if (_allowedList.isEmpty && _pending > 0) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: _navy),
+            SizedBox(height: 16),
+            Text(
+              'Getting your shelves ready…',
+              style: TextStyle(fontSize: 22, color: _slate),
+            ),
+          ],
+        ),
+      );
+    }
     if (_all.isEmpty) {
       return _EmptyLibrary(
         onRefresh: () {
@@ -490,14 +594,14 @@ class _KidsHomeState extends State<KidsHome> {
     if (titles.isEmpty) return const _NothingHere();
     return LayoutBuilder(
       builder: (context, box) {
-        final columns = max(2, (box.maxWidth / 230).floor());
+        final columns = max(2, (box.maxWidth / 190).floor());
         return GridView.builder(
           padding: const EdgeInsets.only(bottom: 24),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
             mainAxisSpacing: 14,
             crossAxisSpacing: 14,
-            childAspectRatio: 1.65,
+            childAspectRatio: 0.68,
           ),
           itemCount: titles.length,
           itemBuilder: (context, index) => KidsTile(
@@ -596,7 +700,8 @@ class _KidsTileState extends State<KidsTile> {
   @override
   Widget build(BuildContext context) {
     final color = _tileColor(widget.title.title);
-    final poster = widget.title.item.posterUrl;
+    final poster = widget.title.poster;
+    final hasPoster = poster != null;
     return SizedBox(
       width: widget.width,
       child: AnimatedScale(
@@ -618,26 +723,42 @@ class _KidsTileState extends State<KidsTile> {
             onTap: widget.onTap,
             child: Stack(
               children: [
-                Positioned(
-                  top: -26,
-                  right: -26,
-                  child: Container(
-                    width: 92,
-                    height: 92,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white.withValues(alpha: 0.35),
+                if (hasPoster)
+                  Positioned.fill(
+                    child: Image.network(
+                      poster!,
+                      fit: BoxFit.cover,
+                      alignment: const Alignment(0, -0.4),
+                      cacheWidth: 420,
+                      errorBuilder: (_, _, _) => const SizedBox(),
                     ),
-                    clipBehavior: Clip.antiAlias,
-                    child: poster == null || poster.isEmpty
-                        ? null
-                        : Image.network(
-                            poster,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => const SizedBox(),
-                          ),
+                  )
+                else
+                  Positioned(
+                    top: -26,
+                    right: -26,
+                    child: Container(
+                      width: 92,
+                      height: 92,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white.withValues(alpha: 0.35),
+                      ),
+                    ),
                   ),
-                ),
+                if (hasPoster)
+                  const Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: [0.45, 1],
+                          colors: [Color(0x00000000), Color(0xCC101828)],
+                        ),
+                      ),
+                    ),
+                  ),
                 Positioned(
                   left: 14,
                   right: 14,
@@ -646,7 +767,9 @@ class _KidsTileState extends State<KidsTile> {
                     widget.title.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: _heading(19),
+                    style: hasPoster
+                        ? _heading(19).copyWith(color: Colors.white)
+                        : _heading(19),
                   ),
                 ),
               ],
@@ -679,14 +802,14 @@ class _Shelf extends StatelessWidget {
           Text(label, style: _heading(26)),
           const SizedBox(height: 8),
           SizedBox(
-            height: 118,
+            height: 262,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               clipBehavior: Clip.none,
               itemCount: titles.length,
               separatorBuilder: (_, _) => const SizedBox(width: 14),
               itemBuilder: (context, i) => KidsTile(
-                width: 200,
+                width: 172,
                 title: titles[i],
                 onTap: () => onPlay(titles[i]),
               ),

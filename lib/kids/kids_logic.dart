@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 
 import '../services/adult_content.dart';
 import '../services/live_tv_playlist.dart';
+import '../services/media_title_parser.dart';
 
 /// Highest rating the shared Kids profile may show. Ordered low to high.
 enum KidsRating {
@@ -33,16 +34,61 @@ class KidsTitle {
   const KidsTitle({
     required this.sourceId,
     required this.item,
+    this.level,
+    this.posterUrl,
   });
 
   final String sourceId;
   final LiveTvMediaItem item;
 
+  /// Age-rating level (see [KidsRules.ratingLevel]) learned from TMDB.
+  final int? level;
+
+  /// Poster found for titles the provider sent none for.
+  final String? posterUrl;
+
+  KidsTitle withMeta({int? level, String? posterUrl}) => KidsTitle(
+    sourceId: sourceId,
+    item: item,
+    level: level ?? this.level,
+    posterUrl: posterUrl ?? this.posterUrl,
+  );
+
   String get id => item.id;
-  String get title => item.title;
+
+  /// The title as shown to children: provider prefixes ("4K-D+ - "), years and
+  /// quality tags removed.
+  String get title => kidsDisplayTitle(item.title);
+  String get rawTitle => item.title;
+
+  /// The best poster known.
+  String? get poster {
+    final own = item.posterUrl?.trim() ?? '';
+    if (own.isNotEmpty) return own;
+    final found = posterUrl?.trim() ?? '';
+    return found.isEmpty ? null : found;
+  }
+
+  int? get year {
+    final match = RegExp(r'\(((?:19|20)\d{2})\)').firstMatch(item.title);
+    return item.year ?? (match == null ? null : int.parse(match.group(1)!));
+  }
   bool get isSeries => item.series;
   String get mediaType => item.series ? 'series' : 'movie';
   String get key => '$sourceId|$mediaType|$id';
+}
+
+final RegExp _providerPrefix = RegExp(
+  r'^\s*(?=[^\s]*[A-Z])(?=[^\s]*[0-9+])[A-Z0-9+]{1,5}(?:-[A-Z0-9+]{1,5})*\s+[-:|]\s+',
+);
+
+/// "4K-D+ - Diary of a Wimpy Kid (2021)" becomes "Diary of a Wimpy Kid".
+String kidsDisplayTitle(String raw) {
+  final stripped = raw.replaceFirst(_providerPrefix, '');
+  final cleaned = normalizeLiveTvMetadataTitle(stripped);
+  if (cleaned.isNotEmpty) return cleaned;
+  final fallback = stripped.trim();
+  return fallback.isEmpty ? raw.trim() : fallback;
 }
 
 /// Ratings and kid-friendly tags found in a title's category and genres.
@@ -80,6 +126,10 @@ class KidsRules {
     return worst;
   }
 
+  /// Level for a certification such as "PG", "TV-Y7" or "R"; null when it is
+  /// not a rating ("NR", empty).
+  static int? levelOfCertification(String value) => _levelOf(value.trim());
+
   static int? _levelOf(String raw) {
     final token = raw.replaceAll('-', '').toUpperCase();
     if (token == 'TVY') return 0;
@@ -100,10 +150,19 @@ class KidsRules {
   }
 
   /// True when a title may appear in the Kids profile under [config].
-  static bool allows(LiveTvMediaItem item, KidsConfig config) {
+  ///
+  /// [knownLevel] is a rating learned elsewhere (TMDB). With
+  /// [requireVerified], a title whose rating is still unknown is held back.
+  static bool allows(
+    LiveTvMediaItem item,
+    KidsConfig config, {
+    int? knownLevel,
+    bool requireVerified = false,
+  }) {
     if (AdultContent.isAdult(item)) return false;
-    final level = ratingLevel(item);
+    final level = knownLevel ?? ratingLevel(item);
     if (level != null && level > config.maxRating.level) return false;
+    if (requireVerified && level == null) return false;
     if (config.hideUntagged || config.familyOnly) {
       // A written rating at or under the cap counts as "tagged for kids" for
       // TV-Y / TV-Y7 / G; otherwise a kids / family / animation label is
@@ -419,11 +478,20 @@ class KidsPicker {
   const KidsPicker._();
 
   /// Keeps only titles allowed by [config] and the Movies / Shows toggles.
-  static List<KidsTitle> allowed(Iterable<KidsTitle> all, KidsConfig config) {
+  static List<KidsTitle> allowed(
+    Iterable<KidsTitle> all,
+    KidsConfig config, {
+    bool requireVerified = false,
+  }) {
     return [
       for (final title in all)
         if ((title.isSeries ? config.showShows : config.showMovies) &&
-            KidsRules.allows(title.item, config))
+            KidsRules.allows(
+              title.item,
+              config,
+              knownLevel: title.level,
+              requireVerified: requireVerified,
+            ))
           title,
     ];
   }
