@@ -9,7 +9,7 @@
 // (pictures of pages) have no text and are reported as such; there is no OCR.
 import { inflateRawSync } from 'node:zlib';
 
-export const MAX_BOOK_BYTES = 40 * 1024 * 1024;
+export const MAX_BOOK_BYTES = 250 * 1024 * 1024;
 export const MAX_BOOK_CHARS = 2_000_000;
 
 export class BookError extends Error {
@@ -259,7 +259,7 @@ function finishBook({ title, author, kind, chapters }) {
 export async function ingestBook({ name = '', bytes }, { loadPdf } = {}) {
   const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes ?? []);
   if (!buf.length) throw new BookError('The file is empty.');
-  if (buf.length > MAX_BOOK_BYTES) throw new BookError('That file is too large (40 MB at most).');
+  if (buf.length > MAX_BOOK_BYTES) throw new BookError('That file is too large (250 MB at most).');
   const lower = String(name).toLowerCase();
   if (buf.subarray(0, 4).toString('latin1') === 'PK\u0003\u0004' || lower.endsWith('.epub')) return epubToBook(buf);
   if (buf.subarray(0, 5).toString('latin1') === '%PDF-' || lower.endsWith('.pdf')) return pdfToBook(buf, { loadPdf, name });

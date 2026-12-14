@@ -50,7 +50,7 @@ export function registerMavaeStudyRoutes(app, {
     if (error instanceof StudyError || error instanceof BookError || error instanceof ModelError) {
       return res.status(error.status ?? 400).json({ error: error.message });
     }
-    if (error?.type === 'entity.too.large') return res.status(413).json({ error: 'That file is too large (40 MB at most).' });
+    if (error?.type === 'entity.too.large') return res.status(413).json({ error: 'That file is too large (250 MB at most).' });
     log.error?.(`Mavae study failed: ${error?.name ?? 'Error'} ${error?.message ?? ''}`);
     return res.status(500).json({ error: 'Mavae couldn\'t finish that. Please try again.' });
   };
