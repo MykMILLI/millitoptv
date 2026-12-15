@@ -600,6 +600,31 @@ class KidsPicker {
     }
   }
 
+  /// Up to [count] different titles in random order for "Shuffle all",
+  /// leaving out what was picked recently when there is enough else.
+  static List<KidsTitle> shuffled(
+    List<KidsTitle> pool,
+    List<KidsPick> recent,
+    Random random, {
+    int count = 10,
+  }) {
+    final recentNames = {for (final p in recent.take(6)) p.title};
+    final fresh = [
+      for (final t in pool)
+        if (!recentNames.contains(t.title)) t,
+    ];
+    final source = List<KidsTitle>.of(fresh.length >= count ? fresh : pool)
+      ..shuffle(random);
+    final seen = <String>{};
+    final out = <KidsTitle>[];
+    for (final t in source) {
+      if (!seen.add(t.title)) continue;
+      out.add(t);
+      if (out.length >= count) break;
+    }
+    return out;
+  }
+
   /// A random title that avoids the last few picks when there is a choice.
   static KidsTitle? choose(
     List<KidsTitle> pool,
@@ -633,4 +658,91 @@ class KidsWatchBreak {
     if (next >= episodeLimit) return (const KidsWatchBreak(), true);
     return (KidsWatchBreak(episodes: next), false);
   }
+}
+
+/// A title waiting in the "Up next" queue, and which child chose it.
+class KidsQueueEntry {
+  const KidsQueueEntry(this.title, this.who);
+
+  final KidsTitle title;
+  final String who;
+}
+
+/// What plays after the current movie or episode: both children can add
+/// titles and they play one after the other.
+class KidsQueue {
+  const KidsQueue([this.entries = const []]);
+
+  static const int maxEntries = 30;
+
+  final List<KidsQueueEntry> entries;
+
+  bool get isEmpty => entries.isEmpty;
+  int get length => entries.length;
+
+  bool contains(KidsTitle title) =>
+      entries.any((e) => e.title.key == title.key);
+
+  /// Adds [title] to the end, or to the front with [next]. A title already in
+  /// the queue moves instead of appearing twice.
+  KidsQueue add(KidsTitle title, String who, {bool next = false}) {
+    final rest = [
+      for (final e in entries)
+        if (e.title.key != title.key) e,
+    ];
+    final entry = KidsQueueEntry(title, who);
+    final list = next ? [entry, ...rest] : [...rest, entry];
+    return KidsQueue(list.take(maxEntries).toList());
+  }
+
+  KidsQueue removeAt(int index) {
+    if (index < 0 || index >= entries.length) return this;
+    return KidsQueue([
+      for (var i = 0; i < entries.length; i++)
+        if (i != index) entries[i],
+    ]);
+  }
+
+  KidsQueue clear() => const KidsQueue();
+
+  /// The entry that plays next and the queue without it.
+  (KidsQueueEntry?, KidsQueue) takeNext() {
+    if (entries.isEmpty) return (null, this);
+    return (entries.first, KidsQueue(entries.sublist(1)));
+  }
+}
+
+String _foldForSearch(String value) => value
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9 ]'), ' ')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+/// Titles matching [query] (every word, anywhere in the name), names that
+/// start with it first. [letter] limits the list to names starting with that
+/// letter, or with a digit for '#'.
+List<KidsTitle> kidsSearch(
+  Iterable<KidsTitle> titles,
+  String query, {
+  String? letter,
+}) {
+  final q = _foldForSearch(query);
+  final tokens = q.isEmpty ? const <String>[] : q.split(' ');
+  final starts = <(String, KidsTitle)>[];
+  final others = <(String, KidsTitle)>[];
+  for (final t in titles) {
+    final name = _foldForSearch(t.title);
+    if (letter != null && letter.isNotEmpty) {
+      final first = name.isEmpty ? '' : name[0];
+      final isDigit = RegExp(r'[0-9]').hasMatch(first);
+      if (letter == '#' ? !isDigit : first != letter.toLowerCase()) continue;
+    }
+    if (!tokens.every(name.contains)) continue;
+    (q.isNotEmpty && name.startsWith(q) ? starts : others).add((name, t));
+  }
+  int byName((String, KidsTitle) a, (String, KidsTitle) b) =>
+      a.$1.compareTo(b.$1);
+  starts.sort(byName);
+  others.sort(byName);
+  return [for (final e in starts) e.$2, for (final e in others) e.$2];
 }

@@ -1,4 +1,6 @@
+import '../services/device_connection.dart';
 import '../services/home_preferences.dart';
+import '../services/live_tv_control.dart';
 import '../services/live_tv_playlist.dart';
 import '../services/media_catalog_cache.dart';
 import '../services/media_catalog_warmup.dart';
@@ -42,6 +44,44 @@ class KidsLibrary {
         if (key.isNotEmpty) await prefs.setTmdbApiKey(kidsProfileId, key);
       }
       return;
+    }
+  }
+
+  /// Makes sure the Kids profile has a TMDB key (posters and age ratings):
+  /// from a grown-up profile on this device, or else from the dashboard,
+  /// which is where the key lives until a profile opens Movies & Series.
+  static Future<void> ensureTmdbKey(
+    int kidsProfileId,
+    Iterable<int> donorProfileIds,
+  ) async {
+    final prefs = HomePreferences();
+    if ((await prefs.tmdbApiKey(kidsProfileId)).trim().isNotEmpty) return;
+    final valid = RegExp(r'^[A-Za-z0-9]+$');
+    for (final donor in donorProfileIds) {
+      final key = (await prefs.tmdbApiKey(donor)).trim();
+      if (key.isNotEmpty) {
+        await prefs.setTmdbApiKey(kidsProfileId, key);
+        return;
+      }
+    }
+    final connection = DeviceConnection.instance;
+    if (connection.connectionKey.isEmpty || !connection.isConnected) return;
+    for (final id in [kidsProfileId, ...donorProfileIds]) {
+      try {
+        final remote = await LiveTvControlService()
+            .pullConfig(
+              expectedConnection: connection.connectionKey,
+              profileId: id,
+            )
+            .timeout(const Duration(seconds: 8));
+        final key = remote['tmdbApiKey']?.toString().trim() ?? '';
+        if (key.isNotEmpty && valid.hasMatch(key)) {
+          await prefs.setTmdbApiKey(kidsProfileId, key);
+          return;
+        }
+      } catch (_) {
+        // Try the next profile.
+      }
     }
   }
 

@@ -421,6 +421,10 @@ class LiveTvMediaScreen extends StatefulWidget {
   final String? initialMediaType;
   final String? initialMediaId;
   final bool autoResume;
+
+  /// Used by the Kids profile: opens [initialMediaId] and closes itself when
+  /// playback ends, never showing the browsable Movies & Series page.
+  final bool kidsMode;
   final LiveTvLibraryItem? initialLibraryItem;
   final LiveTvPlaylistService? playlistService;
   final Future<List<LiveTvSource>> Function(int profileId)?
@@ -439,6 +443,7 @@ class LiveTvMediaScreen extends StatefulWidget {
     this.initialMediaType,
     this.initialMediaId,
     this.autoResume = false,
+    this.kidsMode = false,
     this.initialLibraryItem,
     this.playlistService,
     this.loadConfiguredSources,
@@ -1849,6 +1854,10 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         ),
       );
       await _tryAutoResume();
+      if (widget.kidsMode && mounted) {
+        final route = ModalRoute.of(context);
+        if (route != null && route.isCurrent) Navigator.of(context).pop();
+      }
     } catch (e, st) {
       AppLog.error(
         LogCategory.catalog,
@@ -2200,6 +2209,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       }).toList();
       if (match.isNotEmpty) {
         await _openSeries(match.first);
+      } else if (widget.kidsMode) {
+        throw StateError('That show is not available right now.');
       }
       return;
     }
@@ -2209,6 +2220,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     ].where((item) => item.id == targetId).toList();
     if (match.isNotEmpty) {
       await _openMovie(match.first);
+    } else if (widget.kidsMode) {
+      throw StateError('That movie is not available right now.');
     }
   }
 
@@ -5111,7 +5124,9 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
           contentRating: metadata?.contentRating,
           genres: metadata?.genres ?? const [],
           castCredits: metadata?.castCredits ?? const [],
-          relatedItems: metadata?.relatedItems ?? const [],
+          relatedItems: widget.kidsMode
+              ? const []
+              : (metadata?.relatedItems ?? const []),
           followed: followed,
           nextUpLabel: nextUpLabel,
           seriesProgress: progress,
@@ -7233,8 +7248,49 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     await _loadCatalog();
   }
 
+  /// What the Kids profile sees while its title opens: never the library.
+  Widget _kidsShell() {
+    final failed = error.trim().isNotEmpty;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!failed) ...[
+                const CircularProgressIndicator(color: Colors.white),
+                const SizedBox(height: 18),
+                const Text(
+                  'Getting your show ready…',
+                  style: TextStyle(color: Colors.white, fontSize: 22),
+                ),
+              ] else ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                  child: Text(
+                    error,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white, fontSize: 22),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                FilledButton(
+                  autofocus: true,
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  child: const Text('Back', style: TextStyle(fontSize: 22)),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.kidsMode) return _kidsShell();
     final items = visibleItems;
     final viewport = MediaQuery.sizeOf(context);
     final compact = viewport.width < 720;

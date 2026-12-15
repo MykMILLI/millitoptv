@@ -111,6 +111,10 @@ class _KidsHomeState extends State<KidsHome> {
   bool _bedtime = false;
   String _tab = 'home';
   Timer? _clock;
+  KidsQueue _queue = const KidsQueue();
+  final TextEditingController _searchText = TextEditingController();
+  String _query = '';
+  String? _letter;
 
   DateTime get _now => (widget.now ?? DateTime.now)();
 
@@ -129,6 +133,7 @@ class _KidsHomeState extends State<KidsHome> {
     _enrichRun++;
     _meta.close();
     _clock?.cancel();
+    _searchText.dispose();
     super.dispose();
   }
 
@@ -159,6 +164,10 @@ class _KidsHomeState extends State<KidsHome> {
     try {
       final ids = [widget.profileId, ...widget.donorProfileIds];
       await KidsLibrary.ensureSources(widget.profileId, widget.donorProfileIds);
+      await KidsLibrary.ensureTmdbKey(
+        widget.profileId,
+        widget.donorProfileIds,
+      ).timeout(const Duration(seconds: 15), onTimeout: () {});
       var catalog = await KidsLibrary.read(ids);
       if (catalog.entries.isEmpty) {
         // Nothing saved anywhere yet: let the Kids profile load its own.
@@ -336,6 +345,13 @@ class _KidsHomeState extends State<KidsHome> {
           availableExtras: widget.extras.keys.toSet(),
           onChanged: _saveConfig,
           onSourceChanged: (_) async {},
+          tmdbKey: _tmdbKey,
+          onTmdbKey: (key) async {
+            await HomePreferences().setTmdbApiKey(widget.profileId, key);
+            if (!mounted) return;
+            setState(() => _tmdbKey = key.trim());
+            unawaited(_enrich());
+          },
           onLeave: widget.onLeave,
         ),
       ),
@@ -349,7 +365,8 @@ class _KidsHomeState extends State<KidsHome> {
     widget.onLeave();
   }
 
-  Future<void> _play(KidsTitle title) async {
+  /// Counts [title] as the current child's pick and passes the turn on.
+  void _recordPick(KidsTitle title) {
     final next = _turn.recordPick(
       title,
       alternate: _config.alternate,
@@ -357,6 +374,41 @@ class _KidsHomeState extends State<KidsHome> {
     );
     setState(() => _turn = next);
     unawaited(_store.saveTurn(next));
+  }
+
+  /// A child picked [title] to watch now. Anything already in the queue
+  /// plays after it.
+  Future<void> _play(KidsTitle title) async {
+    _recordPick(title);
+    await _playThrough(title);
+  }
+
+  /// Plays [first], then each queued title in turn, with a short
+  /// "Up next" pause between them.
+  Future<void> _playThrough(KidsTitle first) async {
+    var current = first;
+    while (true) {
+      await _launch(current);
+      if (!mounted) return;
+      final (state, ask) = _break.finished(isSeries: current.isSeries);
+      _break = state;
+      if (ask && _config.askParentAfter) await _breakTime();
+      if (!mounted) return;
+      final (entry, rest) = _queue.takeNext();
+      if (entry == null) return;
+      final go = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _UpNextDialog(entry: entry),
+      );
+      if (go != true || !mounted) return;
+      setState(() => _queue = rest);
+      current = entry.title;
+    }
+  }
+
+  /// Opens the player for [title]. The player closes straight back to Kids.
+  Future<void> _launch(KidsTitle title) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => LiveTvMediaScreen(
@@ -365,13 +417,72 @@ class _KidsHomeState extends State<KidsHome> {
           initialMediaType: title.mediaType,
           initialMediaId: title.id,
           autoResume: true,
+          kidsMode: true,
         ),
       ),
     );
-    if (!mounted) return;
-    final (state, ask) = _break.finished(isSeries: title.isSeries);
-    _break = state;
-    if (ask && _config.askParentAfter) await _breakTime();
+  }
+
+  /// Tapping a poster: play it now, or line it up for after this one.
+  Future<void> _openTitle(KidsTitle title) async {
+    final answer = await showDialog<String>(
+      context: context,
+      builder: (_) => _TitleDialog(
+        title: title,
+        who: _turn.currentName,
+        queued: _queue.contains(title),
+      ),
+    );
+    if (!mounted || answer == null) return;
+    switch (answer) {
+      case 'play':
+        await _play(title);
+      case 'next':
+        _enqueue(title, next: true);
+      case 'later':
+        _enqueue(title);
+    }
+  }
+
+  /// Adds [title] to the queue as the current child's pick, which also hands
+  /// the turn to the other child, so both can line something up.
+  void _enqueue(KidsTitle title, {bool next = false}) {
+    final who = _turn.currentName;
+    _recordPick(title);
+    setState(() => _queue = _queue.add(title, who, next: next));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            next
+                ? '${title.title} plays next'
+                : '${title.title} added to Up next',
+            style: const TextStyle(fontSize: 18),
+          ),
+        ),
+      );
+  }
+
+  /// Plays the queue from the top.
+  Future<void> _playQueue() async {
+    final (entry, rest) = _queue.takeNext();
+    if (entry == null) return;
+    setState(() => _queue = rest);
+    await _playThrough(entry.title);
+  }
+
+  /// Lines up a random mix of allowed titles and starts playing.
+  Future<void> _shuffleAll() async {
+    final pool = _allowed;
+    if (pool.isEmpty) return;
+    final mix = KidsPicker.shuffled(pool, _turn.picks, _random);
+    if (mix.isEmpty) return;
+    final who = _turn.currentName;
+    setState(() {
+      _queue = KidsQueue([for (final t in mix.skip(1)) KidsQueueEntry(t, who)]);
+    });
+    await _playThrough(mix.first);
   }
 
   /// The grown-up check after a movie or two episodes. Kids cannot dismiss it.
@@ -489,6 +600,8 @@ class _KidsHomeState extends State<KidsHome> {
       ('home', 'Home'),
       if (_config.showMovies) ('movies', 'Movies'),
       if (_config.showShows) ('shows', 'Shows'),
+      ('search', 'Search'),
+      ('queue', _queue.isEmpty ? 'Up next' : 'Up next (${_queue.length})'),
       if (_config.showLiveTv && widget.extras.containsKey('liveTv'))
         ('liveTv', 'Live TV'),
       if (_config.showYoutube && widget.extras.containsKey('youtube'))
@@ -629,12 +742,16 @@ class _KidsHomeState extends State<KidsHome> {
         return _grid(_movies);
       case 'shows':
         return _grid(_shows);
+      case 'search':
+        return _searchTab();
+      case 'queue':
+        return _queueTab();
       default:
         return _homeTab();
     }
   }
 
-  Widget _grid(List<KidsTitle> titles) {
+  Widget _grid(List<KidsTitle> titles, {bool autofocus = true}) {
     if (titles.isEmpty) return const _NothingHere();
     return LayoutBuilder(
       builder: (context, box) {
@@ -650,11 +767,154 @@ class _KidsHomeState extends State<KidsHome> {
           itemCount: titles.length,
           itemBuilder: (context, index) => KidsTile(
             title: titles[index],
-            autofocus: index == 0,
-            onTap: () => _play(titles[index]),
+            autofocus: autofocus && index == 0,
+            onTap: () => _openTitle(titles[index]),
           ),
         );
       },
+    );
+  }
+
+  static final List<String> _letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ#'.split('');
+
+  Widget _searchTab() {
+    final searching = _query.trim().isNotEmpty || _letter != null;
+    final results = searching
+        ? kidsSearch(_allowed, _query, letter: _letter)
+        : const <KidsTitle>[];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _searchText,
+          textInputAction: TextInputAction.search,
+          style: const TextStyle(fontSize: 22, color: _navy),
+          decoration: InputDecoration(
+            hintText: 'Type a name, or tap a letter',
+            hintStyle: const TextStyle(fontSize: 22, color: _slate),
+            prefixIcon: const Icon(Icons.search, size: 28, color: _navy),
+            suffixIcon: _query.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.close, color: _navy),
+                    onPressed: () {
+                      _searchText.clear();
+                      setState(() => _query = '');
+                    },
+                  ),
+            filled: true,
+            fillColor: Colors.white,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(40),
+              borderSide: BorderSide.none,
+            ),
+          ),
+          onChanged: (v) => setState(() => _query = v),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final l in _letters)
+              ChoiceChip(
+                label: Text(
+                  l,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: _letter == l ? Colors.white : _navy,
+                  ),
+                ),
+                selected: _letter == l,
+                showCheckmark: false,
+                selectedColor: _navy,
+                backgroundColor: Colors.white,
+                side: const BorderSide(color: _navy, width: 1.5),
+                shape: const StadiumBorder(),
+                onSelected: (on) => setState(() => _letter = on ? l : null),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: !searching
+              ? const Center(
+                  child: Text(
+                    'What do you want to watch?',
+                    style: TextStyle(fontSize: 24, color: _slate),
+                  ),
+                )
+              : results.isEmpty
+              ? const _NothingHere()
+              : _grid(results, autofocus: false),
+        ),
+      ],
+    );
+  }
+
+  Widget _queueTab() {
+    if (_queue.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Nothing lined up yet',
+              style: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w800,
+                color: _navy,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Tap a poster and choose "Play next" or "Add to Up next".',
+              style: TextStyle(fontSize: 20, color: _slate),
+            ),
+            const SizedBox(height: 18),
+            _BigButton(
+              label: 'Shuffle all',
+              icon: Icons.shuffle,
+              filled: true,
+              onTap: _shuffleAll,
+            ),
+          ],
+        ),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 10,
+          children: [
+            _BigButton(
+              label: 'Play Up next',
+              icon: Icons.play_arrow_rounded,
+              filled: true,
+              onTap: _playQueue,
+            ),
+            _BigButton(
+              label: 'Shuffle all',
+              icon: Icons.shuffle,
+              onTap: _shuffleAll,
+            ),
+            _BigButton(
+              label: 'Clear',
+              onTap: () => setState(() => _queue = _queue.clear()),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        for (var i = 0; i < _queue.entries.length; i++)
+          _QueueRow(
+            position: i + 1,
+            entry: _queue.entries[i],
+            onRemove: () => setState(() => _queue = _queue.removeAt(i)),
+          ),
+      ],
     );
   }
 
@@ -671,12 +931,21 @@ class _KidsHomeState extends State<KidsHome> {
             _tab = _config.showMovies ? 'movies' : 'shows';
           }),
           onOpenTurn: _openTurnScreen,
+          onShuffleAll: _shuffleAll,
         ),
+        if (!_queue.isEmpty) ...[
+          const SizedBox(height: 10),
+          _UpNextBar(
+            queue: _queue,
+            onOpen: () => setState(() => _tab = 'queue'),
+            onPlay: _playQueue,
+          ),
+        ],
         const SizedBox(height: 14),
         if (_config.showMovies && movies.isNotEmpty)
-          _Shelf(label: 'Movies', titles: movies, onPlay: _play),
+          _Shelf(label: 'Movies', titles: movies, onPlay: _openTitle),
         if (_config.showShows && shows.isNotEmpty)
-          _Shelf(label: 'Shows', titles: shows, onPlay: _play),
+          _Shelf(label: 'Shows', titles: shows, onPlay: _openTitle),
         if (movies.isEmpty && shows.isEmpty) const _NothingHere(),
       ],
     );
@@ -871,12 +1140,14 @@ class _TurnHero extends StatelessWidget {
     required this.onPickForUs,
     required this.onChoose,
     required this.onOpenTurn,
+    required this.onShuffleAll,
   });
 
   final KidsTurn turn;
   final VoidCallback onPickForUs;
   final VoidCallback onChoose;
   final VoidCallback onOpenTurn;
+  final VoidCallback onShuffleAll;
 
   @override
   Widget build(BuildContext context) {
@@ -930,6 +1201,12 @@ class _TurnHero extends StatelessWidget {
               onTap: onPickForUs,
             ),
             const SizedBox(width: 12),
+            _BigButton(
+              label: 'Shuffle all',
+              icon: Icons.shuffle,
+              onTap: onShuffleAll,
+            ),
+            const SizedBox(width: 12),
             _BigButton(label: '$name chooses', onTap: onChoose),
           ],
         ),
@@ -958,6 +1235,402 @@ class _TurnBadge extends StatelessWidget {
       child: Text(
         name.isEmpty ? '?' : name[0].toUpperCase(),
         style: _heading(size * 0.5),
+      ),
+    );
+  }
+}
+
+class _PosterImage extends StatelessWidget {
+  const _PosterImage({required this.url, required this.radius});
+
+  final String? url;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final fallback = Container(
+      color: const Color(0xFFD9E6FF),
+      alignment: Alignment.center,
+      child: const Icon(Icons.movie_outlined, color: _navy, size: 32),
+    );
+    final poster = url;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: poster == null
+          ? fallback
+          : Image.network(
+              poster,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => fallback,
+            ),
+    );
+  }
+}
+
+/// What a tap on a poster offers: watch now or line it up.
+class _TitleDialog extends StatelessWidget {
+  const _TitleDialog({
+    required this.title,
+    required this.who,
+    required this.queued,
+  });
+
+  final KidsTitle title;
+  final String who;
+  final bool queued;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget button(String label, String answer, {bool filled = false}) =>
+        SizedBox(
+          width: double.infinity,
+          child: filled
+              ? FilledButton(
+                  autofocus: true,
+                  onPressed: () => Navigator.pop(context, answer),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _yellow,
+                    foregroundColor: _navy,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                )
+              : OutlinedButton(
+                  onPressed: () => Navigator.pop(context, answer),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _navy,
+                    side: const BorderSide(color: _navy, width: 2),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+        );
+    return Dialog(
+      backgroundColor: _cream,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 150,
+                height: 225,
+                child: _PosterImage(url: title.poster, radius: 18),
+              ),
+              const SizedBox(width: 20),
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title.title,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: _heading(26),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      [
+                        title.isSeries ? 'Show' : 'Movie',
+                        if (title.year != null) '${title.year}',
+                      ].join(' · '),
+                      style: const TextStyle(fontSize: 17, color: _slate),
+                    ),
+                    const SizedBox(height: 16),
+                    button('Play now', 'play', filled: true),
+                    const SizedBox(height: 10),
+                    button('Play next', 'next'),
+                    const SizedBox(height: 10),
+                    button(
+                      queued ? 'Move to the end' : 'Add to Up next',
+                      'later',
+                    ),
+                    const SizedBox(height: 6),
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text(
+                        'Close',
+                        style: TextStyle(fontSize: 18, color: _slate),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown between queued titles: starts the next one after a few seconds.
+class _UpNextDialog extends StatefulWidget {
+  const _UpNextDialog({required this.entry});
+
+  final KidsQueueEntry entry;
+
+  @override
+  State<_UpNextDialog> createState() => _UpNextDialogState();
+}
+
+class _UpNextDialogState extends State<_UpNextDialog> {
+  int _left = 10;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      if (_left <= 1) {
+        _timer?.cancel();
+        Navigator.pop(context, true);
+      } else {
+        setState(() => _left--);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.entry.title;
+    return Dialog(
+      backgroundColor: _cream,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 100,
+                height: 150,
+                child: _PosterImage(url: title.poster, radius: 14),
+              ),
+              const SizedBox(width: 18),
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Up next', style: _heading(24)),
+                    const SizedBox(height: 4),
+                    Text(
+                      title.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: _navy,
+                      ),
+                    ),
+                    Text(
+                      '${widget.entry.who} picked it · starts in $_left',
+                      style: const TextStyle(fontSize: 17, color: _slate),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        FilledButton(
+                          autofocus: true,
+                          onPressed: () => Navigator.pop(context, true),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _yellow,
+                            foregroundColor: _navy,
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 22,
+                              vertical: 14,
+                            ),
+                          ),
+                          child: const Text(
+                            'Play now',
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        TextButton(
+                          onPressed: () => Navigator.pop(context, false),
+                          child: const Text(
+                            'Not now',
+                            style: TextStyle(fontSize: 18, color: _slate),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A slim strip on Home showing what is lined up.
+class _UpNextBar extends StatelessWidget {
+  const _UpNextBar({
+    required this.queue,
+    required this.onOpen,
+    required this.onPlay,
+  });
+
+  final KidsQueue queue;
+  final VoidCallback onOpen;
+  final VoidCallback onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final first = queue.entries.first;
+    final more = queue.length - 1;
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(24),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        child: Row(
+          children: [
+            const Icon(Icons.queue_music, color: _navy, size: 28),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                more > 0
+                    ? 'Up next: ${first.title.title} and $more more'
+                    : 'Up next: ${first.title.title}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  color: _navy,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: onOpen,
+              child: const Text(
+                'See list',
+                style: TextStyle(fontSize: 18, color: _navy),
+              ),
+            ),
+            FilledButton(
+              onPressed: onPlay,
+              style: FilledButton.styleFrom(
+                backgroundColor: _yellow,
+                foregroundColor: _navy,
+                shape: const StadiumBorder(),
+              ),
+              child: const Text(
+                'Play',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QueueRow extends StatelessWidget {
+  const _QueueRow({
+    required this.position,
+    required this.entry,
+    required this.onRemove,
+  });
+
+  final int position;
+  final KidsQueueEntry entry;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 36,
+                child: Text(
+                  '$position',
+                  textAlign: TextAlign.center,
+                  style: _heading(24),
+                ),
+              ),
+              SizedBox(
+                width: 56,
+                height: 84,
+                child: _PosterImage(url: entry.title.poster, radius: 10),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      entry.title.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w800,
+                        color: _navy,
+                      ),
+                    ),
+                    Text(
+                      'Picked by ${entry.who}',
+                      style: const TextStyle(fontSize: 16, color: _slate),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Take out of Up next',
+                onPressed: onRemove,
+                icon: const Icon(Icons.close, color: _navy, size: 28),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1513,8 +2186,12 @@ class KidsParentSettings extends StatefulWidget {
     required this.sourceChoices,
     required this.availableExtras,
     required this.onSourceChanged,
+    required this.tmdbKey,
+    required this.onTmdbKey,
   });
 
+  final String tmdbKey;
+  final Future<void> Function(String) onTmdbKey;
   final KidsConfig config;
   final Future<void> Function(KidsConfig) onChanged;
   final VoidCallback onLeave;
@@ -1529,6 +2206,44 @@ class KidsParentSettings extends StatefulWidget {
 
 class _KidsParentSettingsState extends State<KidsParentSettings> {
   late KidsConfig _config = widget.config;
+  late String _tmdb = widget.tmdbKey;
+
+  Future<void> _editTmdbKey() async {
+    final controller = TextEditingController(text: _tmdb);
+    final value = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: _cream,
+        title: Text('TMDB key', style: _heading(26)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: const TextStyle(fontSize: 20, color: _navy),
+          decoration: const InputDecoration(
+            hintText: 'Letters and numbers from themoviedb.org',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel', style: TextStyle(fontSize: 18)),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: const Text('Save', style: TextStyle(fontSize: 18)),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (value == null) return;
+    final cleaned = value.trim();
+    if (cleaned.isNotEmpty && !RegExp(r'^[A-Za-z0-9]+$').hasMatch(cleaned)) {
+      return;
+    }
+    await widget.onTmdbKey(cleaned);
+    if (mounted) setState(() => _tmdb = cleaned);
+  }
 
   void _update(KidsConfig next) {
     setState(() => _config = next);
@@ -1700,6 +2415,30 @@ class _KidsParentSettingsState extends State<KidsParentSettings> {
                       ),
                     ),
                   ]),
+                  _card('Posters and age ratings', [
+                    Text(
+                      _tmdb.isEmpty
+                          ? 'No TMDB key yet, so posters are missing and ages '
+                                'are only read from category names.'
+                          : 'A TMDB key is set. Posters and US age ratings '
+                                'come from TMDB.',
+                      style: const TextStyle(fontSize: 19, color: _slate),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: _editTmdbKey,
+                        child: Text(
+                          _tmdb.isEmpty ? 'Add TMDB key' : 'Change TMDB key',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: _navy,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ]),
                 ];
                 if (!wide) {
                   return Column(
@@ -1729,6 +2468,15 @@ class _KidsParentSettingsState extends State<KidsParentSettings> {
                         Expanded(child: cards[2]),
                         const SizedBox(width: 16),
                         Expanded(child: cards[3]),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: cards[4]),
+                        const SizedBox(width: 16),
+                        const Expanded(child: SizedBox()),
                       ],
                     ),
                   ],

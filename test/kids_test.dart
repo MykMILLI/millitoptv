@@ -311,4 +311,68 @@ void main() {
       expect(keep.length, lessThanOrEqualTo(kidsMaxTitles));
     });
   });
+
+  group('queue', () {
+    test('plays in order and lets each child add', () {
+      var q = const KidsQueue();
+      q = q.add(kt('Moana'), 'Avery');
+      q = q.add(kt('Cars'), 'Harley');
+      expect(q.entries.map((e) => e.title.title), ['Moana', 'Cars']);
+      expect(q.entries.map((e) => e.who), ['Avery', 'Harley']);
+      final (first, rest) = q.takeNext();
+      expect(first!.title.title, 'Moana');
+      expect(rest.length, 1);
+    });
+
+    test('play next goes to the front and nothing is queued twice', () {
+      var q = const KidsQueue();
+      q = q.add(kt('Moana'), 'Avery').add(kt('Cars'), 'Harley');
+      q = q.add(kt('Cars'), 'Harley', next: true);
+      expect(q.entries.map((e) => e.title.title), ['Cars', 'Moana']);
+      expect(q.contains(kt('Moana')), isTrue);
+    });
+
+    test('remove, clear and empty take', () {
+      var q = const KidsQueue().add(kt('Moana'), 'Avery');
+      expect(q.removeAt(5).length, 1);
+      expect(q.removeAt(0).isEmpty, isTrue);
+      expect(q.clear().isEmpty, isTrue);
+      final (none, same) = const KidsQueue().takeNext();
+      expect(none, isNull);
+      expect(same.isEmpty, isTrue);
+    });
+  });
+
+  group('search and shuffle', () {
+    final titles = [
+      kt('Finding Nemo'),
+      kt('Nemo and Friends'),
+      kt('Moana'),
+      kt('101 Dalmatians'),
+    ];
+
+    test('finds every word, names starting with it first', () {
+      final found = kidsSearch(titles, 'nemo');
+      expect(found.map((t) => t.title), ['Nemo and Friends', 'Finding Nemo']);
+      expect(kidsSearch(titles, 'finding nemo').length, 1);
+      expect(kidsSearch(titles, 'zzz'), isEmpty);
+    });
+
+    test('letter strip', () {
+      expect(kidsSearch(titles, '', letter: 'M').map((t) => t.title), [
+        'Moana',
+      ]);
+      expect(kidsSearch(titles, '', letter: '#').map((t) => t.title), [
+        '101 Dalmatians',
+      ]);
+    });
+
+    test('shuffle gives different titles, capped', () {
+      final pool = [for (var i = 0; i < 25; i++) kt('Movie $i')];
+      final mix = KidsPicker.shuffled(pool, const [], Random(1), count: 10);
+      expect(mix.length, 10);
+      expect(mix.map((t) => t.title).toSet().length, 10);
+      expect(KidsPicker.shuffled(const [], const [], Random(1)), isEmpty);
+    });
+  });
 }
