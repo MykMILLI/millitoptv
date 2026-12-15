@@ -60,6 +60,7 @@ class KidsTitle {
     required this.item,
     this.level,
     this.posterUrl,
+    this.checked = false,
   });
 
   final String sourceId;
@@ -71,12 +72,17 @@ class KidsTitle {
   /// Poster found for titles the provider sent none for.
   final String? posterUrl;
 
-  KidsTitle withMeta({int? level, String? posterUrl}) => KidsTitle(
-    sourceId: sourceId,
-    item: item,
-    level: level ?? this.level,
-    posterUrl: posterUrl ?? this.posterUrl,
-  );
+  /// True once TMDB was asked about this title (whether or not it knew it).
+  final bool checked;
+
+  KidsTitle withMeta({int? level, String? posterUrl, bool checked = false}) =>
+      KidsTitle(
+        sourceId: sourceId,
+        item: item,
+        level: level ?? this.level,
+        posterUrl: posterUrl ?? this.posterUrl,
+        checked: checked || this.checked,
+      );
 
   String get id => item.id;
 
@@ -566,7 +572,7 @@ class KidsPicker {
               title.item,
               config,
               knownLevel: title.level,
-              requireVerified: requireVerified,
+              requireVerified: requireVerified && !title.checked,
             ))
           title,
     ];

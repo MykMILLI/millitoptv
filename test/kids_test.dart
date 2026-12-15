@@ -375,4 +375,31 @@ void main() {
       expect(KidsPicker.shuffled(const [], const [], Random(1)), isEmpty);
     });
   });
+
+  group('verification', () {
+    test('a title TMDB has no rating for falls back to its labels', () {
+      final plain = kt('Obscure Cartoon', group: 'Kids');
+      final asked = plain.withMeta(checked: true);
+      const config = KidsConfig();
+      expect(
+        KidsPicker.allowed([plain], config, requireVerified: true),
+        isEmpty,
+      );
+      expect(
+        KidsPicker.allowed([asked], config, requireVerified: true),
+        hasLength(1),
+      );
+    });
+
+    test('a known rating over the cap is still hidden', () {
+      final adultish = kt('Die Hard', group: 'Disney+').withMeta(
+        level: KidsRating.g.level + 5,
+        checked: true,
+      );
+      expect(
+        KidsPicker.allowed([adultish], const KidsConfig(), requireVerified: true),
+        isEmpty,
+      );
+    });
+  });
 }

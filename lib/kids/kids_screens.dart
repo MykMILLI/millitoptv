@@ -101,6 +101,10 @@ class _KidsHomeState extends State<KidsHome> {
   List<KidsTitle> _allowedList = const [];
   final KidsMetadata _meta = KidsMetadata();
   String _tmdbKey = '';
+
+  /// TMDB did not answer a single lookup (bad key or no internet): the
+  /// age check falls back to the category labels instead of hiding everything.
+  bool _tmdbDown = false;
   int _enrichRun = 0;
   int _pending = 0;
   Set<String> _favoriteKeys = {};
@@ -219,15 +223,20 @@ class _KidsHomeState extends State<KidsHome> {
 
   KidsTitle _decorate(KidsTitle t) {
     final meta = _meta.peek(t);
-    return meta == null
-        ? t
-        : t.withMeta(level: meta.level, posterUrl: meta.posterUrl);
+    if (meta == null) return _meta.known(t) ? t.withMeta(checked: true) : t;
+    return t.withMeta(
+      level: meta.level,
+      posterUrl: meta.posterUrl,
+      checked: true,
+    );
   }
 
   /// With a TMDB key, a title is shown only once its age rating is known, so
   /// nothing unrated slips onto a shelf while the lookups are still running.
   bool get _requireVerified =>
-      _tmdbKey.isNotEmpty && (_config.hideUntagged || _config.familyOnly);
+      _tmdbKey.isNotEmpty &&
+      !_tmdbDown &&
+      (_config.hideUntagged || _config.familyOnly);
 
   void _recompute() {
     _allowedList = KidsPicker.allowed(
@@ -268,13 +277,21 @@ class _KidsHomeState extends State<KidsHome> {
     if (queue.isEmpty) return;
     if (mounted) setState(() => _pending = queue.length);
     var next = 0;
+    var answered = 0;
+    var failed = 0;
     var sinceUpdate = 0;
     var lastApply = DateTime.now();
     Future<void> worker() async {
       while (mounted && run == _enrichRun) {
         final i = next++;
         if (i >= queue.length) break;
-        await _meta.resolve(queue[i], key);
+        final result = await _meta.resolve(queue[i], key);
+        if (result == null) {
+          failed++;
+        } else {
+          answered++;
+        }
+        if (answered == 0 && failed >= 8) break;
         if (mounted && run == _enrichRun) _pending = max(0, _pending - 1);
         sinceUpdate++;
         final now = DateTime.now();
@@ -291,6 +308,13 @@ class _KidsHomeState extends State<KidsHome> {
     await _meta.flush();
     if (mounted && run == _enrichRun) {
       _pending = 0;
+      final down = answered == 0 && failed > 0;
+      if (down != _tmdbDown) {
+        setState(() {
+          _tmdbDown = down;
+          _recompute();
+        });
+      }
       _applyMeta();
     }
   }
@@ -346,6 +370,7 @@ class _KidsHomeState extends State<KidsHome> {
           onChanged: _saveConfig,
           onSourceChanged: (_) async {},
           tmdbKey: _tmdbKey,
+          tmdbDown: _tmdbDown,
           onTmdbKey: (key) async {
             await HomePreferences().setTmdbApiKey(widget.profileId, key);
             if (!mounted) return;
@@ -946,7 +971,17 @@ class _KidsHomeState extends State<KidsHome> {
           _Shelf(label: 'Movies', titles: movies, onPlay: _openTitle),
         if (_config.showShows && shows.isNotEmpty)
           _Shelf(label: 'Shows', titles: shows, onPlay: _openTitle),
-        if (movies.isEmpty && shows.isEmpty) const _NothingHere(),
+        if (movies.isEmpty && shows.isEmpty) ...[
+          const _NothingHere(),
+          Center(
+            child: Text(
+              '${_all.length} titles loaded'
+              '${_pending > 0 ? ', $_pending being checked' : ''}'
+              '${_tmdbDown ? ' · age checks are offline' : ''}',
+              style: const TextStyle(fontSize: 16, color: _slate),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -2188,8 +2223,10 @@ class KidsParentSettings extends StatefulWidget {
     required this.onSourceChanged,
     required this.tmdbKey,
     required this.onTmdbKey,
+    this.tmdbDown = false,
   });
 
+  final bool tmdbDown;
   final String tmdbKey;
   final Future<void> Function(String) onTmdbKey;
   final KidsConfig config;
@@ -2420,6 +2457,10 @@ class _KidsParentSettingsState extends State<KidsParentSettings> {
                       _tmdb.isEmpty
                           ? 'No TMDB key yet, so posters are missing and ages '
                                 'are only read from category names.'
+                          : widget.tmdbDown
+                          ? 'TMDB did not answer. Check the key and the '
+                                'internet connection. Until then ages are '
+                                'only read from category names.'
                           : 'A TMDB key is set. Posters and US age ratings '
                                 'come from TMDB.',
                       style: const TextStyle(fontSize: 19, color: _slate),
