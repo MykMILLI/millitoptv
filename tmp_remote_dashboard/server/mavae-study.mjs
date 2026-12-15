@@ -23,6 +23,7 @@ import {
 } from './mavae-curriculum.mjs';
 import { OhioStandards } from './ohio-standards.mjs';
 import { schoolActions } from './mavae-school.mjs';
+import { importActions } from './mavae-import.mjs';
 import { inBackground } from './model-priority.mjs';
 
 /** How many lessons ahead Mavae keeps fully scripted and voiced. */
@@ -1501,6 +1502,6 @@ async function applyMastery(courseId, email, results) {
 }
 
 // Readings, discussions, exams, the audit and the certificate (mavae-school.mjs).
-Object.assign(ACTIONS, schoolActions({ StudyError }));
+Object.assign(ACTIONS, schoolActions({ StudyError }), importActions({ StudyError }));
 export const STUDY_ACTIONS = Object.keys(ACTIONS);
 export { partsFor };
