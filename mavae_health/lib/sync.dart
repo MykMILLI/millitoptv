@@ -149,8 +149,28 @@ num? numberOf(HealthDataPoint p) {
   return v is NumericHealthValue ? v.numericValue : null;
 }
 
+bool _syncing = false;
+
+/// A quiet sync when the app comes to the front, if the last one is over 5 minutes old.
+Future<void> syncIfStale() async {
+  if (_syncing) return;
+  try {
+    final p = await SharedPreferences.getInstance();
+    if (!(p.getString('code') ?? '').startsWith('mvh_')) return;
+    final last = DateTime.tryParse(p.getString('lastSync') ?? '');
+    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 5)) return;
+    await syncNow();
+  } catch (_) {}
+}
+
 Future<SyncResult> syncNow() async {
-  final r = await _syncNow();
+  _syncing = true;
+  final SyncResult r;
+  try {
+    r = await _syncNow();
+  } finally {
+    _syncing = false;
+  }
   await addLog('${r.ok ? '✅' : '⚠️'} ${r.message}');
   return r;
 }

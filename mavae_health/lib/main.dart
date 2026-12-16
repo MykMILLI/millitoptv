@@ -38,13 +38,25 @@ void callbackDispatcher() {
     try {
       await syncNow();
     } catch (_) {}
-    return true; // never pile up retries; the next hour tries again
+    return true; // never pile up retries; the next run tries again
   });
 }
+
+/// Background sync runs every 15 minutes, the shortest gap Android allows for repeating work.
+const syncEvery = Duration(minutes: 15);
+
+Future<void> scheduleSync() => Workmanager().registerPeriodicTask(_task, 'sync',
+    frequency: syncEvery,
+    constraints: Constraints(networkType: NetworkType.connected),
+    existingWorkPolicy: ExistingPeriodicWorkPolicy.update);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Workmanager().initialize(callbackDispatcher);
+  try {
+    final p = await SharedPreferences.getInstance();
+    if (p.getBool('hourly') ?? false) await scheduleSync(); // phones set up for hourly move to every 15 minutes
+  } catch (_) {}
   runApp(const MavaeApp());
 }
 
@@ -145,6 +157,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       _takeOpen();
       _countUnread();
       Updates.check(context, quiet: true);
+      syncIfStale(); // opening the app sends the latest steps straight away
     }
   }
 
@@ -719,7 +732,7 @@ class _HealthPageState extends State<HealthPage> {
       if (!ok) await reportProblem('health_connect', 'Not all Health Connect permissions were allowed');
       await addLog(ok ? 'Health Connect allowed${background ? ' (with background)' : ''}' : '⚠️ Health Connect: some permissions not allowed');
       setState(() => _status = ok
-          ? 'Health Connect is allowed${background ? ', including hourly syncing in the background' : ' (allow "access in background" too for hourly syncing)'}. In Samsung Health, turn on Settings → Health Connect so your watch data flows in.'
+          ? 'Health Connect is allowed${background ? ', including syncing in the background' : ' (allow "access in background" too for background syncing)'}. In Samsung Health, turn on Settings → Health Connect so your watch data flows in.'
           : 'Some permissions were not allowed. Tap "Allow Health Connect" and allow them all.');
     } catch (e) {
       await reportProblem('health_connect', 'Asking for permission failed: $e');
@@ -749,10 +762,7 @@ class _HealthPageState extends State<HealthPage> {
     final p = await SharedPreferences.getInstance();
     await p.setBool('hourly', on);
     if (on) {
-      await Workmanager().registerPeriodicTask(_task, 'sync',
-          frequency: const Duration(hours: 1),
-          constraints: Constraints(networkType: NetworkType.connected),
-          existingWorkPolicy: ExistingPeriodicWorkPolicy.update);
+      await scheduleSync();
     } else {
       await Workmanager().cancelByUniqueName(_task);
     }
@@ -798,7 +808,7 @@ class _HealthPageState extends State<HealthPage> {
         SwitchListTile(
             value: _hourly,
             onChanged: _busy ? null : _setHourly,
-            title: const Text('Sync every hour'),
+            title: const Text('Sync every 15 minutes'),
             subtitle: const Text('Keeps your Fitness page up to date')),
       if (_status.isNotEmpty) Card(child: Padding(padding: const EdgeInsets.all(14), child: Text(_status))),
       if (_last.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_last, style: const TextStyle(color: Colors.white60))),
