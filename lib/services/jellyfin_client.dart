@@ -916,7 +916,7 @@ class JellyfinApi {
     } catch (error) {
       lastError = error;
     }
-    throw lastError!;
+    throw lastError;
   }
 
   Future<List<JellyfinEntry>> _episodePages(
