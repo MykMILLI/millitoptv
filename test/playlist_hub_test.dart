@@ -526,6 +526,9 @@ void main() {
             )
             .first,
       );
+      // The card is built before it is on screen; bring it fully into view.
+      await tester.ensureVisible(find.text('My personal playlist'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('My personal playlist'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Add saved media'));
