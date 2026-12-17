@@ -530,9 +530,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Add saved media'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(_podcast.title));
+      // The playlist now opens in a window over the page, so the page's own
+      // rows are still in the tree: the topmost match is the one in front.
+      await tester.tap(find.text(_podcast.title).last);
       await tester.pumpAndSettle();
-      expect(find.text(_podcast.title), findsOneWidget);
+      expect(find.text(_podcast.title), findsWidgets);
       final library = await GlobalPlaylistStore().load(1);
       expect(
         library.playlists.values.single.items.single.type,
@@ -540,7 +542,7 @@ void main() {
       );
       await tester.tap(find.byTooltip('Add saved media'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ListTile, _song.title));
+      await tester.tap(find.widgetWithText(ListTile, _song.title).last);
       await tester.pumpAndSettle();
       expect(
         (await GlobalPlaylistStore().load(
