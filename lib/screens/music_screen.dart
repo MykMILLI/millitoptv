@@ -406,6 +406,29 @@ class _AskMavaeIntent extends Intent {
   const _AskMavaeIntent();
 }
 
+/// Runs [run] for a shortcut, except while a text field has focus, so the
+/// space bar types a space in the search box instead of pausing the song.
+class _UnlessTyping<T extends Intent> extends Action<T> {
+  _UnlessTyping(this.run);
+  final VoidCallback run;
+
+  bool get _typing {
+    final focus = FocusManager.instance.primaryFocus?.context;
+    if (focus == null) return false;
+    return focus.widget is EditableText ||
+        focus.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  @override
+  bool isEnabled(T intent) => !_typing;
+
+  @override
+  Object? invoke(T intent) {
+    run();
+    return null;
+  }
+}
+
 class _PlayPauseIntent extends Intent {
   const _PlayPauseIntent();
 }
@@ -5733,8 +5756,8 @@ class _MusicScreenState extends State<MusicScreen>
           _AskMavaeIntent: CallbackAction<_AskMavaeIntent>(
             onInvoke: (_) => unawaited(MavaeAccess.show()),
           ),
-          _PlayPauseIntent: CallbackAction<_PlayPauseIntent>(
-            onInvoke: (_) => unawaited(_togglePlayPause()),
+          _PlayPauseIntent: _UnlessTyping<_PlayPauseIntent>(
+            () => unawaited(_togglePlayPause()),
           ),
           _NextIntent: CallbackAction<_NextIntent>(
             onInvoke: (_) => unawaited(_playNextTrackInQueue()),

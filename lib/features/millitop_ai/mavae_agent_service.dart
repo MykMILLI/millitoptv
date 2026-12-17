@@ -779,10 +779,23 @@ class MavaeAgentService implements AiService {
     final tool = plan['tool'] as String;
     switch (tool) {
       case 'search_media':
-        return catalog.search(
+        final found = await catalog.search(
           args['query'] as String,
           mediaType: args['mediaType'] as String,
         );
+        if (args['mediaType'] != 'all') return found;
+        // A search of everything includes the songs, artists and albums too.
+        try {
+          final songs = await searchMusic(args['query'] as String);
+          if (songs.media.isEmpty) return found;
+          return AiReply(
+            text: found.text,
+            media: [...found.media, ...songs.media],
+            proposal: found.proposal,
+          );
+        } catch (_) {
+          return found;
+        }
       case 'search_music':
         return _music(args['query'] as String, args['category'] as String);
       case 'search_channels':
