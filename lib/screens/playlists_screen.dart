@@ -431,6 +431,74 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
     });
   }
 
+  /// Global playlists, and the Movies & TV and Music playlists, can be edited
+  /// here; Podcasts and YouTube lists stay read-only.
+  bool _canEdit(HubPlaylist list) =>
+      list.editable || list.origin == 'Movies & TV' || list.origin == 'Music';
+
+  String _rawId(HubPlaylist list) {
+    final colon = list.id.indexOf(':');
+    return colon < 0 ? list.id : list.id.substring(colon + 1);
+  }
+
+  /// Saves [items] (and [name]) back to whichever app owns the playlist.
+  Future<HubPlaylist?> _saveItems(
+    int profile,
+    HubPlaylist list,
+    String name,
+    List<HubItem> items,
+  ) async {
+    final now = DateTime.now().toUtc();
+    if (list.editable) {
+      return repository.store.savePlaylist(
+        profile,
+        id: list.id,
+        name: name,
+        items: items,
+      );
+    }
+    if (list.origin == 'Movies & TV') {
+      await repository.preferences.upsertLiveTvPlaylist(
+        profile,
+        LiveTvUserPlaylist(
+          id: _rawId(list),
+          name: name,
+          items: [for (final i in items) LiveTvLibraryItem.fromJson(i.payload)],
+          updatedAtUtc: now,
+        ),
+      );
+    } else if (list.origin == 'Music') {
+      await repository.music.upsertPlaylist(
+        profile,
+        MusicPlaylist(
+          id: _rawId(list),
+          name: name,
+          createdAtUtc: list.updatedAtUtc,
+          tracks: [for (final i in items) MusicTrack.fromJson(i.payload)],
+        ),
+      );
+    } else {
+      return null;
+    }
+    return HubPlaylist(
+      id: list.id,
+      name: name,
+      items: items,
+      updatedAtUtc: now,
+      origin: list.origin,
+    );
+  }
+
+  Future<void> _deleteList(int profile, HubPlaylist list) async {
+    if (list.editable) {
+      await repository.store.deletePlaylist(profile, list.id);
+    } else if (list.origin == 'Movies & TV') {
+      await repository.preferences.removeLiveTvPlaylist(profile, _rawId(list));
+    } else if (list.origin == 'Music') {
+      await repository.music.removePlaylist(profile, _rawId(list));
+    }
+  }
+
   Future<void> _collectionAction(HubPlaylist list, String action) async {
     final owner = widget.profileId;
     switch (action) {
@@ -455,12 +523,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
         final name = await _name('Rename playlist', list.name);
         if (name == null || !mounted || widget.profileId != owner) return;
         await _run((profile) async {
-          await repository.store.savePlaylist(
-            profile,
-            id: list.id,
-            name: name,
-            items: list.items,
-          );
+          await _saveItems(profile, list, name, list.items);
         });
       case 'delete':
         final confirmed = await showDialog<bool>(
@@ -483,45 +546,53 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
           ),
         );
         if (confirmed != true || !mounted || widget.profileId != owner) return;
-        await _run(
-          (profile) => repository.store.deletePlaylist(profile, list.id),
-        );
+        await _run((profile) => _deleteList(profile, list));
     }
   }
 
   Future<void> _view(HubPlaylist list) async {
     final owner = widget.profileId;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (_) => _PlaylistContents(
-          playlist: list,
-          available: data.available,
-          isFavorite: _favorite,
-          onOpen: (item) => _open(item, ownerProfile: owner),
-          onFavorite: (item) => _run(
-            (profile) =>
-                repository.setFavorite(profile, item, !_favorite(item)),
-            favoriteChange: item,
-            ownerProfile: owner,
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final size = MediaQuery.sizeOf(dialogContext);
+        return Dialog(
+          insetPadding: const EdgeInsets.all(12),
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            width: math.min(900, size.width - 24),
+            height: size.height * .92,
+            child: _PlaylistContents(
+              playlist: list,
+              available: data.available,
+              isFavorite: _favorite,
+              onOpen: (item) => _open(item, ownerProfile: owner),
+              onFavorite: (item) => _run(
+                (profile) =>
+                    repository.setFavorite(profile, item, !_favorite(item)),
+                favoriteChange: item,
+                ownerProfile: owner,
+              ),
+              onAdd: (item) => _add(item, ownerProfile: owner),
+              onPlay: (current, shuffle) => _play(current, shuffle: shuffle),
+              onSave: _canEdit(list)
+                  ? (items) async {
+                      HubPlaylist? saved;
+                      await _run((profile) async {
+                        saved = await _saveItems(
+                          profile,
+                          list,
+                          list.name,
+                          items,
+                        );
+                      }, ownerProfile: owner);
+                      return saved;
+                    }
+                  : null,
+            ),
           ),
-          onAdd: (item) => _add(item, ownerProfile: owner),
-          onPlay: (current, shuffle) => _play(current, shuffle: shuffle),
-          onSave: list.editable
-              ? (items) async {
-                  HubPlaylist? saved;
-                  await _run((profile) async {
-                    saved = await repository.store.savePlaylist(
-                      profile,
-                      id: list.id,
-                      name: list.name,
-                      items: items,
-                    );
-                  }, ownerProfile: owner);
-                  return saved;
-                }
-              : null,
-        ),
-      ),
+        );
+      },
     );
     if (mounted) await _load();
   }
@@ -1001,52 +1072,53 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
                           'No matching playlists. Create a mixed-media playlist or save one in Music, Movies & TV, Podcasts or YouTube.',
                         ),
                       ),
-                    for (final list
-                        in showPlaylists ? collections : <HubPlaylist>[])
-                      Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.playlist_play),
-                          title: Text(
-                            list.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            '${list.items.length} items · ${list.editable ? 'Your global playlist' : list.origin}',
-                          ),
-                          onTap: () => unawaited(_view(list)),
-                          trailing: PopupMenuButton<String>(
-                            tooltip: 'Playlist actions',
-                            onSelected: (value) =>
-                                unawaited(_collectionAction(list, value)),
-                            itemBuilder: (_) => [
-                              if (list.items.isNotEmpty) ...[
-                                const PopupMenuItem(
-                                  value: 'play',
-                                  child: Text('Play all'),
+                    if (showPlaylists && collections.isNotEmpty)
+                      Wrap(
+                        spacing: 16,
+                        runSpacing: 20,
+                        children: [
+                          for (final list in collections)
+                            _PlaylistCard(
+                              list: list,
+                              onOpen: () => unawaited(_view(list)),
+                              menu: PopupMenuButton<String>(
+                                tooltip: 'Playlist actions',
+                                icon: const Icon(
+                                  Icons.more_vert,
+                                  color: Colors.white,
                                 ),
-                                const PopupMenuItem(
-                                  value: 'shuffle',
-                                  child: Text('Shuffle'),
+                                onSelected: (value) => unawaited(
+                                  _collectionAction(list, value),
                                 ),
-                              ],
-                              const PopupMenuItem(
-                                value: 'copy',
-                                child: Text('Copy to global playlist'),
+                                itemBuilder: (_) => [
+                                  if (list.items.isNotEmpty) ...[
+                                    const PopupMenuItem(
+                                      value: 'play',
+                                      child: Text('Play all'),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'shuffle',
+                                      child: Text('Shuffle'),
+                                    ),
+                                  ],
+                                  const PopupMenuItem(
+                                    value: 'copy',
+                                    child: Text('Copy to global playlist'),
+                                  ),
+                                  if (_canEdit(list)) ...[
+                                    const PopupMenuItem(
+                                      value: 'rename',
+                                      child: Text('Rename'),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'delete',
+                                      child: Text('Delete'),
+                                    ),
+                                  ],
+                                ],
                               ),
-                              if (list.editable) ...[
-                                const PopupMenuItem(
-                                  value: 'rename',
-                                  child: Text('Rename'),
-                                ),
-                                const PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text('Delete'),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
+                            ),
+                        ],
                       ),
                     ],
                   ],
@@ -1093,6 +1165,125 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
             body: focusableBody,
           );
   }
+}
+
+/// A playlist as a poster card: a collage of its first titles' artwork, like
+/// Jellyfin's collections. Tapping it opens the playlist in a window.
+class _PlaylistCard extends StatelessWidget {
+  final HubPlaylist list;
+  final VoidCallback onOpen;
+  final Widget menu;
+  const _PlaylistCard({
+    required this.list,
+    required this.onOpen,
+    required this.menu,
+  });
+
+  Widget _art(HubItem item) => item.artwork.isEmpty
+      ? ColoredBox(
+          color: Colors.black26,
+          child: Center(child: Icon(_mediaIcon(item.type), size: 32)),
+        )
+      : NetImage(
+          item.artwork,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => ColoredBox(
+            color: Colors.black26,
+            child: Center(child: Icon(_mediaIcon(item.type), size: 32)),
+          ),
+        );
+
+  Widget _collage() {
+    final seen = <String>{};
+    final covers = <HubItem>[];
+    for (final item in list.items) {
+      if (item.artwork.isNotEmpty && seen.add(item.artwork)) covers.add(item);
+      if (covers.length == 4) break;
+    }
+    if (covers.isEmpty) {
+      return const ColoredBox(
+        color: Colors.black26,
+        child: Center(child: Icon(Icons.playlist_play, size: 56)),
+      );
+    }
+    if (covers.length < 4) return _art(covers.first);
+    return Column(
+      children: [
+        Expanded(
+          child: Row(
+            children: [
+              Expanded(child: _art(covers[0])),
+              const SizedBox(width: 2),
+              Expanded(child: _art(covers[1])),
+            ],
+          ),
+        ),
+        const SizedBox(height: 2),
+        Expanded(
+          child: Row(
+            children: [
+              Expanded(child: _art(covers[2])),
+              const SizedBox(width: 2),
+              Expanded(child: _art(covers[3])),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 176,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onOpen,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 176,
+            height: 176,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _collage(),
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: DecoratedBox(
+                      decoration: const BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.only(
+                          bottomLeft: Radius.circular(12),
+                        ),
+                      ),
+                      child: menu,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            list.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          Text(
+            '${list.items.length} items · ${list.editable ? 'Your playlist' : list.origin}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _PlaylistNameDialog extends StatefulWidget {
@@ -1310,8 +1501,12 @@ class _PlaylistContents extends StatefulWidget {
 class _PlaylistContentsState extends State<_PlaylistContents> {
   late HubPlaylist playlist = widget.playlist;
   bool busy = false;
+  bool selecting = false;
   String error = '';
   final expandedSeriesGroups = <String>{};
+  final selected = <String>{};
+
+  bool get _editable => widget.onSave != null;
 
   Future<void> _change(List<HubItem> items) async {
     if (busy || widget.onSave == null) return;
@@ -1320,17 +1515,22 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
     if (!mounted) return;
     setState(() {
       busy = false;
-      if (saved != null) playlist = saved;
+      if (saved != null) {
+        playlist = saved;
+        selected.removeWhere(
+          (key) => !saved.items.any((item) => item.key == key),
+        );
+      }
       error = saved == null
-          ? 'The playlist could not be saved. Go back to review the error and retry.'
+          ? 'The playlist could not be saved. Close this window to review the error and retry.'
           : '';
     });
   }
 
   Future<void> _pick() async {
-    final selected = playlist.items.map((v) => v.key).toSet();
+    final inList = playlist.items.map((v) => v.key).toSet();
     final choices = widget.available
-        .where((v) => !selected.contains(v.key))
+        .where((v) => !inList.contains(v.key))
         .toList();
     final item = await showDialog<HubItem>(
       context: context,
@@ -1386,6 +1586,18 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
     return _SeriesPlaylistGroup(id: id, title: title);
   }
 
+  /// Identifies the show an item belongs to, so every episode of it can be
+  /// removed in one go (null for movies, songs and the like).
+  String? _showKey(HubItem item) {
+    final group = _seriesGroup(item);
+    if (group != null) return 'group:${group.id}';
+    final seriesId = item.payload['seriesId']?.toString().trim() ?? '';
+    if (item.type == HubMediaType.episode && seriesId.isNotEmpty) {
+      return 'series:${item.sourceId}|$seriesId';
+    }
+    return null;
+  }
+
   List<_PlaylistDisplayRow> _rows() {
     final rows = <_PlaylistDisplayRow>[];
     var index = 0;
@@ -1425,6 +1637,60 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
     );
   }
 
+  Future<void> _removeWholeShow(HubItem item) async {
+    final key = _showKey(item);
+    if (key == null) return;
+    final matching = playlist.items.where((v) => _showKey(v) == key).toList();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove the whole show?'),
+        content: Text(
+          'Remove all ${matching.length} episode${matching.length == 1 ? '' : 's'} of this show from "${playlist.name}"? Your favorites are not touched.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove all'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _change(playlist.items.where((v) => _showKey(v) != key).toList());
+  }
+
+  Future<void> _removeSelected() async {
+    if (selected.isEmpty) return;
+    final keep = playlist.items.where((v) => !selected.contains(v.key));
+    selected.clear();
+    selecting = false;
+    await _change(keep.toList());
+  }
+
+  void _toggle(HubItem item) {
+    setState(() {
+      if (!selected.remove(item.key)) selected.add(item.key);
+    });
+  }
+
+  void _toggleMany(List<HubItem> items) {
+    final all = items.every((v) => selected.contains(v.key));
+    setState(() {
+      for (final item in items) {
+        if (all) {
+          selected.remove(item.key);
+        } else {
+          selected.add(item.key);
+        }
+      }
+    });
+  }
+
   Widget _editableRowActions(int index, HubItem item) => Row(
     mainAxisAlignment: MainAxisAlignment.end,
     children: [
@@ -1450,6 +1716,12 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
               },
         icon: const Icon(Icons.arrow_downward),
       ),
+      if (_showKey(item) != null)
+        IconButton(
+          tooltip: 'Remove every episode of this show',
+          onPressed: busy ? null : () => unawaited(_removeWholeShow(item)),
+          icon: const Icon(Icons.delete_sweep_outlined),
+        ),
       IconButton(
         tooltip: 'Remove from playlist',
         onPressed: busy
@@ -1464,12 +1736,97 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
     ],
   );
 
+  Widget _itemRow(HubItem item, {int? index}) {
+    final tile = _HubItemTile(
+      item: item,
+      favorite: widget.isFavorite(item),
+      onOpen: selecting ? () => _toggle(item) : () => unawaited(widget.onOpen(item)),
+      onFavorite: () => unawaited(
+        widget.onFavorite(item).then((_) {
+          if (mounted) setState(() {});
+        }),
+      ),
+      onAdd: () => unawaited(widget.onAdd(item)),
+    );
+    return Column(
+      children: [
+        if (selecting)
+          Row(
+            children: [
+              Checkbox(
+                value: selected.contains(item.key),
+                onChanged: (_) => _toggle(item),
+              ),
+              Expanded(child: tile),
+            ],
+          )
+        else
+          tile,
+        if (_editable && !selecting && index != null)
+          _editableRowActions(index, item),
+      ],
+    );
+  }
+
+  Widget _selectionBar() => Material(
+    elevation: 8,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Row(
+        children: [
+          Text('${selected.length} selected'),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: busy
+                ? null
+                : () => setState(() {
+                    if (selected.length == playlist.items.length) {
+                      selected.clear();
+                    } else {
+                      selected
+                        ..clear()
+                        ..addAll(playlist.items.map((v) => v.key));
+                    }
+                  }),
+            child: Text(
+              selected.length == playlist.items.length
+                  ? 'Clear'
+                  : 'Select all',
+            ),
+          ),
+          const Spacer(),
+          FilledButton.icon(
+            key: const ValueKey('playlist-remove-selected'),
+            onPressed: busy || selected.isEmpty
+                ? null
+                : () => unawaited(_removeSelected()),
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('Remove selected'),
+          ),
+        ],
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
+      automaticallyImplyLeading: false,
+      leading: CloseButton(onPressed: () => Navigator.of(context).maybePop()),
       title: Text(playlist.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       actions: [
-        if (widget.onSave != null)
+        if (_editable && playlist.items.isNotEmpty)
+          TextButton.icon(
+            onPressed: busy
+                ? null
+                : () => setState(() {
+                    selecting = !selecting;
+                    selected.clear();
+                  }),
+            icon: Icon(selecting ? Icons.close : Icons.checklist),
+            label: Text(selecting ? 'Done' : 'Select'),
+          ),
+        if (_editable)
           IconButton(
             tooltip: 'Add saved media',
             onPressed: busy ? null : () => unawaited(_pick()),
@@ -1477,6 +1834,7 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
           ),
       ],
     ),
+    bottomNavigationBar: selecting ? _selectionBar() : null,
     body: Column(
       children: [
         if (busy) const LinearProgressIndicator(),
@@ -1517,7 +1875,7 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
           ),
         if (error.isNotEmpty)
           Padding(padding: const EdgeInsets.all(12), child: Text(error)),
-        if (!playlist.editable)
+        if (!_editable)
           Padding(
             padding: const EdgeInsets.all(12),
             child: Text(
@@ -1540,50 +1898,41 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
                   final row = rows[index];
                   final group = row.group;
                   if (group == null) {
-                    final item = row.items.first;
-                    return Column(
-                      children: [
-                        _HubItemTile(
-                          item: item,
-                          favorite: widget.isFavorite(item),
-                          onOpen: () => unawaited(widget.onOpen(item)),
-                          onFavorite: () => unawaited(
-                            widget.onFavorite(item).then((_) {
-                              if (mounted) setState(() {});
-                            }),
-                          ),
-                          onAdd: () => unawaited(widget.onAdd(item)),
-                        ),
-                        if (widget.onSave != null)
-                          _editableRowActions(row.startIndex, item),
-                      ],
-                    );
+                    return _itemRow(row.items.first, index: row.startIndex);
                   }
                   final expanded = expandedSeriesGroups.contains(group.id);
+                  void toggleExpanded() => setState(() {
+                    if (expanded) {
+                      expandedSeriesGroups.remove(group.id);
+                    } else {
+                      expandedSeriesGroups.add(group.id);
+                    }
+                  });
                   return Card(
                     child: Padding(
                       padding: const EdgeInsets.all(8),
                       child: Column(
                         children: [
                           ListTile(
-                            leading: const Icon(Icons.video_library_outlined),
+                            leading: selecting
+                                ? Checkbox(
+                                    value: row.items.every(
+                                      (v) => selected.contains(v.key),
+                                    ),
+                                    onChanged: (_) => _toggleMany(row.items),
+                                  )
+                                : const Icon(Icons.video_library_outlined),
                             title: Text(group.title),
                             subtitle: Text(
                               '${row.items.length} episodes${expanded ? ' · expanded' : ''}',
                             ),
-                            onTap: () {
-                              setState(() {
-                                if (expanded) {
-                                  expandedSeriesGroups.remove(group.id);
-                                } else {
-                                  expandedSeriesGroups.add(group.id);
-                                }
-                              });
-                            },
+                            onTap: selecting
+                                ? () => _toggleMany(row.items)
+                                : toggleExpanded,
                             trailing: Wrap(
                               spacing: 4,
                               children: [
-                                if (widget.onSave != null && !expanded)
+                                if (_editable && !selecting)
                                   IconButton(
                                     tooltip:
                                         'Remove entire series from playlist',
@@ -1598,15 +1947,7 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
                                   tooltip: expanded
                                       ? 'Collapse series episodes'
                                       : 'Expand series episodes',
-                                  onPressed: () {
-                                    setState(() {
-                                      if (expanded) {
-                                        expandedSeriesGroups.remove(group.id);
-                                      } else {
-                                        expandedSeriesGroups.add(group.id);
-                                      }
-                                    });
-                                  },
+                                  onPressed: toggleExpanded,
                                   icon: Icon(
                                     expanded
                                         ? Icons.expand_less
@@ -1624,33 +1965,9 @@ class _PlaylistContentsState extends State<_PlaylistContents> {
                             )
                               Padding(
                                 padding: const EdgeInsets.only(left: 16),
-                                child: Column(
-                                  children: [
-                                    _HubItemTile(
-                                      item: row.items[localIndex],
-                                      favorite: widget.isFavorite(
-                                        row.items[localIndex],
-                                      ),
-                                      onOpen: () => unawaited(
-                                        widget.onOpen(row.items[localIndex]),
-                                      ),
-                                      onFavorite: () => unawaited(
-                                        widget
-                                            .onFavorite(row.items[localIndex])
-                                            .then((_) {
-                                              if (mounted) setState(() {});
-                                            }),
-                                      ),
-                                      onAdd: () => unawaited(
-                                        widget.onAdd(row.items[localIndex]),
-                                      ),
-                                    ),
-                                    if (widget.onSave != null)
-                                      _editableRowActions(
-                                        row.startIndex + localIndex,
-                                        row.items[localIndex],
-                                      ),
-                                  ],
+                                child: _itemRow(
+                                  row.items[localIndex],
+                                  index: row.startIndex + localIndex,
                                 ),
                               ),
                         ],

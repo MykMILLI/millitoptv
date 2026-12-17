@@ -38,6 +38,8 @@ $added = @(
   # Rooms (synced multi-room audio) and NFC tag automation.
   'server/sound-hub.mjs', 'server/sound-hub.test.mjs', 'server/sound-routes.mjs', 'server/sound-schema.sql',
   'server/square-accounts.mjs', 'server/square-accounts-errors.test.mjs',
+  # Account page billing: the device route the app calls (a stale host copy answered "API route not found").
+  'server/billing-routes.mjs', 'server/billing-security.mjs', 'server/billing-routes.test.mjs',
   'server/household-controls.mjs', 'server/household-controls.test.mjs', 'server/household-controls-schema.sql', 'web/HouseholdControlsPanel.jsx',
   'server/account-routes.mjs', 'server/account-mailer.mjs', 'server/account-routes.test.mjs', 'server/account-schema.sql',
   'server/account-web/index.html', 'server/account-web/join.js', 'server/account-web/join.css',
