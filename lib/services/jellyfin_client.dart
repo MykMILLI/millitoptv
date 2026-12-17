@@ -889,57 +889,34 @@ class JellyfinApi {
   }) async {
     const fields =
         'ParentIndexNumber,IndexNumber,SeriesName,SeriesId,RunTimeTicks,OfficialRating';
-    // Jellyfin can answer "no episodes" for one kind of query and not another
-    // (shows whose episodes sit outside season folders, libraries with a
-    // custom layout, date-numbered shows). Try the plain parent query first,
-    // then the ones Jellyfin's own clients use, and keep the first that
-    // finds something.
-    final attempts = <Future<List<JellyfinEntry>> Function()>[
-      () => _episodePages(
-        '/Items',
-        {
-          'userId': userId,
-          'ParentId': seriesId,
-          'Recursive': 'true',
-          'IncludeItemTypes': 'Episode',
-        },
-        fields,
-        pageSize,
-      ),
-      () => _episodePages(
-        '/Shows/$seriesId/Episodes',
-        {'userId': userId},
-        fields,
-        pageSize,
-      ),
-      () => _episodePages(
-        '/Items',
-        {
-          'userId': userId,
-          'AncestorIds': seriesId,
-          'Recursive': 'true',
-          'IncludeItemTypes': 'Episode',
-        },
-        fields,
-        pageSize,
-      ),
-      () => _episodesBySeason(userId, seriesId, fields, pageSize),
-    ];
+    // Jellyfin's own "episodes of this show" call, with a season-by-season
+    // fallback. Anything that belongs to another show is dropped, so a query
+    // Jellyfin ignores can never fill a show with the library's episodes.
+    List<JellyfinEntry> ownEpisodes(List<JellyfinEntry> found) => found
+        .where((e) => e.seriesId == null || e.seriesId == seriesId)
+        .toList();
     Object? lastError;
-    for (final attempt in attempts) {
-      try {
-        final found = await attempt();
-        if (found.isNotEmpty) return found;
-      } catch (error) {
-        lastError = error;
-      }
+    try {
+      final found = ownEpisodes(
+        await _episodePages(
+          '/Shows/$seriesId/Episodes',
+          {'userId': userId},
+          fields,
+          pageSize,
+        ),
+      );
+      if (found.isNotEmpty) return found;
+    } catch (error) {
+      lastError = error;
     }
-    // Every route answered "none": that is a real empty show. Only surface
-    // an error when every route failed to answer at all.
-    if (lastError != null) {
-      throw lastError;
+    try {
+      return ownEpisodes(
+        await _episodesBySeason(userId, seriesId, fields, pageSize),
+      );
+    } catch (error) {
+      lastError = error;
     }
-    return const [];
+    throw lastError!;
   }
 
   Future<List<JellyfinEntry>> _episodePages(

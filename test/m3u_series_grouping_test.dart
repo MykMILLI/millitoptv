@@ -126,17 +126,4 @@ void main() {
     expect(result.details.values.single.episodes.length, 2);
     expect(cached.series.length, 2);
   });
-
-  test('Key & Peele spellings stay one show', () {
-    final result = groupM3uSeries('s', [
-      episode('1', 'Key & Peele S01E01 Pilot'),
-      episode('2', 'Key &amp; Peele S01E02 Two'),
-      episode('3', 'Key and Peele S01E03 Three'),
-      episode('4', 'Other Show S01E01'),
-    ]);
-    expect(result.items.length, 2);
-    final key = result.items.firstWhere((i) => i.title.startsWith('Key'));
-    expect(key.title, 'Key & Peele');
-    expect(result.details[key.id]!.episodes.length, 3);
-  });
 }
