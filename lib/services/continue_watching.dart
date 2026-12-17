@@ -1,4 +1,5 @@
 import 'home_preferences.dart';
+import 'jellyfin_client.dart';
 import 'video_playback_memory.dart';
 
 /// One entry of the unified "Continue watching" list, for any source
@@ -26,6 +27,16 @@ class ContinueItem {
     this.nextLabel,
   });
 
+  /// Whole percent watched, when a bar is shown.
+  int? get percent {
+    final value = progress;
+    if (value == null) return null;
+    return (value * 100).round().clamp(1, 99);
+  }
+
+  /// A show whose last episode is finished (the next one is waiting).
+  bool get completed => upNext;
+
   bool get isSeries =>
       recent.mediaType == 'series' || recent.mediaType == 'episode';
 
@@ -52,6 +63,11 @@ class ContinueItem {
 }
 
 class ContinueWatching {
+  /// Under this share watched a movie is not "in progress" yet, and over
+  /// [doneFraction] it counts as finished.
+  static const double minFraction = 0.03;
+  static const double doneFraction = 0.97;
+
   /// Pure: [progress] maps a stream URL to its saved playback record
   /// ({positionMs, durationMs, complete}). Finished movies are dropped, a
   /// finished episode keeps its series as "next episode", duplicates collapse
@@ -79,15 +95,22 @@ class ContinueWatching {
       final record = entry.streamUrl == null ? null : progress[entry.streamUrl!];
       final position = _int(record?['positionMs']);
       final duration = _int(record?['durationMs']);
+      final share = duration > 0 ? position / duration : null;
       final complete =
           record?['complete'] == true ||
-          (duration > 0 && position >= duration - 8000);
+          (duration > 0 && position >= duration - 8000) ||
+          (share != null && share > doneFraction);
       if (complete && !series) {
+        continue;
+      }
+      // A movie barely started is not something to "continue".
+      final barelyStarted = share != null && share < minFraction;
+      if (barelyStarted && !series) {
         continue;
       }
       double? fraction;
       Duration? remaining;
-      if (!complete && duration > 0 && position > 0) {
+      if (!complete && !barelyStarted && duration > 0 && position > 0) {
         fraction = (position / duration).clamp(0.0, 1.0);
         remaining = Duration(milliseconds: duration - position);
       }
@@ -123,6 +146,42 @@ class ContinueWatching {
 
   static int _int(Object? value) =>
       value is num ? value.toInt() : int.tryParse('$value') ?? 0;
+
+  /// Jellyfin keeps its own watched state. When something was finished on
+  /// another device or in Jellyfin itself, record it here so it leaves
+  /// Continue watching. Quietly does nothing without a connection.
+  static Future<void> syncJellyfin(
+    int profileId, {
+    VideoPlaybackMemory? memory,
+    int limit = 12,
+  }) async {
+    try {
+      final account = await JellyfinAccountStore.instance().load(profileId);
+      if (account == null) return;
+      final history = await HomePreferences().liveTvRecentMedia(profileId);
+      final mem = memory ?? VideoPlaybackMemory();
+      final api = JellyfinApi.forAccount(account);
+      var checked = 0;
+      for (final entry in history) {
+        if (checked >= limit) break;
+        final url = entry.streamUrl;
+        if (url == null || !isJellyfinSourceId(entry.sourceId)) continue;
+        final itemId = jellyfinItemIdFromUrl(url);
+        if (itemId == null) continue;
+        checked++;
+        try {
+          final found = await api
+              .item(account.userId, itemId)
+              .timeout(const Duration(seconds: 6));
+          if (found == null || !found.userData.played) continue;
+          final local = await mem.loadProgress(url);
+          if (local['complete'] != true) await mem.setWatched(url, true);
+        } catch (_) {
+          // Offline or the server is slow: keep what this device knows.
+        }
+      }
+    } catch (_) {}
+  }
 
   /// Reads history plus saved progress and builds the list.
   static Future<List<ContinueItem>> load(

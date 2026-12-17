@@ -145,6 +145,18 @@ class _PcAgentCardState extends State<PcAgentCard> {
                 style: TextStyle(color: Colors.white54, fontSize: 12),
               ),
             ),
+          if (!connected && !_checking && agent.lastFailure.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                agent.lastFailure,
+                style: const TextStyle(
+                  color: Color(0xFFFFB4A9),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           if (!connected && !_checking)
             Theme(
               data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
@@ -168,7 +180,8 @@ class _PcAgentCardState extends State<PcAgentCard> {
                       'left of the address bar, open Site settings, set "Local '
                       'network access" (or "Local network") to Allow, then reload.\n'
                       '3. This page\'s address is ${agent.pageOrigin}. The agent '
-                      'only accepts https://tvadmin.millitop.net unless you add '
+                      'accepts https://tvadmin.millitop.net and other millitop.net '
+                      'addresses (newer agents), unless you add '
                       'this address on its own line in origins.txt in the '
                       'agent\'s folder, then restart the agent.'
                       '${agent.lastFailure.isEmpty ? '' : '\n\nLast result: ${agent.lastFailure}'}',

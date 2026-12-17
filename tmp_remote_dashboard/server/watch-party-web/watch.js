@@ -22,7 +22,9 @@ const state = {
   streamAbort: null,
   reconnectDelay: 1000,
   closed: false,
-  lastSeekAt: 0
+  lastSeekAt: 0,
+  lastMessageId: 0,
+  seenMessages: new Set()
 };
 
 const storageKey = code => `millitop.watch.${code}`;
@@ -152,9 +154,12 @@ function enterRoom(snapshot) {
   show('room-view');
   applySnapshot(snapshot);
   $('messages').replaceChildren();
+  state.seenMessages.clear();
+  state.lastMessageId = 0;
   for (const message of snapshot.messages ?? []) addMessage(message);
   connectEvents();
   setInterval(syncTick, 500);
+  setInterval(pollMessages, 6000);
 }
 
 function applySnapshot(snapshot) {
@@ -239,6 +244,12 @@ $('leave').addEventListener('click', async () => {
 // Chat & reactions
 // ---------------------------------------------------------------------------
 function addMessage(message) {
+  // The live stream and the catch-up poll can both deliver a message.
+  if (Number.isFinite(message.id)) {
+    if (message.id <= state.lastMessageId && state.seenMessages.has(message.id)) return;
+    state.seenMessages.add(message.id);
+    state.lastMessageId = Math.max(state.lastMessageId, message.id);
+  }
   const li = document.createElement('li');
   const who = document.createElement('span');
   who.className = 'who';
@@ -264,13 +275,25 @@ function appendChat(li) {
   if (nearBottom) list.scrollTop = list.scrollHeight;
 }
 
+// Picks up anything the live stream dropped, so chat never goes one-way.
+async function pollMessages() {
+  if (state.closed || !state.token) return;
+  try {
+    const result = await api('GET', `/api/watch/messages?after=${state.lastMessageId}`);
+    for (const message of result.messages ?? []) addMessage(message);
+  } catch {}
+}
+
 $('chat-form').addEventListener('submit', async event => {
   event.preventDefault();
   const input = $('chat-input');
   const body = input.value.trim();
   if (!body) return;
   input.value = '';
-  try { await api('POST', '/api/watch/chat', { body }); }
+  try {
+    const result = await api('POST', '/api/watch/chat', { body });
+    if (result.message) addMessage(result.message);
+  }
   catch (error) { input.value = body; addNotice(error.message); }
 });
 

@@ -231,6 +231,7 @@ class WatchPartyService extends ChangeNotifier {
     _eventsClient?.close(force: true);
     _eventsClient = null;
     _eventsWatchdog?.cancel();
+    _chatPoll?.cancel();
     _heartbeat?.cancel();
     _detachHostPlayer();
     unawaited(voice.leave(announce: false));
@@ -333,6 +334,11 @@ class WatchPartyService extends ChangeNotifier {
   void _connectEvents() {
     final generation = ++_eventsGeneration;
     unawaited(_eventsLoop(generation));
+    _chatPoll?.cancel();
+    _chatPoll = Timer.periodic(
+      const Duration(seconds: 6),
+      (_) => unawaited(_pollChat()),
+    );
   }
 
   Future<void> _eventsLoop(int generation) async {
@@ -443,14 +449,9 @@ class WatchPartyService extends ChangeNotifier {
       case 'chat':
         final message = data['message'];
         if (message is Map) {
-          final parsed = WatchPartyMessage.fromJson(
-            message.cast<String, dynamic>(),
+          _addChat(
+            WatchPartyMessage.fromJson(message.cast<String, dynamic>()),
           );
-          if (!messages.any((m) => m.id == parsed.id && !m.notice)) {
-            messages.add(parsed);
-            if (!panelOpen && parsed.from != _meId) unreadChat++;
-          }
-          _trimMessages();
         }
       case 'notice':
         messages.add(
@@ -491,6 +492,52 @@ class WatchPartyService extends ChangeNotifier {
     'admin' => 'An administrator ended the watch party.',
     _ => 'The host ended the watch party.',
   };
+
+  /// Adds a chat message once, however it arrives (live stream, the reply to
+  /// sending it, or the catch-up poll).
+  bool _addChat(WatchPartyMessage parsed) {
+    if (messages.any((m) => m.id == parsed.id && !m.notice)) return false;
+    messages.add(parsed);
+    if (!panelOpen && parsed.from != _meId) unreadChat++;
+    _trimMessages();
+    return true;
+  }
+
+  Timer? _chatPoll;
+  bool _polling = false;
+
+  /// Fetches chat the live stream missed. Runs every few seconds while in a
+  /// party, so a dropped event never leaves one side without the other's
+  /// messages.
+  Future<void> _pollChat() async {
+    if (_polling || !active || _token == null) return;
+    _polling = true;
+    try {
+      var last = 0;
+      for (final m in messages) {
+        if (!m.notice && m.id > last) last = m.id;
+      }
+      final result = await _request('GET', '/api/watch/messages?after=$last');
+      final list = result['messages'];
+      var added = false;
+      if (list is List) {
+        for (final item in list) {
+          if (item is Map) {
+            added =
+                _addChat(
+                  WatchPartyMessage.fromJson(item.cast<String, dynamic>()),
+                ) ||
+                added;
+          }
+        }
+      }
+      if (added) notifyListeners();
+    } catch (_) {
+      // The next tick tries again.
+    } finally {
+      _polling = false;
+    }
+  }
 
   void _trimMessages() {
     if (messages.length > 200) messages.removeRange(0, messages.length - 200);
@@ -554,7 +601,18 @@ class WatchPartyService extends ChangeNotifier {
   Future<void> sendChat(String body) async {
     final trimmed = body.trim();
     if (trimmed.isEmpty) return;
-    await _request('POST', '/api/watch/chat', body: {'body': trimmed});
+    final result = await _request(
+      'POST',
+      '/api/watch/chat',
+      body: {'body': trimmed},
+    );
+    // Show it at once; the live stream's copy is recognised by its id.
+    final sent = result['message'];
+    if (sent is Map) {
+      if (_addChat(WatchPartyMessage.fromJson(sent.cast<String, dynamic>()))) {
+        notifyListeners();
+      }
+    }
   }
 
   Future<void> react(String emoji) =>

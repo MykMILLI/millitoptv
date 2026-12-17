@@ -3,9 +3,11 @@ import '../services/android_tv_platform.dart';
 import '../widgets/tv_home_destination_grid.dart';
 import 'dart:math' as math;
 import '../services/continue_watching.dart';
+import '../services/video_playback_memory.dart';
 import '../services/profile_sync.dart';
 import '../services/series_episode_cache.dart';
 import '../services/home_preferences.dart';
+import '../services/jellyfin_client.dart';
 import 'package:flutter/material.dart';
 import '../services/device_connection.dart';
 import '../services/live_tv_epg.dart';
@@ -81,7 +83,7 @@ class HomeAppTiles extends StatefulWidget {
 }
 
 class _HomeAppTilesState extends State<HomeAppTiles>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late WebAppCatalog catalog;
   final playlistService = const LiveTvPlaylistService();
   final liveTvControl = LiveTvControlService();
@@ -134,6 +136,63 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     podcastPlayback.addListener(_podcastChanged);
     unawaited(_refreshPodcasts());
     unawaited(_load());
+    WidgetsBinding.instance.addObserver(this);
+    // What another device finished leaves Continue watching on its own.
+    _continueTimer = Timer.periodic(
+      const Duration(seconds: 45),
+      (_) => unawaited(_refreshContinue()),
+    );
+  }
+
+  Timer? _continueTimer;
+  bool _refreshingContinue = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_refreshContinue());
+  }
+
+  /// Pulls this profile's latest progress from the server and redraws the
+  /// Continue watching row. Cheap enough to run every few seconds.
+  Future<void> _refreshContinue() async {
+    if (!mounted || _refreshingContinue) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    _refreshingContinue = true;
+    try {
+      final connection = DeviceConnection.instance;
+      if (connection.connectionKey.isNotEmpty && connection.isConnected) {
+        try {
+          final remote = await liveTvControl
+              .pullConfig(
+                expectedConnection: connection.connectionKey,
+                profileId: widget.profileId,
+              )
+              .timeout(const Duration(seconds: 8));
+          final state = remote['profileState'];
+          if (state is Map) {
+            await HomePreferences().applyLiveTvProfileSyncState(
+              widget.profileId,
+              Map<String, dynamic>.from(state),
+            );
+          }
+        } catch (_) {}
+      }
+      await ContinueWatching.syncJellyfin(widget.profileId);
+      final items = await ContinueWatching.load(widget.profileId, limit: 8);
+      final recents = await HomePreferences().liveTvRecentMedia(
+        widget.profileId,
+      );
+      if (mounted) {
+        setState(() {
+          continueMedia = items;
+          recentMedia = recents.take(8).toList();
+        });
+      }
+    } catch (_) {
+    } finally {
+      _refreshingContinue = false;
+    }
   }
 
   void _changed() {
@@ -290,6 +349,7 @@ class _HomeAppTilesState extends State<HomeAppTiles>
       final mediaRecents = await HomePreferences().liveTvRecentMedia(
         widget.profileId,
       );
+      await ContinueWatching.syncJellyfin(widget.profileId);
       final continueItems = await ContinueWatching.load(
         widget.profileId,
         limit: 8,
@@ -383,6 +443,8 @@ class _HomeAppTilesState extends State<HomeAppTiles>
 
   @override
   void dispose() {
+    _continueTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     podcastGeneration++;
     podcastPlayback.removeListener(_podcastChanged);
     livePulseController.dispose();
@@ -573,6 +635,35 @@ class _HomeAppTilesState extends State<HomeAppTiles>
         ),
       ),
     );
+  }
+
+  /// Marks the movie or episode as played everywhere: here, on the server
+  /// (Jellyfin) and on the other devices.
+  Future<void> _markPlayed(ContinueItem entry) async {
+    final url = entry.recent.streamUrl;
+    try {
+      if (url != null && url.isNotEmpty) {
+        await VideoPlaybackMemory().setWatched(url, true);
+        final itemId = jellyfinItemIdFromUrl(url);
+        if (itemId != null && isJellyfinSourceId(entry.recent.sourceId)) {
+          final account = await JellyfinAccountStore.instance().load(
+            widget.profileId,
+          );
+          if (account != null) {
+            try {
+              await JellyfinApi.forAccount(
+                account,
+              ).setPlayed(account.userId, itemId, true);
+            } catch (_) {}
+          }
+        }
+      }
+      ProfileSync.schedulePush(
+        widget.profileId,
+        delay: const Duration(milliseconds: 300),
+      );
+      await _refreshContinue();
+    } catch (_) {}
   }
 
   Future<void> _removeRecentMedia(LiveTvRecentMedia item) async {
@@ -1161,7 +1252,10 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           imageUrl: item.recent.posterUrl,
           title: item.recent.title,
           progress: item.progress,
+          percentLabel: item.percent == null ? null : '${item.percent}%',
+          completed: item.completed,
           onRemove: () => unawaited(_removeRecentMedia(item.recent)),
+          onMarkPlayed: () => unawaited(_markPlayed(item)),
           subtitle: item.detail.isNotEmpty
               ? item.detail
               : 'Pick up where you left off',

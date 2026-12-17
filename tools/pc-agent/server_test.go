@@ -146,3 +146,36 @@ func TestDelayLimits(t *testing.T) {
 		t.Fatalf("got %d", rec.Code)
 	}
 }
+
+func TestAnyMillitopSubdomainIsAllowedButNotLookalikes(t *testing.T) {
+	s, f := newTest()
+	if rec := do(s, "POST", "/lock", host, "https://app.millitop.net", "", true); rec.Code != http.StatusOK {
+		t.Fatalf("subdomain got %d", rec.Code)
+	}
+	for _, origin := range []string{
+		"https://millitop.net.evil.example",
+		"https://evilmillitop.net",
+		"http://app.millitop.net",
+		"https://app.millitop.net:8443",
+	} {
+		if rec := do(s, "POST", "/lock", host, origin, "", true); rec.Code != http.StatusForbidden {
+			t.Fatalf("origin %q got %d", origin, rec.Code)
+		}
+	}
+	if f.lock != 1 {
+		t.Fatalf("lock ran %d times", f.lock)
+	}
+}
+
+func TestBlockedPageCanReadWhyButNothingRuns(t *testing.T) {
+	s, f := newTest()
+	rec := do(s, "POST", "/screen-off", host, "https://other.example", "{}", true)
+	if rec.Code != http.StatusForbidden ||
+		rec.Header().Get("Access-Control-Allow-Origin") != "https://other.example" ||
+		!strings.Contains(rec.Body.String(), "origin not allowed") {
+		t.Fatalf("got %d %v %s", rec.Code, rec.Header(), rec.Body.String())
+	}
+	if f.screenOff != 0 {
+		t.Fatal("blocked page ran an action")
+	}
+}

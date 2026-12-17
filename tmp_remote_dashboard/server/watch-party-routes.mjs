@@ -529,8 +529,20 @@ export function registerWatchPartyRoutes(app, pool, {
       `INSERT INTO millitop_tv.watch_party_messages(party_id, participant_id, display_name, body) VALUES ($1,$2,$3,$4)
        RETURNING id, participant_id, display_name, body, created_at`, [me.party_id, me.id, me.display_name, body])).rows[0];
     const message = messageDto(row);
-    hub.send(me.party_id, 'chat', { message });
-    res.status(201).json({ message });
+    const delivered = hub.send(me.party_id, 'chat', { message });
+    res.status(201).json({ message, delivered });
+  }));
+
+  // Catch-up for anyone whose live stream missed a message: everything after
+  // the last message id they hold.
+  app.get('/api/watch/messages', limits.api, wrap(async (req, res) => {
+    const me = await participantFromRequest(req);
+    const after = Number.parseInt(String(req.query?.after ?? '0'), 10);
+    const afterId = Number.isFinite(after) && after > 0 ? after : 0;
+    const rows = (await pool.query(
+      `SELECT id, participant_id, display_name, body, created_at FROM millitop_tv.watch_party_messages
+       WHERE party_id = $1 AND id > $2 ORDER BY id ASC LIMIT 100`, [me.party_id, afterId])).rows;
+    res.json({ messages: rows.map(messageDto) });
   }));
 
   app.post('/api/watch/reaction', limits.api, wrap(async (req, res) => {

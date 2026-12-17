@@ -8533,6 +8533,11 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
   double subtitleOpacity = 1.0;
   double subtitlePosition = 92;
   double subtitleDelaySeconds = 0.0;
+
+  /// The timing bar is open: it stays over the picture so the effect of each
+  /// nudge is seen on the subtitles at once.
+  bool _subtitleAdjustOpen = false;
+  Timer? _subtitleDelaySaveTimer;
   double playerTextScale = 1.0;
   Color subtitleForeground = _LiveTvMediaPaint.onSurface;
   Color subtitleBackground = _LiveTvMediaPaint.overlayStrong;
@@ -8590,6 +8595,27 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
             'E${_seriesEpisodes[_seriesEpisodeIndex + 1].episode}'
             ' · ${_seriesEpisodes[_seriesEpisodeIndex + 1].title}'
       : null;
+  /// "S1E3 · Title" (or the movie's name) for the strip above the seek bar.
+  String? get _nowPlayingLabel {
+    if (_seriesMode &&
+        _hasSeriesEpisodes &&
+        _seriesEpisodeIndex >= 0 &&
+        _seriesEpisodeIndex < _seriesEpisodes.length) {
+      final current = _seriesEpisodes[_seriesEpisodeIndex];
+      return 'S${current.season}E${current.episode} · ${current.title}';
+    }
+    final title = _activeMedia.title.trim();
+    return title.isEmpty ? null : title;
+  }
+
+  /// What plays after this, whether or not autoplay is switched on.
+  String? get _upNextLabel {
+    if (_seriesMode && _hasNextSeriesEpisode) return _nextSeriesEpisodeLabel;
+    if (_hasNextMovieQueueItem) return _nextMovieTitle;
+    final next = widget.nextEpisodeTitle?.trim();
+    return next == null || next.isEmpty ? null : next;
+  }
+
   bool get _showPlayNextOverlay =>
       (((widget.nextEpisodeStreamUrl?.trim().isNotEmpty == true) ||
               (_seriesMode && _hasNextSeriesEpisode)) &&
@@ -10053,6 +10079,116 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       );
       await platform.setProperty('sub-ass-override', 'force');
     } catch (_) {}
+  }
+
+  /// Moves the subtitles earlier (negative) or later (positive) right now,
+  /// in 0.05 s steps, and remembers the choice for the next video.
+  Future<void> _setSubtitleDelay(double value) async {
+    final next = (value.clamp(-30.0, 30.0) * 20).round() / 20;
+    if (mounted) setState(() => subtitleDelaySeconds = next);
+    final platform = player?.platform;
+    if (platform is NativePlayer) {
+      try {
+        await platform.setProperty('sub-delay', next.toStringAsFixed(2));
+      } catch (_) {}
+    }
+    _subtitleDelaySaveTimer?.cancel();
+    _subtitleDelaySaveTimer = Timer(
+      const Duration(milliseconds: 700),
+      () => unawaited(_savePlayerPreferences()),
+    );
+  }
+
+  void _openSubtitleAdjust() {
+    if (!mounted) return;
+    setState(() => _subtitleAdjustOpen = true);
+  }
+
+  /// A small panel at the top of the picture, outside the usual controls, so
+  /// it does not hide while the subtitles are playing underneath it.
+  Widget _subtitleAdjustPanel() {
+    final value = subtitleDelaySeconds;
+    final state = value == 0
+        ? 'In sync'
+        : value > 0
+        ? 'Subtitles ${value.abs().toStringAsFixed(2)} s later'
+        : 'Subtitles ${value.abs().toStringAsFixed(2)} s earlier';
+    Widget step(String label, double delta) => OutlinedButton(
+      onPressed: () => unawaited(_setSubtitleDelay(subtitleDelaySeconds + delta)),
+      child: Text(label),
+    );
+    return Align(
+      alignment: Alignment.topCenter,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+        child: Material(
+          color: Colors.black.withAlpha(215),
+          borderRadius: BorderRadius.circular(18),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 600),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Subtitle timing',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        state,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    autofocus: true,
+                    value: value.clamp(-10.0, 10.0),
+                    min: -10,
+                    max: 10,
+                    divisions: 400,
+                    onChanged: (v) => unawaited(_setSubtitleDelay(v)),
+                  ),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      step('−1 s', -1),
+                      step('−0.5', -0.5),
+                      step('−0.1', -0.1),
+                      step('+0.1', 0.1),
+                      step('+0.5', 0.5),
+                      step('+1 s', 1),
+                      TextButton(
+                        onPressed: () => unawaited(_setSubtitleDelay(0)),
+                        child: const Text('Reset'),
+                      ),
+                      FilledButton(
+                        onPressed: () =>
+                            setState(() => _subtitleAdjustOpen = false),
+                        child: const Text('Done'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _toggleSubtitles(bool value) async {
@@ -11845,6 +11981,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
 
   bool get _canSystemPop =>
       !_backActionInProgress &&
+      !_subtitleAdjustOpen &&
       !showMovieQueuePanel &&
       !showSeriesEpisodesPanel &&
       !(fullscreen && !_fullscreenOnEntry);
@@ -11883,6 +12020,10 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       return;
     }
     if (_backActionInProgress) {
+      return;
+    }
+    if (_subtitleAdjustOpen) {
+      setState(() => _subtitleAdjustOpen = false);
       return;
     }
     _backActionInProgress = true;
@@ -12644,16 +12785,20 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                   ),
                 ),
                 ListTile(
+                  leading: const Icon(Icons.av_timer),
                   title: Text(
-                    'Subtitle timing offset: ${subtitleDelaySeconds.toStringAsFixed(2)}s',
+                    'Subtitle timing: ${subtitleDelaySeconds.toStringAsFixed(2)} s',
                   ),
-                  subtitle: Slider(
-                    value: subtitleDelaySeconds.clamp(-10, 10),
-                    min: -10,
-                    max: 10,
-                    onChanged: (value) =>
-                        setLocalState(() => subtitleDelaySeconds = value),
+                  subtitle: const Text(
+                    'Adjust while the subtitles play, so you can see each change',
                   ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    await _savePlayerPreferences();
+                    await _applySubtitleRenderingPreferences();
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    _openSubtitleAdjust();
+                  },
                 ),
                 ListTile(
                   title: Text(
@@ -13457,6 +13602,15 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
               },
             ),
             ListTile(
+              leading: const Icon(Icons.av_timer),
+              title: const Text('Subtitle timing'),
+              subtitle: const Text('Nudge earlier or later while watching'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _openSubtitleAdjust();
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.tune),
               title: const Text('Subtitle appearance & timing'),
               subtitle: const Text(
@@ -13868,6 +14022,16 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       const SingleActivator(LogicalKeyboardKey.f2): () {
         unawaited(MavaeAccess.show());
       },
+      if (!_globalShortcutsSuppressed)
+        const SingleActivator(LogicalKeyboardKey.keyZ): () {
+          _openSubtitleAdjust();
+          unawaited(_setSubtitleDelay(subtitleDelaySeconds - 0.1));
+        },
+      if (!_globalShortcutsSuppressed)
+        const SingleActivator(LogicalKeyboardKey.keyX): () {
+          _openSubtitleAdjust();
+          unawaited(_setSubtitleDelay(subtitleDelaySeconds + 0.1));
+        },
     };
 
     return PopScope(
@@ -13898,7 +14062,10 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                   backgroundColor: Colors.black,
                   body: activePlayer == null || activeVideo == null
                       ? const Center(child: CircularProgressIndicator())
-                      : MediaPlayerChrome(
+                      : Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            MediaPlayerChrome(
                           video: Stack(
                             fit: StackFit.expand,
                             children: [
@@ -13973,6 +14140,13 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                             ),
                           ),
                           sleepTimerActive: SleepMode.instance.deadline != null,
+                          sleepTimerRemaining:
+                              SleepMode.instance.deadline == null
+                              ? null
+                              : SleepMode.instance.remaining,
+                          nowPlayingLabel: _nowPlayingLabel,
+                          upNextLabel: _upNextLabel,
+                          autoplayOn: autoplayNext,
                           onPipHome: () => unawaited(_minimizeToPipAndGoHome()),
                           panel: playerPanel,
                           onPanelChanged: (panel) {
@@ -14015,6 +14189,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                                   setState(() => controlsVisible = true);
                                 }
                               : null,
+                        ),
+                            if (_subtitleAdjustOpen) _subtitleAdjustPanel(),
+                          ],
                         ),
                 ),
               ),

@@ -24,6 +24,9 @@ class HomeContinueCard extends StatefulWidget {
     this.width = 300,
     this.imageHeight = 168,
     this.onRemove,
+    this.onMarkPlayed,
+    this.percentLabel,
+    this.completed = false,
     this.preview,
     this.previewKey,
   });
@@ -41,6 +44,15 @@ class HomeContinueCard extends StatefulWidget {
 
   /// Removes this item from Continue watching (long-press or Menu key).
   final VoidCallback? onRemove;
+
+  /// Marks this item as played (hides it, or moves a show to its next episode).
+  final VoidCallback? onMarkPlayed;
+
+  /// "42%": how much has been watched, shown on the card beside the bar.
+  final String? percentLabel;
+
+  /// Shown with a "Completed" tag instead of a percentage.
+  final bool completed;
 
   /// Finds the stream to preview when the card stays highlighted.
   final Future<PreviewStream?> Function()? preview;
@@ -82,26 +94,39 @@ class _HomeContinueCardState extends State<HomeContinueCard> {
     super.dispose();
   }
 
-  Future<void> _confirmRemove(BuildContext context) async {
-    final remove = await showDialog<bool>(
+  bool get _hasMenu => widget.onRemove != null || widget.onMarkPlayed != null;
+
+  /// Long-press, the Menu key, or the "⋮" button.
+  Future<void> _openMenu(BuildContext context) async {
+    final choice = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Remove from Continue watching?'),
-        content: Text(widget.title),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Keep'),
-          ),
-          FilledButton(
-            autofocus: true,
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Remove'),
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(widget.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+        children: [
+          if (widget.onMarkPlayed != null)
+            ListTile(
+              autofocus: true,
+              leading: const Icon(Icons.check_circle_outline),
+              title: const Text('Mark as played'),
+              onTap: () => Navigator.of(dialogContext).pop('played'),
+            ),
+          if (widget.onRemove != null)
+            ListTile(
+              autofocus: widget.onMarkPlayed == null,
+              leading: const Icon(Icons.remove_circle_outline),
+              title: const Text('Remove from Continue watching'),
+              onTap: () => Navigator.of(dialogContext).pop('remove'),
+            ),
+          ListTile(
+            leading: const Icon(Icons.close),
+            title: const Text('Cancel'),
+            onTap: () => Navigator.of(dialogContext).pop(),
           ),
         ],
       ),
     );
-    if (remove == true) widget.onRemove?.call();
+    if (choice == 'played') widget.onMarkPlayed?.call();
+    if (choice == 'remove') widget.onRemove?.call();
   }
 
   @override
@@ -131,7 +156,7 @@ class _HomeContinueCardState extends State<HomeContinueCard> {
           await PreviewPlayback.instance.stop(_key);
           widget.onPressed();
         },
-        onSecondaryAction: widget.onRemove == null ? null : () => _confirmRemove(context),
+        onSecondaryAction: _hasMenu ? () => _openMenu(context) : null,
         onHighlightChanged: _onHighlight,
         child: Container(
           color: Colors.white.withAlpha(10),
@@ -199,9 +224,62 @@ class _HomeContinueCardState extends State<HomeContinueCard> {
                           borderRadius: BorderRadius.zero,
                           child: LinearProgressIndicator(
                             value: widget.progress!.clamp(0.0, 1.0),
-                            minHeight: 4,
-                            color: Colors.white,
-                            backgroundColor: Colors.white.withAlpha(50),
+                            minHeight: 5,
+                            // Watched part in red over a dark track, so the
+                            // two parts can be told apart at a glance.
+                            color: const Color(0xFFE5484D),
+                            backgroundColor: Colors.black.withAlpha(170),
+                          ),
+                        ),
+                      ),
+                    if (widget.completed || widget.percentLabel != null)
+                      Positioned(
+                        right: 8,
+                        bottom: widget.progress != null ? 11 : 8,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: widget.completed
+                                ? const Color(0xFF16A34A)
+                                : Colors.black.withAlpha(185),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            widget.completed
+                                ? 'Completed'
+                                : widget.percentLabel!,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (_hasMenu)
+                      Positioned(
+                        top: 4,
+                        right: 4,
+                        child: ExcludeFocus(
+                          child: Material(
+                            color: Colors.black.withAlpha(120),
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              canRequestFocus: false,
+                              onTap: () => _openMenu(context),
+                              child: const Padding(
+                                padding: EdgeInsets.all(4),
+                                child: Icon(
+                                  Icons.more_vert,
+                                  size: 18,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),

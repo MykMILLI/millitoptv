@@ -44,6 +44,14 @@ class PcAgent {
       final response = await http
           .get(Uri.parse('$_base/status'), headers: _headers)
           .timeout(const Duration(seconds: 2));
+      if (response.statusCode == 403) {
+        version = null;
+        lastFailure =
+            'The agent is running but does not accept this page\'s address '
+            '($pageOrigin). Add it on its own line in origins.txt in the '
+            'agent\'s folder, then restart the agent.';
+        return false;
+      }
       if (response.statusCode != 200) {
         version = null;
         lastFailure = 'The agent answered with status ${response.statusCode}.';

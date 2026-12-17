@@ -81,3 +81,11 @@ test('invite email escapes user content', () => {
   assert.ok(mail.html.includes('&lt;b&gt;Host&lt;/b&gt;'));
   assert.ok(mail.text.includes('https://tvadmin.millitop.net/watch/ABCD2345?invite=wi_x'));
 });
+
+test('chat catch-up query ids are sane', () => {
+  const parse = value => { const n = Number.parseInt(String(value ?? '0'), 10); return Number.isFinite(n) && n > 0 ? n : 0; };
+  assert.equal(parse('12'), 12);
+  assert.equal(parse('-4'), 0);
+  assert.equal(parse('abc'), 0);
+  assert.equal(parse(undefined), 0);
+});

@@ -46,4 +46,32 @@ void main() {
     expect(items.map((e) => e.recent.mediaId), ['y', 'x']);
     expect(items.last.progress, isNull);
   });
+
+  test('under 3% is not in progress, over 97% counts as finished', () {
+    final items = ContinueWatching.build(
+      [
+        _m('barely', 'movie', 1, url: 'u1'),
+        _m('almost', 'movie', 2, url: 'u2'),
+        _m('half', 'movie', 3, url: 'u3'),
+        _m('ep', 'series', 4, url: 'u4'),
+        _m('ep2', 'series', 5, url: 'u5'),
+      ],
+      {
+        'u1': {'positionMs': 2000, 'durationMs': 100000},
+        'u2': {'positionMs': 98000, 'durationMs': 100000},
+        'u3': {'positionMs': 50000, 'durationMs': 100000},
+        'u4': {'positionMs': 98000, 'durationMs': 100000},
+        'u5': {'positionMs': 1000, 'durationMs': 100000},
+      },
+    );
+    final byId = {for (final e in items) e.recent.mediaId: e};
+    expect(byId.containsKey('barely'), isFalse);
+    expect(byId.containsKey('almost'), isFalse);
+    expect(byId['half']!.percent, 50);
+    expect(byId['ep']!.completed, isTrue);
+    expect(byId['ep']!.progress, isNull);
+    // A show keeps its place even at the very start of an episode, no bar.
+    expect(byId['ep2']!.progress, isNull);
+    expect(byId['ep2']!.completed, isFalse);
+  });
 }

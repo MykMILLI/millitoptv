@@ -37,6 +37,10 @@ class MediaPlayerChrome extends StatefulWidget {
     this.onWatchParty,
     this.onMavae,
     this.sleepTimerActive = false,
+    this.sleepTimerRemaining,
+    this.nowPlayingLabel,
+    this.upNextLabel,
+    this.autoplayOn,
     this.onPipHome,
     this.onToggleFavorite,
     this.favoriteActive = false,
@@ -78,6 +82,15 @@ class MediaPlayerChrome extends StatefulWidget {
   /// Calls on Mavae over the player; hidden when null.
   final VoidCallback? onMavae;
   final bool sleepTimerActive;
+
+  /// Time left on the sleep timer, shown beside its button while it runs.
+  final Duration? sleepTimerRemaining;
+
+  /// What is playing and what plays after it, shown whenever the controls
+  /// are, whether or not autoplay is on.
+  final String? nowPlayingLabel;
+  final String? upNextLabel;
+  final bool? autoplayOn;
   final VoidCallback? onPipHome;
   final VoidCallback? onToggleFavorite;
   final bool favoriteActive;
@@ -316,10 +329,75 @@ class _MediaPlayerChromeState extends State<MediaPlayerChrome> {
           Text(_time(widget.duration)),
         ],
       );
+      final upNext = widget.upNextLabel?.trim() ?? '';
+      final nowPlaying = widget.nowPlayingLabel?.trim() ?? '';
       final bottom = Column(
         key: const ValueKey('player-bottom-bar'),
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (upNext.isNotEmpty || nowPlaying.isNotEmpty)
+            InkWell(
+              key: const ValueKey('player-up-next'),
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => _toggle(
+                hasEpisodes ? PlayerSidePanel.episodes : PlayerSidePanel.queue,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                child: Row(
+                  children: [
+                    const Icon(Icons.skip_next, size: 18, color: Colors.white),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            if (nowPlaying.isNotEmpty) ...[
+                              const TextSpan(
+                                text: 'Now: ',
+                                style: TextStyle(fontWeight: FontWeight.w800),
+                              ),
+                              TextSpan(text: nowPlaying),
+                            ],
+                            if (nowPlaying.isNotEmpty && upNext.isNotEmpty)
+                              const TextSpan(text: '    '),
+                            if (upNext.isNotEmpty) ...[
+                              const TextSpan(
+                                text: 'Up next: ',
+                                style: TextStyle(fontWeight: FontWeight.w800),
+                              ),
+                              TextSpan(text: upNext),
+                            ],
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                    if (widget.autoplayOn != null && upNext.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: Text(
+                          widget.autoplayOn!
+                              ? 'Autoplay on'
+                              : 'Autoplay off',
+                          style: TextStyle(
+                            color: widget.autoplayOn!
+                                ? const Color(0xFF3DDC84)
+                                : Colors.white60,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           scrubber,
           if (compact)
             Wrap(
@@ -407,6 +485,20 @@ class _MediaPlayerChromeState extends State<MediaPlayerChrome> {
                   ? Icons.timer_outlined
                   : Icons.nightlight_round_outlined,
               widget.onSleepTimer,
+              selected: widget.sleepTimerActive,
+            ),
+          if (widget.onSleepTimer != null &&
+              widget.sleepTimerActive &&
+              widget.sleepTimerRemaining != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Text(
+                _time(widget.sleepTimerRemaining!),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
           if (widget.onWatchParty != null ||
               WatchPartyService.instance.hasLocalPlayback ||

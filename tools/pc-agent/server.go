@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,20 @@ func NewServer(actions Actions, origins []string, port int) *Server {
 	return &Server{actions: actions, origins: set, port: port}
 }
 
+// originAllowed accepts the listed web addresses and any https address under
+// millitop.net (the web app, the dashboard and its siblings).
+func (s *Server) originAllowed(origin string) bool {
+	if s.origins[origin] {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "https" || u.Port() != "" || (u.Path != "" && u.Path != "/") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "millitop.net" || strings.HasSuffix(host, ".millitop.net")
+}
+
 func (s *Server) hostAllowed(host string) bool {
 	host = strings.ToLower(host)
 	return host == "127.0.0.1:"+itoa(s.port) || host == "localhost:"+itoa(s.port)
@@ -90,8 +105,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "origin required"})
 		return
 	}
-	if !s.origins[origin] {
-		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "origin not allowed"})
+	if !s.originAllowed(origin) {
+		// Nothing is done for this page, but it is told why, so the web app
+		// can say "add this address to origins.txt" instead of a vague
+		// "could not reach the agent".
+		bh := w.Header()
+		bh.Set("Access-Control-Allow-Origin", origin)
+		bh.Set("Vary", "Origin")
+		bh.Set("Access-Control-Allow-Private-Network", "true")
+		bh.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		bh.Set("Access-Control-Allow-Headers", "content-type, x-millitop-agent")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "origin not allowed", "origin": origin})
 		return
 	}
 	h := w.Header()
