@@ -30,7 +30,7 @@ Map<String, dynamic> _episode(int n) => {
 };
 
 void main() {
-  test('the plain parent query is used when it finds episodes', () async {
+  test("the show's own episodes route is used when it finds episodes", () async {
     final paths = <String>[];
     final api = _api((uri) async {
       return _json({
@@ -40,26 +40,25 @@ void main() {
     }, paths);
     final found = await api.episodes('u1', 'kp');
     expect(found, hasLength(2));
-    expect(paths, ['/Items']);
+    expect(paths, ['/Shows/kp/Episodes']);
   });
 
-  test('falls back to the Shows route when the parent query is empty', () async {
-    final paths = <String>[];
+  test('episodes of other shows are never returned', () async {
     final api = _api((uri) async {
-      if (uri.path == '/Shows/kp/Episodes') {
-        return _json({
-          'TotalRecordCount': 2,
-          'Items': [_episode(1), _episode(2)],
-        });
-      }
-      return _json({'TotalRecordCount': 0, 'Items': []});
-    }, paths);
+      return _json({
+        'TotalRecordCount': 3,
+        'Items': [
+          _episode(1),
+          {..._episode(2), 'SeriesId': 'other'},
+          {..._episode(3), 'SeriesId': 'another'},
+        ],
+      });
+    }, <String>[]);
     final found = await api.episodes('u1', 'kp');
-    expect(found.map((e) => e.itemId), ['ep1', 'ep2']);
-    expect(paths, contains('/Shows/kp/Episodes'));
+    expect(found.map((e) => e.itemId), ['ep1']);
   });
 
-  test('falls back to ancestors, then to seasons', () async {
+  test('falls back to seasons when the show route is empty', () async {
     final paths = <String>[];
     final api = _api((uri) async {
       if (uri.path == '/Shows/kp/Seasons') {
@@ -90,10 +89,17 @@ void main() {
     expect(await api.episodes('u1', 'kp'), isEmpty);
   });
 
-  test('an error on one route does not hide episodes found on another', () async {
+  test('an error on the show route does not hide episodes in seasons', () async {
     final api = _api((uri) async {
-      if (uri.path == '/Items') {
+      if (uri.path == '/Shows/kp/Episodes') {
         return const JellyfinHttpResponse(500, 'boom');
+      }
+      if (uri.path == '/Shows/kp/Seasons') {
+        return _json({
+          'Items': [
+            {'Id': 's1', 'Type': 'Season'},
+          ],
+        });
       }
       return _json({
         'TotalRecordCount': 1,
