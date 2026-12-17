@@ -11,7 +11,32 @@ class M3uEpisodeLabel {
   });
 }
 
+/// Providers often send "Key &amp; Peele" for some rows and "Key & Peele" for
+/// others. Decoding first keeps every episode of a show under one name.
+String decodeTitleEntities(String value) {
+  if (!value.contains('&')) return value;
+  return value
+      .replaceAll('&amp;', '&')
+      .replaceAll('&#38;', '&')
+      .replaceAll('&#039;', "'")
+      .replaceAll('&#39;', "'")
+      .replaceAll('&apos;', "'")
+      .replaceAll('&quot;', '"')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&amp;', '&');
+}
+
+/// A show's name reduced to what identifies it: "Key & Peele",
+/// "Key and Peele" and "Key &amp; Peele" are the same show.
+String showIdentity(String value) => decodeTitleEntities(value)
+    .toLowerCase()
+    .replaceAll(RegExp(r'\s*&\s*'), ' and ')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
 M3uEpisodeLabel? parseM3uEpisodeLabel(String value) {
+  value = decodeTitleEntities(value);
   final patterns = [
     RegExp(
       r'^(.*?)\bS(\d{1,3})[\s._-]*E(\d{1,4})\b(.*)$',

@@ -13,6 +13,9 @@ class M3uSeriesGrouping {
 
 M3uSeriesGrouping groupM3uSeries(String sourceId, List<LiveTvMediaItem> items) {
   final buckets = <String, List<(LiveTvMediaItem, M3uEpisodeLabel)>>{};
+  // The id comes from the first spelling seen, so shows that were never
+  // split keep the ids their favourites and history already use.
+  final idKeys = <String, String>{};
   final output = <LiveTvMediaItem>[];
   for (final item in items) {
     final label = item.series && item.seriesId == null
@@ -22,19 +25,27 @@ M3uSeriesGrouping groupM3uSeries(String sourceId, List<LiveTvMediaItem> items) {
       output.add(item);
       continue;
     }
-    final key = [
+    List<String> parts(String title) => [
       sourceId,
       item.group ?? '',
       AdultContent.isAdult(item).toString(),
-      label.showTitle.toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
-    ].join('\u0000');
+      title,
+    ];
+    final key = parts(showIdentity(label.showTitle)).join('\u0000');
+    idKeys.putIfAbsent(
+      key,
+      () => parts(
+        label.showTitle.toLowerCase().replaceAll(RegExp(r'\s+'), ' '),
+      ).join('\u0000'),
+    );
     buckets.putIfAbsent(key, () => []).add((item, label));
   }
   final details = <String, LiveTvSeriesDetails>{};
   final legacy = <String, String>{};
   for (final bucket in buckets.entries) {
     final rows = bucket.value;
-    final id = 'm3u-show:${sha256.convert(utf8.encode(bucket.key))}';
+    final id =
+        'm3u-show:${sha256.convert(utf8.encode(idKeys[bucket.key] ?? bucket.key))}';
     final first = rows.first.$1;
     final label = rows.first.$2;
     String? firstValue(String? Function(LiveTvMediaItem) read) {

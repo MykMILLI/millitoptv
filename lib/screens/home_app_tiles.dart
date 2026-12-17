@@ -637,6 +637,23 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     );
   }
 
+  /// Opens the show's own page (all seasons), not the episode to resume.
+  Future<void> _openSeriesPage(ContinueItem entry) async {
+    final item = entry.recent;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => LiveTvMediaScreen(
+          profileId: widget.profileId,
+          initialSourceId: item.sourceId,
+          initialMediaType: 'series',
+          initialMediaId: item.mediaId,
+          autoResume: true,
+        ),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
   /// Marks the movie or episode as played everywhere: here, on the server
   /// (Jellyfin) and on the other devices.
   Future<void> _markPlayed(ContinueItem entry) async {
@@ -1256,6 +1273,9 @@ class _HomeAppTilesState extends State<HomeAppTiles>
           completed: item.completed,
           onRemove: () => unawaited(_removeRecentMedia(item.recent)),
           onMarkPlayed: () => unawaited(_markPlayed(item)),
+          onGoToSeries: item.isSeries
+              ? () => unawaited(_openSeriesPage(item))
+              : null,
           subtitle: item.detail.isNotEmpty
               ? item.detail
               : 'Pick up where you left off',

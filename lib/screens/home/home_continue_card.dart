@@ -25,6 +25,7 @@ class HomeContinueCard extends StatefulWidget {
     this.imageHeight = 168,
     this.onRemove,
     this.onMarkPlayed,
+    this.onGoToSeries,
     this.percentLabel,
     this.completed = false,
     this.preview,
@@ -47,6 +48,9 @@ class HomeContinueCard extends StatefulWidget {
 
   /// Marks this item as played (hides it, or moves a show to its next episode).
   final VoidCallback? onMarkPlayed;
+
+  /// Opens the show's page (series only).
+  final VoidCallback? onGoToSeries;
 
   /// "42%": how much has been watched, shown on the card beside the bar.
   final String? percentLabel;
@@ -94,7 +98,10 @@ class _HomeContinueCardState extends State<HomeContinueCard> {
     super.dispose();
   }
 
-  bool get _hasMenu => widget.onRemove != null || widget.onMarkPlayed != null;
+  bool get _hasMenu =>
+      widget.onRemove != null ||
+      widget.onMarkPlayed != null ||
+      widget.onGoToSeries != null;
 
   /// Long-press, the Menu key, or the "⋮" button.
   Future<void> _openMenu(BuildContext context) async {
@@ -110,9 +117,17 @@ class _HomeContinueCardState extends State<HomeContinueCard> {
               title: const Text('Mark as played'),
               onTap: () => Navigator.of(dialogContext).pop('played'),
             ),
-          if (widget.onRemove != null)
+          if (widget.onGoToSeries != null)
             ListTile(
               autofocus: widget.onMarkPlayed == null,
+              leading: const Icon(Icons.tv_outlined),
+              title: const Text('Go to series'),
+              onTap: () => Navigator.of(dialogContext).pop('series'),
+            ),
+          if (widget.onRemove != null)
+            ListTile(
+              autofocus:
+                  widget.onMarkPlayed == null && widget.onGoToSeries == null,
               leading: const Icon(Icons.remove_circle_outline),
               title: const Text('Remove from Continue watching'),
               onTap: () => Navigator.of(dialogContext).pop('remove'),
@@ -126,6 +141,7 @@ class _HomeContinueCardState extends State<HomeContinueCard> {
       ),
     );
     if (choice == 'played') widget.onMarkPlayed?.call();
+    if (choice == 'series') widget.onGoToSeries?.call();
     if (choice == 'remove') widget.onRemove?.call();
   }
 
