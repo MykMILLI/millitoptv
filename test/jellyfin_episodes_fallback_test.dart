@@ -43,16 +43,26 @@ void main() {
     expect(paths, ['/Shows/kp/Episodes']);
   });
 
-  test('episodes of other shows are never returned', () async {
+  test('the season fallback never returns another show\'s episodes', () async {
     final api = _api((uri) async {
-      return _json({
-        'TotalRecordCount': 3,
-        'Items': [
-          _episode(1),
-          {..._episode(2), 'SeriesId': 'other'},
-          {..._episode(3), 'SeriesId': 'another'},
-        ],
-      });
+      if (uri.path == '/Shows/kp/Seasons') {
+        return _json({
+          'Items': [
+            {'Id': 's1', 'Type': 'Season'},
+          ],
+        });
+      }
+      if (uri.path == '/Items') {
+        return _json({
+          'TotalRecordCount': 3,
+          'Items': [
+            _episode(1),
+            {..._episode(2), 'SeriesId': 'other'},
+            {..._episode(3), 'SeriesId': 'another'},
+          ],
+        });
+      }
+      return _json({'TotalRecordCount': 0, 'Items': []});
     }, <String>[]);
     final found = await api.episodes('u1', 'kp');
     expect(found.map((e) => e.itemId), ['ep1']);

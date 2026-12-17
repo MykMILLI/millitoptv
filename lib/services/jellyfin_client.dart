@@ -889,21 +889,23 @@ class JellyfinApi {
   }) async {
     const fields =
         'ParentIndexNumber,IndexNumber,SeriesName,SeriesId,RunTimeTicks,OfficialRating';
-    // Jellyfin's own "episodes of this show" call, with a season-by-season
-    // fallback. Anything that belongs to another show is dropped, so a query
-    // Jellyfin ignores can never fill a show with the library's episodes.
+    // A blank id would reach Jellyfin as "no filter" and return every
+    // episode in the library.
+    if (seriesId.trim().isEmpty) return const [];
+    // Jellyfin's own "episodes of this show" call, which is scoped to the
+    // show by the server, with a season-by-season fallback. Ids are compared
+    // without dashes or case, since Jellyfin writes them both ways.
+    String plain(String? id) => (id ?? '').replaceAll('-', '').toLowerCase();
     List<JellyfinEntry> ownEpisodes(List<JellyfinEntry> found) => found
-        .where((e) => e.seriesId == null || e.seriesId == seriesId)
+        .where((e) => e.seriesId == null || plain(e.seriesId) == plain(seriesId))
         .toList();
     Object? lastError;
     try {
-      final found = ownEpisodes(
-        await _episodePages(
-          '/Shows/$seriesId/Episodes',
-          {'userId': userId},
-          fields,
-          pageSize,
-        ),
+      final found = await _episodePages(
+        '/Shows/$seriesId/Episodes',
+        {'userId': userId},
+        fields,
+        pageSize,
       );
       if (found.isNotEmpty) return found;
     } catch (error) {

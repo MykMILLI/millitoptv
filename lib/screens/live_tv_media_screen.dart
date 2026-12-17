@@ -733,7 +733,8 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     if (account == null || api == null) {
       return null;
     }
-    final seriesId = item.seriesId ?? item.id.replaceFirst('jf:', '');
+    final ownId = item.seriesId?.trim() ?? '';
+    final seriesId = ownId.isNotEmpty ? ownId : item.id.replaceFirst('jf:', '');
     final entries = await api.episodes(account.userId, seriesId);
     _rememberJellyfin(entries);
     return LiveTvSeriesDetails(
@@ -5012,8 +5013,12 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     if (episodes.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No episodes were returned for this series.'),
+          SnackBar(
+            content: Text(
+              isJellyfinSourceId(origin.sourceId)
+                  ? 'No episodes were returned for this series (Jellyfin id ${item.seriesId ?? item.id}).'
+                  : 'No episodes were returned for this series.',
+            ),
           ),
         );
       }
