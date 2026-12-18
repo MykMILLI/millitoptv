@@ -15,6 +15,7 @@ import {registerProfileSyncRoutes} from './profile-sync-routes.mjs';
 import {TmdbDiscovery,registerTmdbDiscoveryRoutes} from './tmdb-discovery.mjs';
 import {registerCommunityRoutes} from './community-routes.mjs';
 import { registerBillingRoutes, billingRateKey } from './billing-routes.mjs';
+import { registerAppDownloadRoutes } from './app-download-routes.mjs';
 import { registerHouseholdControlRoutes } from './household-controls.mjs';
 import { registerWebAppRoutes } from './web-app-routes.mjs';
 import { registerUpdateRoutes } from './update-routes.mjs';
@@ -677,6 +678,7 @@ app.use(
 registerWatchPartyRoutes(app, pool, { publicOrigin: process.env.PUBLIC_ORIGIN ?? 'https://tvadmin.millitop.net' });
 
 registerMoodistBridgeRoute(app);
+registerAppDownloadRoutes(app);
 app.use('/downloads', express.static('/releases', {index:false, dotfiles:'deny', redirect:false, maxAge:'1y', immutable:true}));
 
 app.use('/api', (req, res) => {

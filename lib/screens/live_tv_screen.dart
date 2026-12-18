@@ -98,6 +98,10 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
   final secondaryTimerSessionKey = 'native-live-tv-secondary';
   final search = TextEditingController();
   final FocusNode searchFocusNode = FocusNode();
+
+  /// The search text whose result panel was closed. The channel list stays
+  /// filtered by it; typing something new brings the panel back.
+  String dismissedSearch = '';
   final FocusNode screenFocusNode = FocusNode();
   final FocusNode fullScreenFocusNode = FocusNode();
   final ScrollController channelScrollController = ScrollController();
@@ -511,7 +515,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
         .where((item) => item != 'All' && item.toLowerCase().contains(query))
         .take(6)
         .toList();
-    final channelHits = visibleChannels.take(5).toList();
+    final channelHits = visibleChannels.take(60).toList();
     final programmeChannels = <LiveTvChannel>[];
     final programmes = <LiveTvSearchHit>[];
     String clock(DateTime value) =>
@@ -4519,6 +4523,7 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                                     : IconButton(
                                                         tooltip: 'Clear search',
                                                         onPressed: () {
+                                                          dismissedSearch = '';
                                                           search.clear();
                                                           _recomputeChannelViews();
                                                         },
@@ -4539,13 +4544,53 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                           ),
                                         ],
                                       ),
-                                      if (search.text.trim().isNotEmpty)
+                                      if (search.text.trim().isNotEmpty &&
+                                          dismissedSearch != search.text.trim())
                                         ConstrainedBox(
                                           constraints: BoxConstraints(
-                                            maxHeight: viewport.height * .45,
+                                            maxHeight: viewport.height * .38,
                                           ),
-                                          child: SingleChildScrollView(
-                                            child: _buildSearchResults(),
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Text(
+                                                      '${visibleChannels.length} channels match',
+                                                      style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  TextButton(
+                                                    onPressed: () => _setState(
+                                                      () => dismissedSearch =
+                                                          search.text.trim(),
+                                                    ),
+                                                    child: const Text(
+                                                      'Show in channel list',
+                                                    ),
+                                                  ),
+                                                  IconButton(
+                                                    tooltip: 'Close results',
+                                                    onPressed: () => _setState(
+                                                      () => dismissedSearch =
+                                                          search.text.trim(),
+                                                    ),
+                                                    icon: const Icon(
+                                                      Icons.close,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              Flexible(
+                                                child: SingleChildScrollView(
+                                                  child: _buildSearchResults(),
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                     ],
@@ -4574,9 +4619,11 @@ class _LiveTvScreenState extends State<LiveTvScreen> {
                                                 title: const Text(
                                                   'Prefer US-focused browsing',
                                                 ),
-                                                subtitle: const Text(
-                                                  'Keeps US cross-source view one tap away; all channels remain available.',
-                                                ),
+                                                subtitle: viewport.height < 820
+                                                    ? null
+                                                    : const Text(
+                                                        'Keeps US cross-source view one tap away; all channels remain available.',
+                                                      ),
                                                 value: preferUsChannelView,
                                                 onChanged: (value) {
                                                   _setState(

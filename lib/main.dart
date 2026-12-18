@@ -79,6 +79,7 @@ import 'services/app_log.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 // ignore_for_file: deprecated_member_use
 
@@ -670,6 +671,37 @@ class _LauncherState extends State<Launcher>
         unawaited(PipPlaybackController.instance.close());
       }
     });
+  }
+
+  /// Web app: choose the installer to download. The addresses always point at
+  /// the newest published build.
+  Future<void> _openDownloadApp() async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Download the MILLITOP TV app'),
+        children: [
+          ListTile(
+            autofocus: true,
+            leading: const Icon(Icons.desktop_windows_outlined),
+            title: const Text('Windows'),
+            subtitle: const Text('Installer for Windows 10 and 11'),
+            onTap: () => Navigator.of(dialogContext).pop('windows'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.android),
+            title: const Text('Android phone, tablet or TV'),
+            subtitle: const Text('APK (allow installs from your browser)'),
+            onTap: () => Navigator.of(dialogContext).pop('android'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null) return;
+    await launchUrl(
+      Uri.base.resolve('/api/app-download/$choice'),
+      webOnlyWindowName: '_blank',
+    );
   }
 
   final liveTvControl = LiveTvControlService();
@@ -2002,6 +2034,13 @@ class _LauncherState extends State<Launcher>
                 // an email; the browser version opens it in place.
                 onPressed: () => unawaited(openHomeHub()),
               ),
+            if (kIsWeb)
+              SidebarEntry(
+                key: const ValueKey('sidebar-get-app'),
+                label: 'Download the app',
+                icon: Icons.download_rounded,
+                onPressed: () => unawaited(_openDownloadApp()),
+              ),
             SidebarEntry(
               key: const ValueKey('sidebar-help'),
               label: 'Get help',
@@ -2144,7 +2183,7 @@ class _LauncherState extends State<Launcher>
               ]),
               MobileMenuSection(
                 'Help',
-                pick(['sidebar-help', 'sidebar-home-hub']),
+                pick(['sidebar-get-app', 'sidebar-help', 'sidebar-home-hub']),
               ),
             ],
             body: pageBody,
