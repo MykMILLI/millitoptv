@@ -10902,10 +10902,17 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       _completedHandledFor = null;
       return;
     }
-    if (!autoplayNext ||
-        _hasMixedSession ||
-        _episodeTransitionInProgress ||
-        at.inMilliseconds < total - 1500) {
+    if (_episodeTransitionInProgress || at.inMilliseconds < total - 1500) {
+      return;
+    }
+    // A playlist moves on by itself (the session's own autoplay switch is
+    // checked when the item finishes). Without this the browser, whose
+    // "completed" signal is unreliable, stopped after the first item.
+    if (_hasMixedSession) {
+      unawaited(_handlePlaybackCompleted());
+      return;
+    }
+    if (!autoplayNext) {
       return;
     }
     final hasNext =
