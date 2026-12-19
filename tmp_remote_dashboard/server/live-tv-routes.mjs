@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { normalizeProviderHost } from './provider-host-config.mjs';
 import { probeProviderHost } from './provider-host-probe.mjs';
 import { mergeProfileState } from './profile-state-merge.mjs';
+import { parseKidsState, newerKids } from './kids-state.mjs';
 import {
   nextProfileId, findLiveByName, consolidateProfiles, resolveProfile, mergeConfigPayloads
 } from './profile-identity.mjs';
@@ -558,6 +559,21 @@ async function loadProfileConfig(connection, householdId, profileId, deviceId) {
     [householdId, stateProfileId, keys]
   );
   return { ids, writeId: canonical, config: mergeConfigPayloads(rows.rows) };
+}
+
+const householdKidsKey = 'live_tv_kids:household';
+
+async function readHouseholdKids(connection, householdId) {
+  const result = await connection.query(
+    `SELECT payload
+     FROM millitop_tv.profile_sync_entities
+     WHERE household_id = $1 AND profile_id = $2 AND kind = 'preference'
+       AND entity_key = $3 AND NOT deleted
+     ORDER BY updated_at DESC
+     LIMIT 1`,
+    [householdId, stateProfileId, householdKidsKey]
+  );
+  return result.rows[0]?.payload ?? null;
 }
 
 async function saveHouseholdProfiles(connection, device, profiles) {
@@ -1515,7 +1531,8 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
         payload: {
           profileId: writeId,
           sources,
-          tmdbApiKey,
+          // A device that has no key must not erase the one already saved.
+          tmdbApiKey: tmdbApiKey || existing.tmdbApiKey || '',
           profileState,
           updatedAtUtc: new Date().toISOString(),
           updatedBy: 'device'
@@ -1629,8 +1646,24 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
         await saveHouseholdProfiles(connection, device, current);
       }
       if (action === 'get') {
+        const kids = await readHouseholdKids(connection, device.household_id);
         await connection.query('COMMIT');
-        return res.json({ profiles: current });
+        return res.json({ profiles: current, kids });
+      }
+      if (action === 'setkids') {
+        const incoming = parseKidsState(req.body?.kids);
+        const stored = await readHouseholdKids(connection, device.household_id);
+        const kids = newerKids(stored, incoming);
+        if (kids !== stored) {
+          await upsertPreferenceEntity(connection, {
+            householdId: device.household_id,
+            entityKey: householdKidsKey,
+            payload: kids,
+            updatedByDevice: device.id
+          });
+        }
+        await connection.query('COMMIT');
+        return res.json({ saved: true, kids });
       }
       if (action === 'create') {
         const name = String(req.body?.name ?? '').trim();
@@ -1731,6 +1764,7 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
       if (connection) await connection.query('ROLLBACK').catch(() => {});
       if (
         error?.message?.includes('Profile ID') ||
+        error?.message?.includes('Kids ') ||
         error?.message?.includes('Profile name') ||
         error?.message?.includes('Profile picture')
       ) {

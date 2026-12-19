@@ -342,3 +342,17 @@ on every device and every login of the household.
 - Watch: music `playEvents` (cap 50000) and `sessionHistory` grow without bound and will make profile 4 big again. A reverse
   proxy (Nginx Proxy Manager) may also have its own 1 MB `client_max_body_size`; if uploads still fail with no HTTP status,
   set `client_max_body_size 16m;` in the proxy host's Advanced tab for tvadmin.millitop.net.
+
+### 2026-12-19 14:15: Kids profile is now a HOUSEHOLD setting (was per-browser)
+- Owner saw Avery & Harley as a Kids profile on one login and as a normal profile on another: `KidsStore` kept the Kids profile id,
+  parent settings, source profile and turn in local SharedPreferences only.
+- Server: new entity `live_tv_kids:household` (profile id, source profile id, config, turn, `updatedAtUtc`); `kids-state.mjs`
+  (+ test) validates it, newest wins. `/api/device/household/profiles` `get` now also returns `kids`; new action `setkids`.
+- App: every `KidsStore` write stamps `kids.updatedAt.v1` and uploads (`KidsSync.push`); `ProfileGate._pullHouseholdProfiles`
+  calls `KidsSync.apply` (server newer -> replace local; local newer or server empty -> upload). The load-time "Kids profile
+  not in local list" check no longer writes (it used to be able to erase the household's Kids profile on an unsynced device).
+  A Kids profile created before this change uploads the first time that device syncs; the mykal.mills browser holds the original.
+- Server now keeps a profile's saved TMDB key when an upload arrives with an empty key (an empty key used to wipe it).
+- Kids POSTERS still missing: `KidsTitle.poster` = provider poster, else TMDB lookup (`kids_metadata.dart`). Title-only cards mean
+  both are empty, i.e. the Kids profile has no TMDB key or lookups fail. Check `tmdbApiKey` in `live_tv_config:<kids id>:household`
+  and the donor profiles. Not fixed yet.

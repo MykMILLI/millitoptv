@@ -117,6 +117,18 @@ class LiveTvControlService {
     }, expectedConnection: expectedConnection);
   }
 
+  /// Saves the household's Kids setup so every device and login shows the
+  /// same Kids profile. The server keeps the newest version.
+  Future<void> pushHouseholdKids({
+    required String expectedConnection,
+    required Map<String, dynamic> kids,
+  }) async {
+    await connection.postDevice('/api/device/household/profiles', {
+      'action': 'setkids',
+      'kids': kids,
+    }, expectedConnection: expectedConnection);
+  }
+
   /// Asks the household server for a profile number. The server hands out
   /// each number once per household, so a person has the same number on every
   /// device and login. If the household already has a profile with this name,

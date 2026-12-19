@@ -130,3 +130,34 @@ test('Rachel and Mykal stay separate', async () => {
   const got = await call('/api/device/live-tv/config', { action: 'get', profileId: 4 });
   assert.deepEqual(got.body.profileState?.recentMedia ?? [], []);
 });
+
+test('the Kids setup is shared by every device in the household', async () => {
+  const rows = new Map(); profiles(rows);
+  const call = setup(rows);
+  assert.equal((await call('/api/device/household/profiles', { action: 'get' })).body.kids, null);
+  const saved = await call('/api/device/household/profiles', {
+    action: 'setkids',
+    kids: { profileId: 7, sourceProfileId: 4, config: { title: 'Avery & Harley' }, updatedAtUtc: '2026-12-19T12:00:00Z' },
+  });
+  assert.equal(saved.body.kids.profileId, 7);
+  const seen = await call('/api/device/household/profiles', { action: 'get' });
+  assert.equal(seen.body.kids.profileId, 7);
+  assert.equal(seen.body.kids.config.title, 'Avery & Harley');
+});
+
+test('an older Kids update does not undo a newer one', async () => {
+  const rows = new Map(); profiles(rows);
+  const call = setup(rows);
+  await call('/api/device/household/profiles', { action: 'setkids', kids: { profileId: 7, updatedAtUtc: '2026-12-19T12:00:00Z' } });
+  const stale = await call('/api/device/household/profiles', { action: 'setkids', kids: { profileId: null, updatedAtUtc: '2026-12-19T09:00:00Z' } });
+  assert.equal(stale.body.kids.profileId, 7);
+});
+
+test('an upload without a TMDB key keeps the saved key', async () => {
+  const rows = new Map(); profiles(rows);
+  const call = setup(rows);
+  await call('/api/device/live-tv/config', { action: 'set', profileId: 4, sources: [], tmdbApiKey: 'abc123', profileState: {} });
+  await call('/api/device/live-tv/config', { action: 'set', profileId: 4, sources: [], tmdbApiKey: '', profileState: {} });
+  const got = await call('/api/device/live-tv/config', { action: 'get', profileId: 4 });
+  assert.equal(got.body.tmdbApiKey, 'abc123');
+});

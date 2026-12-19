@@ -94,8 +94,9 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
       final values = await HouseholdStore.instance.profiles();
       var kidsId = await _kidsStore.kidsProfileId();
       if (kidsId != null && !values.any((p) => p.id == kidsId)) {
-        // The Kids profile was removed elsewhere.
-        await _kidsStore.setKidsProfileId(null);
+        // Not in this device's list (yet): hide it here, but never write that
+        // back, or a device that has not synced would erase the household's
+        // Kids profile. Removing it is done by the Remove button.
         kidsId = null;
       }
       final kidsConfig = await _kidsStore.config();
@@ -241,6 +242,15 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
             );
           }
         }
+      }
+      // The Kids profile is the household's, not this device's.
+      if (await KidsSync.apply(_kidsStore, payload['kids']) && mounted) {
+        final kidsId = await _kidsStore.kidsProfileId();
+        final kidsConfig = await _kidsStore.config();
+        setState(() {
+          _kidsId = kidsId;
+          _kidsConfig = kidsConfig;
+        });
       }
       if (mounted) {
         setState(() => syncError = null);
