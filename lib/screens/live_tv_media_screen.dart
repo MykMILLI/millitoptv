@@ -12981,10 +12981,17 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     }
   }
 
-  Future<void> _useOnlineSubtitle(
+  /// Subtitle files already fetched in this window, so previewing one and
+  /// then using it downloads it once (providers limit downloads per day).
+  final Map<String, String> _onlineSubtitleCache = {};
+
+  Future<String> _onlineSubtitleText(
     OnlineSubtitle item,
     Map<String, dynamic> prefs,
   ) async {
+    final key = '${item.provider}|${item.id}';
+    final cached = _onlineSubtitleCache[key];
+    if (cached != null) return cached;
     final text = await OnlineSubtitles().download(
       item,
       keys: OnlineSubtitles.keysFrom(prefs),
@@ -12994,6 +13001,115 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
       ),
       language: preferredSubtitleLanguage,
     );
+    _onlineSubtitleCache[key] = text;
+    return text;
+  }
+
+  /// Shows the first lines of a subtitle (and how long it runs) so it can be
+  /// judged before it is loaded. True when the viewer chose to use it.
+  Future<bool> _previewOnlineSubtitle(
+    OnlineSubtitle item,
+    Map<String, dynamic> prefs,
+  ) async {
+    final text = await _onlineSubtitleText(item, prefs);
+    final cues = parseSubtitleCues(text);
+    if (!mounted) return false;
+    String clock(Duration value) {
+      final total = value.inSeconds;
+      final h = total ~/ 3600;
+      final m = (total % 3600) ~/ 60;
+      final s = total % 60;
+      final mm = m.toString().padLeft(h > 0 ? 2 : 1, '0');
+      final ss = s.toString().padLeft(2, '0');
+      return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
+    }
+
+    final last = cues.isEmpty ? Duration.zero : cues.last.end;
+    final mismatch =
+        cues.isNotEmpty &&
+        duration > Duration.zero &&
+        (duration - last).abs() > const Duration(minutes: 8);
+    final use = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Preview · ${item.release.isNotEmpty ? item.release : item.title}',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        content: SizedBox(
+          width: 560,
+          child: cues.isEmpty
+              ? const Text('This file had no readable subtitle lines.')
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${cues.length} lines · first at ${clock(cues.first.start)}'
+                      ' · last ends ${clock(last)}'
+                      '${duration > Duration.zero ? ' (video is ${clock(duration)})' : ''}',
+                    ),
+                    if (mismatch)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 6),
+                        child: Text(
+                          'The length is quite different from this video, so '
+                          'it may be for another cut. Use the timing control '
+                          'if it drifts.',
+                          style: TextStyle(color: Color(0xFFFFB454)),
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: [
+                          for (final cue in cues.take(14))
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                    width: 58,
+                                    child: Text(
+                                      clock(cue.start),
+                                      style: const TextStyle(
+                                        color: Colors.white54,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(child: Text(cue.text)),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Back'),
+          ),
+          FilledButton(
+            onPressed: cues.isEmpty ? null : () => Navigator.pop(ctx, true),
+            child: const Text('Use these subtitles'),
+          ),
+        ],
+      ),
+    );
+    return use == true;
+  }
+
+  Future<void> _useOnlineSubtitle(
+    OnlineSubtitle item,
+    Map<String, dynamic> prefs,
+  ) async {
+    final text = await _onlineSubtitleText(item, prefs);
     await _applySubtitleText(
       text,
       '${item.release.isNotEmpty ? item.release : item.title} · ${item.providerLabel}',
@@ -13167,6 +13283,9 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                           style: TextStyle(color: _LiveTvMediaPaint.warning),
                         ),
                       ),
+                    // The dashboard holds the provider keys for everyone; this
+                    // only appears if it has none set up.
+                    if (showKeys)
                     ExpansionTile(
                       key: ValueKey(showKeys),
                       initiallyExpanded: showKeys,
@@ -13217,28 +13336,70 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
                           '${item.hearingImpaired ? ' · SDH' : ''}'
                           '${item.downloads > 0 ? ' · ${item.downloads} downloads' : ''}',
                         ),
-                        trailing: FilledButton(
-                          onPressed: busy
-                              ? null
-                              : () async {
-                                  busy = true;
-                                  localError = '';
-                                  setLocalState(() {});
-                                  try {
-                                    await _useOnlineSubtitle(item, typedKeys());
-                                    if (dialogContext.mounted) {
-                                      Navigator.pop(dialogContext);
-                                    }
-                                  } catch (error) {
-                                    localError = '$error'.replaceFirst(
-                                      'Bad state: ',
-                                      '',
-                                    );
-                                    busy = false;
-                                    setLocalState(() {});
-                                  }
-                                },
-                          child: const Text('Use'),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () async {
+                                      busy = true;
+                                      localError = '';
+                                      setLocalState(() {});
+                                      try {
+                                        final use = await _previewOnlineSubtitle(
+                                          item,
+                                          typedKeys(),
+                                        );
+                                        if (use) {
+                                          await _useOnlineSubtitle(
+                                            item,
+                                            typedKeys(),
+                                          );
+                                          if (dialogContext.mounted) {
+                                            Navigator.pop(dialogContext);
+                                          }
+                                          return;
+                                        }
+                                      } catch (error) {
+                                        localError = '$error'.replaceFirst(
+                                          'Bad state: ',
+                                          '',
+                                        );
+                                      }
+                                      busy = false;
+                                      setLocalState(() {});
+                                    },
+                              child: const Text('Preview'),
+                            ),
+                            const SizedBox(width: 6),
+                            FilledButton(
+                              onPressed: busy
+                                  ? null
+                                  : () async {
+                                      busy = true;
+                                      localError = '';
+                                      setLocalState(() {});
+                                      try {
+                                        await _useOnlineSubtitle(
+                                          item,
+                                          typedKeys(),
+                                        );
+                                        if (dialogContext.mounted) {
+                                          Navigator.pop(dialogContext);
+                                        }
+                                      } catch (error) {
+                                        localError = '$error'.replaceFirst(
+                                          'Bad state: ',
+                                          '',
+                                        );
+                                        busy = false;
+                                        setLocalState(() {});
+                                      }
+                                    },
+                              child: const Text('Use'),
+                            ),
+                          ],
                         ),
                       ),
                   ],

@@ -62,10 +62,10 @@ async function start({ fetchImpl, env = {}, authed = true, library = null, hashP
   return { post, close: () => server.close() };
 }
 
-test('keys come from the request first, then the server environment', () => {
-  const keys = resolveKeys({ keys: { subdlApiKey: ' mine ' } }, { SUBDL_API_KEY: 'env', OPENSUBTITLES_API_KEY: 'os' });
-  assert.equal(keys.subdlApiKey, 'mine');
-  assert.equal(keys.openSubtitlesApiKey, 'os');
+test('server keys win; a viewer key is only a fallback', () => {
+  const keys = resolveKeys({ keys: { subdlApiKey: ' mine ', openSubtitlesApiKey: 'x' } }, { SUBDL_API_KEY: 'env' });
+  assert.equal(keys.subdlApiKey, 'env');
+  assert.equal(keys.openSubtitlesApiKey, 'x');
 });
 
 test('zip reader returns the subtitle inside, stored or deflated', () => {

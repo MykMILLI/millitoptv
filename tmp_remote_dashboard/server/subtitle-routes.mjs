@@ -7,7 +7,8 @@
 //
 // API keys come from the request (the viewer's own keys, saved in their
 // profile) or from the server environment (OPENSUBTITLES_API_KEY,
-// OPENSUBTITLES_USERNAME, OPENSUBTITLES_PASSWORD, SUBDL_API_KEY).
+// OPENSUBTITLES_USERNAME, OPENSUBTITLES_PASSWORD, SUBDL_API_KEY). The
+// server's own keys win, so viewers never have to set anything up.
 import { inflateRawSync } from 'node:zlib';
 import { libraryKeys, pickBest } from './subtitle-library.mjs';
 import { ImportError } from './jellyfin-subtitle-import.mjs';
@@ -17,7 +18,10 @@ const MAX_SUBTITLE_BYTES = 5 * 1024 * 1024;
 const SUBTITLE_EXTENSIONS = ['.srt', '.vtt', '.ass', '.ssa'];
 
 export class SubtitleError extends Error {
-  constructor(message, status = 502) {
+  // 424 (a provider we depend on failed), not 502: a 502 can be swapped for a
+  // generic gateway page by the proxy in front, which hid the real reason
+  // ("OpenSubtitles needs your login", "Download failed (HTTP 403)"...).
+  constructor(message, status = 424) {
     super(message);
     this.status = status;
   }
@@ -30,10 +34,10 @@ function clean(value, max = 200) {
 export function resolveKeys(body, env = process.env) {
   const given = body?.keys && typeof body.keys === 'object' ? body.keys : {};
   return {
-    openSubtitlesApiKey: clean(given.openSubtitlesApiKey) || clean(env.OPENSUBTITLES_API_KEY),
-    openSubtitlesUsername: clean(given.openSubtitlesUsername) || clean(env.OPENSUBTITLES_USERNAME),
-    openSubtitlesPassword: clean(given.openSubtitlesPassword, 400) || clean(env.OPENSUBTITLES_PASSWORD, 400),
-    subdlApiKey: clean(given.subdlApiKey) || clean(env.SUBDL_API_KEY)
+    openSubtitlesApiKey: clean(env.OPENSUBTITLES_API_KEY) || clean(given.openSubtitlesApiKey),
+    openSubtitlesUsername: clean(env.OPENSUBTITLES_USERNAME) || clean(given.openSubtitlesUsername),
+    openSubtitlesPassword: clean(env.OPENSUBTITLES_PASSWORD, 400) || clean(given.openSubtitlesPassword, 400),
+    subdlApiKey: clean(env.SUBDL_API_KEY) || clean(given.subdlApiKey)
   };
 }
 
@@ -186,9 +190,11 @@ export async function downloadOpenSubtitles(fetchImpl, keys, id) {
       body: JSON.stringify({ username: keys.openSubtitlesUsername, password: keys.openSubtitlesPassword }),
       signal: AbortSignal.timeout(15000)
     });
-    if (!login.ok) throw new SubtitleError(`OpenSubtitles login failed (HTTP ${login.status}).`);
-    const token = (await login.json())?.token;
-    if (token) headers.authorization = `Bearer ${token}`;
+    // A failed login is not fatal: the download may still work anonymously.
+    if (login.ok) {
+      const token = (await login.json().catch(() => null))?.token;
+      if (token) headers.authorization = `Bearer ${token}`;
+    }
   }
   const link = await fetchImpl('https://api.opensubtitles.com/api/v1/download', {
     method: 'POST',
