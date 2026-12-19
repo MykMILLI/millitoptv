@@ -8,6 +8,7 @@
 // callers; each call here is one piece. JSON replies use Ollama's structured
 // output and are checked against the schema; a bad reply is retried once.
 import { KEEP_ALIVE, NUM_CTX } from './ai-provider.mjs';
+import { modelFetch } from './cloud-model.mjs';
 import { modelCall } from './model-priority.mjs';
 
 export class ModelError extends Error {
@@ -44,7 +45,7 @@ export function checkSchema(value, schema, path = 'reply') {
 const clean = text => String(text ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 
 export function createStudyModel({
-  fetchImpl = fetch,
+  fetchImpl = modelFetch,
   baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
   model = process.env.MAVAE_STUDY_MODEL || process.env.MILLITOP_AI_MODEL || 'qwen3:8b',
   timeoutMs = 180000

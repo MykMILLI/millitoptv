@@ -1,6 +1,7 @@
 import { MAVAE_PERSONA } from './mavae-persona.mjs';
 import { streetSection } from './mavae-street.mjs';
 import { skillsFor } from './mavae-expertise.mjs';
+import { modelFetch } from './cloud-model.mjs';
 
 // Ollama's context window, in tokens, and how long the model stays loaded. Every call uses the
 // SAME window: Ollama reloads the whole model (~8 s on the AI server) whenever num_ctx changes,
@@ -133,7 +134,7 @@ function withSkills(instructions, messages) {
 }
 
 export async function askOllama(messages, {
-  fetchImpl = fetch,
+  fetchImpl = modelFetch,
   baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
   model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b'
 } = {}) {

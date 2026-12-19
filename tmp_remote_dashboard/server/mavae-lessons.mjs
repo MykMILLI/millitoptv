@@ -17,6 +17,7 @@
 // and she refuses to remember passwords, PINs or card numbers.
 
 import { KEEP_ALIVE, NUM_CTX } from './ai-provider.mjs';
+import { modelFetch } from './cloud-model.mjs';
 import { createHash } from 'node:crypto';
 
 const LESSON_MAX = 500;
@@ -354,7 +355,7 @@ export async function extractLesson({ message, history = [], name = '', ask }) {
   }
 }
 
-export function ollamaAsk({ fetchImpl = fetch, baseUrl = process.env.MILLITOP_AI_OLLAMA_URL, model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b' } = {}) {
+export function ollamaAsk({ fetchImpl = modelFetch, baseUrl = process.env.MILLITOP_AI_OLLAMA_URL, model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b' } = {}) {
   if (!baseUrl) return null;
   return async (system, user) => {
     const response = await fetchImpl(new URL('/api/chat', new URL(baseUrl)).href, {

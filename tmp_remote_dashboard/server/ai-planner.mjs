@@ -1,4 +1,5 @@
 import { KEEP_ALIVE, NUM_CTX } from './ai-provider.mjs';
+import { modelFetch } from './cloud-model.mjs';
 const soundIds = ['heavy-rain', 'thunder', 'white-noise', 'pink-noise'];
 const string = maxLength => ({type: 'string', minLength: 1, maxLength});
 const object = properties => ({type: 'object', properties,
@@ -91,7 +92,7 @@ acknowledge how the person seems to feel when it shows, use their name only now 
 short sentences that sound good read aloud (no markdown or emoji). For chat, really talk with them; never sound robotic.`;
 
 export async function askMavaePlan(messages, {
-  fetchImpl = fetch,
+  fetchImpl = modelFetch,
   baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
   model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b'
 } = {}) {

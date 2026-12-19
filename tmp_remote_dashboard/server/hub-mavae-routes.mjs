@@ -14,6 +14,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { MAVAE_PERSONA } from './mavae-persona.mjs';
 import { slangGloss, streetSection } from './mavae-street.mjs';
 import { KEEP_ALIVE, NUM_CTX } from './ai-provider.mjs';
+import { modelFetch } from './cloud-model.mjs';
 import { looksLikeTeaching } from './mavae-lessons.mjs';
 import { DRIVE_TOOLS, isDriveTool } from './mavae-drive.mjs';
 import { MAVAE_EXPERTISE, isWorkTalk, skillsFor } from './mavae-expertise.mjs';
@@ -281,7 +282,7 @@ export function shouldThink(message, history = []) {
 const THINK_ROOM = 1400;
 
 async function askModel(message, history, member, home, lessons = '', {
-  fetchImpl = fetch,
+  fetchImpl = modelFetch,
   baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
   model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b',
   surface = 'voice',
@@ -423,7 +424,7 @@ export function streamable(full) {
  * Yields { type: 'delta', text } while writing, then { type: 'done', reply }.
  */
 export async function* streamModel(message, history, member, home, lessons = '', {
-  fetchImpl = fetch,
+  fetchImpl = modelFetch,
   baseUrl = process.env.MILLITOP_AI_OLLAMA_URL,
   model = process.env.MILLITOP_AI_MODEL || 'qwen3:8b',
   surface = 'voice',

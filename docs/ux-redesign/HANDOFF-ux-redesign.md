@@ -230,3 +230,28 @@ owner's versions of `continue_watching.dart`, `home_app_tiles.dart` and
 time, a Home refresh after leaving the library screen, and the rest of the
 entry above (`ProfileSync` rerun-on-change and `pullWatchState`,
 `PlaybackProgressRules.pickResumeMs`, library Jellyfin filtering).
+
+## 2026-12-19 Mavae optional cloud model (server)
+Owner reports Mavae takes ~20 s to answer (local qwen3:8b via Ollama) and wants
+a cloud LLM. HANDOFF-mavae.md measured ~1.5 s on the GPU box in Dec, so 20 s may
+also mean the local model was unloaded or the AI server is overloaded (check
+Ollama first if cloud is not wanted).
+- New `tmp_remote_dashboard/server/cloud-model.mjs` (+ test): `modelFetch` is a
+  drop-in `fetch` for Mavae's Ollama `/api/chat` calls. If configured it answers
+  from Anthropic (default `claude-haiku-5-5`) or an OpenAI-compatible endpoint
+  and returns an Ollama-shaped response; on any cloud failure, or for requests
+  using Ollama `tools`, it sends the original request to the local model.
+- Wired as the default `fetchImpl` in `ai-provider.mjs` (TV chat),
+  `ai-planner.mjs`, `hub-mavae-routes.mjs` (askModel, streamModel),
+  `mavae-lessons.mjs` (ollamaAsk), `mavae-study-model.mjs`.
+- Env (server container, off unless set): `MILLITOP_AI_CLOUD_PROVIDER`
+  (anthropic|openai), `MILLITOP_AI_CLOUD_KEY_FILE` (file holding only the key,
+  e.g. a docker secret), `MILLITOP_AI_CLOUD_MODEL`, optional
+  `MILLITOP_AI_CLOUD_BASE_URL` (https only). Keep `MILLITOP_AI_OLLAMA_URL` set:
+  callers still require it and it is the fallback.
+- Added to the deploy list in `tools/web-deploy/deploy-web-app.ps1`.
+- Limits: streaming callers get the answer as one chunk; Home Hub's web-search
+  tool path (uses `tools`) stays local; only the TV/dashboard server is covered,
+  Home Hub's own Python server is not touched.
+- Not run against a real cloud API (no network/keys in the sandbox).
+- Honcho/Hermes memory: discussed, not built. See the chat for the plan.
