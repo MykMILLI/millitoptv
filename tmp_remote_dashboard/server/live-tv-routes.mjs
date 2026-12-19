@@ -2,7 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { normalizeProviderHost } from './provider-host-config.mjs';
 import { probeProviderHost } from './provider-host-probe.mjs';
 import { mergeProfileState } from './profile-state-merge.mjs';
-import { sameProfileIds, mergeConfigPayloads } from './profile-identity.mjs';
+import {
+  nextProfileId, findLiveByName, consolidateProfiles, resolveProfile, mergeConfigPayloads
+} from './profile-identity.mjs';
 
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -476,10 +478,14 @@ function normalizeHouseholdProfileEntries(value) {
     }
     const avatarBase64 = String(item.avatarBase64 ?? '').trim();
     const avatarExtension = String(item.avatarExtension ?? '').trim();
+    const mergedInto = Number.isSafeInteger(item.mergedInto) && item.mergedInto > 0 && item.mergedInto !== profileId
+      ? item.mergedInto
+      : null;
     normalized.push({
       id: profileId,
       name,
       deleted,
+      ...(mergedInto ? { mergedInto } : {}),
       avatarBase64: avatarBase64 || null,
       avatarExtension: avatarExtension || null,
       updatedAtUtc: String(item.updatedAtUtc ?? '').trim() || new Date().toISOString()
@@ -525,9 +531,9 @@ function parseHouseholdProfileUpdate(value) {
 }
 
 /**
- * The stored config for a profile, folded together with every other profile of
- * the household that has the same name (the same person numbered differently
- * on another device). Returns the merged config and the number writes go to.
+ * The stored config for a profile. A person has one number per household; any
+ * older number that was merged into it (or an unmerged duplicate by name) is
+ * read with it, and writes always go to the one number.
  */
 async function loadProfileConfig(connection, householdId, profileId, deviceId) {
   const listed = await connection.query(
@@ -539,7 +545,7 @@ async function loadProfileConfig(connection, householdId, profileId, deviceId) {
      LIMIT 1`,
     [householdId, stateProfileId, householdProfilesKey]
   );
-  const ids = sameProfileIds(
+  const { canonical, ids } = resolveProfile(
     normalizeHouseholdProfileEntries(listed.rows[0]?.payload?.profiles),
     profileId
   );
@@ -551,7 +557,50 @@ async function loadProfileConfig(connection, householdId, profileId, deviceId) {
        AND NOT deleted AND entity_key = ANY($3::text[])`,
     [householdId, stateProfileId, keys]
   );
-  return { ids, writeId: ids[0], config: mergeConfigPayloads(rows.rows) };
+  return { ids, writeId: canonical, config: mergeConfigPayloads(rows.rows) };
+}
+
+async function saveHouseholdProfiles(connection, device, profiles) {
+  await upsertPreferenceEntity(connection, {
+    householdId: device.household_id,
+    entityKey: householdProfilesKey,
+    payload: { profiles, updatedAtUtc: new Date().toISOString(), updatedBy: 'device' },
+    updatedByDevice: device.id
+  });
+}
+
+/**
+ * One person was stored under several numbers: fold everything saved under the
+ * duplicates (history, positions, settings, sources) into the kept number.
+ */
+async function foldProfileConfigs(connection, householdId, deviceId, { canonical, duplicates }) {
+  const wanted = new Set([canonical, ...duplicates]);
+  const rows = await connection.query(
+    `SELECT entity_key, payload, updated_at
+     FROM millitop_tv.profile_sync_entities
+     WHERE household_id = $1 AND profile_id = $2 AND kind = 'preference'
+       AND NOT deleted AND entity_key LIKE $3`,
+    [householdId, stateProfileId, `${configPrefix}%`]
+  );
+  const mine = rows.rows.filter(row => {
+    const id = Number(String(row.entity_key).slice(configPrefix.length).split(':')[0]);
+    return wanted.has(id);
+  });
+  if (!mine.length) return;
+  const config = mergeConfigPayloads(mine);
+  await upsertPreferenceEntity(connection, {
+    householdId,
+    entityKey: householdConfigKey(canonical),
+    payload: {
+      profileId: canonical,
+      sources: config.sources,
+      tmdbApiKey: config.tmdbApiKey,
+      profileState: config.profileState,
+      updatedAtUtc: new Date().toISOString(),
+      updatedBy: 'profile-merge'
+    },
+    updatedByDevice: deviceId
+  });
 }
 
 function deviceConfigKey(profileId, deviceId) {
@@ -1553,6 +1602,8 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
         return res.status(401).json({ error: 'Device authentication required.' });
       }
       const action = String(req.body?.action ?? '').trim().toLowerCase();
+      // Numbers are handed out one at a time per household.
+      await lockHead(connection, device.household_id);
       const existing = await connection.query(
         `SELECT payload
          FROM millitop_tv.profile_sync_entities
@@ -1566,14 +1617,58 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
         [device.household_id, stateProfileId, householdProfilesKey]
       );
       const payload = existing.rows[0]?.payload ?? {};
-      const current = normalizeHouseholdProfileEntries(payload.profiles);
+      let current = normalizeHouseholdProfileEntries(payload.profiles);
+      // The same person under several numbers (made by older apps): keep the
+      // lowest, fold the others' data into it, leave tombstones pointing at it.
+      const consolidated = consolidateProfiles(current);
+      if (consolidated.merges.length) {
+        for (const merge of consolidated.merges) {
+          await foldProfileConfigs(connection, device.household_id, device.id, merge);
+        }
+        current = consolidated.profiles;
+        await saveHouseholdProfiles(connection, device, current);
+      }
       if (action === 'get') {
         await connection.query('COMMIT');
         return res.json({ profiles: current });
       }
+      if (action === 'create') {
+        const name = String(req.body?.name ?? '').trim();
+        if (!name) throw new Error('Profile name is required.');
+        if (name.length > 40) throw new Error('Profile name is too long.');
+        const same = findLiveByName(current, name);
+        if (same) {
+          await connection.query('COMMIT');
+          return res.json({ id: same.id, name: same.name, existing: true, profiles: current });
+        }
+        const id = nextProfileId(current);
+        if (id > 1000000) throw new Error('Profile ID is out of range.');
+        const values = [...current, {
+          id, name, deleted: false, avatarBase64: null, avatarExtension: null,
+          updatedAtUtc: new Date().toISOString()
+        }];
+        await saveHouseholdProfiles(connection, device, values);
+        await connection.query('COMMIT');
+        return res.status(201).json({ id, name, existing: false, profiles: values });
+      }
       if (action === 'upsert') {
         const update = parseHouseholdProfileUpdate(req.body ?? {});
         const existingProfile = current.find(entry => entry.id === update.profileId) ?? null;
+        // A number that was merged into another is never brought back, and a
+        // new number for a person who already has one is not added.
+        const alreadyThere = existingProfile?.mergedInto
+          ? current.find(entry => entry.id === existingProfile.mergedInto)
+          : (existingProfile && !existingProfile.deleted
+              ? null
+              : findLiveByName(current, update.name, update.profileId));
+        if (alreadyThere) {
+          await connection.query('COMMIT');
+          return res.json({ saved: true, profiles: current, canonicalId: alreadyThere.id });
+        }
+        if (existingProfile && !existingProfile.deleted
+            && findLiveByName(current, update.name, update.profileId)) {
+          throw new Error('Profile name is already used in this household.');
+        }
         const avatarProvided = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'avatarBase64');
         const avatarExtensionProvided = Object.prototype.hasOwnProperty.call(req.body ?? {}, 'avatarExtension');
         const avatarBase64 = avatarProvided

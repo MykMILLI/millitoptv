@@ -318,6 +318,28 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
     }
   }
 
+  /// A new profile's number. On a device that belongs to a household the
+  /// server assigns it, so the person is the same profile on every device and
+  /// login of the household. Only a device with no household numbers locally.
+  Future<int> _createProfileId(String name) async {
+    final key = connection.connectionKey;
+    if (key.isNotEmpty && connection.isConnected) {
+      final id = await liveTvControl.createHouseholdProfile(
+        expectedConnection: key,
+        name: name,
+      );
+      await HouseholdStore.instance.upsertProfile(id, name);
+      return id;
+    }
+    if (connection.isEnrolled) {
+      throw StateError(
+        'Connect to your household first: profile numbers are assigned by '
+        'the household server so they match on every device.',
+      );
+    }
+    return HouseholdStore.instance.createProfile(name);
+  }
+
   Future<void> _syncRemoteProfile(int profileId) async {
     final connectionKey = connection.connectionKey;
     if (connectionKey.isEmpty || !connection.isConnected) {
@@ -389,7 +411,7 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
 
     try {
       if (profile == null) {
-        final id = await HouseholdStore.instance.createProfile(name);
+        final id = await _createProfileId(name);
         await _syncRemoteProfile(id);
       } else {
         await HouseholdStore.instance.rename(profile.id, name);
@@ -487,7 +509,7 @@ class _ProfileGateState extends State<ProfileGate> with WidgetsBindingObserver {
   Future<void> addKidsProfile() async {
     try {
       final config = await _kidsStore.config();
-      final id = await HouseholdStore.instance.createProfile(config.title);
+      final id = await _createProfileId(config.title);
       await _kidsStore.setKidsProfileId(id);
       await _syncRemoteProfile(id);
       await load();

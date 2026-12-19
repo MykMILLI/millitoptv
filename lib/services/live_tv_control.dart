@@ -117,6 +117,27 @@ class LiveTvControlService {
     }, expectedConnection: expectedConnection);
   }
 
+  /// Asks the household server for a profile number. The server hands out
+  /// each number once per household, so a person has the same number on every
+  /// device and login. If the household already has a profile with this name,
+  /// its number comes back instead of a new one.
+  Future<int> createHouseholdProfile({
+    required String expectedConnection,
+    required String name,
+  }) async {
+    final response = await connection.postDevice(
+      '/api/device/household/profiles',
+      {'action': 'create', 'name': name.trim()},
+      expectedConnection: expectedConnection,
+    );
+    final raw = response['id'];
+    final id = raw is int ? raw : int.tryParse('$raw');
+    if (id == null || id < 1) {
+      throw StateError('The household server did not return a profile number.');
+    }
+    return id;
+  }
+
   Future<void> upsertHouseholdProfile({
     required String expectedConnection,
     required int profileId,

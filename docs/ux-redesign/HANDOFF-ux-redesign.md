@@ -274,3 +274,26 @@ Not changed: the app, other routes (collections, playback, Jellyfin accounts per
 and no data was deleted. Tests: `profile-identity.test.mjs`. Deploy list updated.
 Possible next step: make `createProfile` reuse an existing household profile of the
 same name instead of creating a new id.
+
+### 2026-12-19 later: profile numbers are now server-assigned (supersedes the name-merge above)
+Owner's rule: one profile per person per household; the number is absolute and the same
+on every device and every login of the household.
+- Server (`/api/device/household/profiles`, `live-tv-routes.mjs`, helpers in
+  `profile-identity.mjs`): new `create` action allocates `max(id, including deleted/merged)+1`
+  under the household lock and returns the existing profile if the name is already live.
+  Every call first consolidates duplicates (same name, case/space-insensitive): keeps the
+  lowest number, folds all config rows of the others into it (`foldProfileConfigs`, newest
+  wins per title/position), and leaves tombstones `{deleted:true, mergedInto:<kept>}`.
+  `upsert` never revives a merged number and never adds a second live profile with an
+  existing name (renaming onto an existing name is a 400). `/api/device/live-tv/config`
+  get/set resolve any number to its canonical one (`resolveProfile`), read all of them
+  and write to the canonical one, so older apps that still use a merged number keep working.
+- App: `LiveTvControlService.createHouseholdProfile`; `profile_gate.dart` `_createProfileId`
+  asks the server for the number (also for the Kids profile). An enrolled device that is
+  offline cannot add a profile (error text explains). The existing pull already deletes
+  tombstoned profiles locally (`deleteProfile` + `clearProfileData`) and upserts the kept one.
+- Effect for the owner's household 664d46b2-...: Mykal ids 1/4/7 (if all named Mykal)
+  become 1; 4 and 7 are removed from devices on next sync; their history is merged into 1.
+  Local-only data on a device under a merged number that never synced is lost.
+- Not covered: data keyed by profile number outside `profileState` (e.g. other server tables).
+- Tests: `profile-identity.test.mjs` (pure logic). The route SQL is untested here.
