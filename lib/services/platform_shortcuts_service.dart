@@ -17,8 +17,13 @@ class PlatformShortcutsService {
       return;
     }
     _started = true;
+    // Launcher shortcuts do not exist in a browser; asking for them throws an
+    // uncaught error on every start.
+    if (kIsWeb) {
+      return;
+    }
     try {
-      _quickActions.initialize((type) {
+      await _quickActions.initialize((type) {
         _controller.add(type);
       });
       await _quickActions.setShortcutItems(const <ShortcutItem>[

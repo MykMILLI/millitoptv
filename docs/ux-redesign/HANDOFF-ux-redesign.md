@@ -310,3 +310,12 @@ on every device and every login of the household.
   debug level, not error.
 - Web About page shows the pubspec version (2.1.0+50) on every deploy; a real release number needs the deploy to write a
   version file (release tooling; needs the owner's approval).
+
+### 2026-12-19 12:30: web request timeouts + quick_actions start-up error
+- Root cause of many web-only failures: `io_compat_web.dart` applies `HttpClient.connectionTimeout` to the WHOLE request, and
+  `DeviceConnection._post` set it to 12 s, so any dashboard call slower than 12 s failed on web even though its own limit is
+  15 s (config) or 90 s (media-library catalog). Now `connectionTimeout = kIsWeb ? requestTimeout : 12 s`.
+  Other `connectionTimeout` uses in the app were not changed (billing 15 s etc.); check them if a web call times out early.
+- `PlatformShortcutsService.start` returns early on web and awaits `initialize` (it threw an uncaught
+  MissingPluginException `getLaunchAction` on every web start).
+- Still open: the owner web browser's missing profile history (see the entry above); re-check its sync log after this ships.

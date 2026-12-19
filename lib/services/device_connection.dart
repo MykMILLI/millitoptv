@@ -531,8 +531,11 @@ class DeviceConnection {
     String? token,
     Duration requestTimeout = const Duration(seconds: 15),
   }) async {
+    // In a browser this limit covers the whole request, so a slow answer
+    // (config 15 s, catalog 90 s) failed after 12 s. Use the request's own
+    // limit there; phones and desktops keep a 12 s connect limit.
     final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 12);
+      ..connectionTimeout = kIsWeb ? requestTimeout : const Duration(seconds: 12);
 
     try {
       final request = await client
