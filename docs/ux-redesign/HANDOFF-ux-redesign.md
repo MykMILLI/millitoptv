@@ -255,3 +255,22 @@ Ollama first if cloud is not wanted).
   Home Hub's own Python server is not touched.
 - Not run against a real cloud API (no network/keys in the sandbox).
 - Honcho/Hermes memory: discussed, not built. See the chat for the plan.
+
+## 2026-12-19 Same person, different profile numbers (server)
+Owner: two logins of ONE household (homeacct34@aimhinet.com owner, rroberts0831 and
+mykal.mills members) saw different history for the "Mykal" profile. Diagnosis (DB):
+household 664d46b2-... stores `live_tv_config:<id>:household` rows for ids 1 (8 history
+items), 4 (8), 7 (1), 5 and 6 (0). Profile ids are device-local counters
+(`HouseholdStore.createProfile` autoincrement), so one person gets different ids on
+different devices and each id keeps its own history.
+Fix (server only, no app change): `server/profile-identity.mjs` treats live profiles of a
+household with the same name (case/space-insensitive) as one person. In
+`/api/device/live-tv/config` `get` merges the stored config rows of all such ids
+(`mergeConfigPayloads`, newest wins per title and position via `mergeProfileState`);
+`set` merges the upload into that and writes to the LOWEST id. Old rows are left in
+place (read-time merge, safe to repeat). Distinct people who share a name would be
+merged; rename one to separate them.
+Not changed: the app, other routes (collections, playback, Jellyfin accounts per id),
+and no data was deleted. Tests: `profile-identity.test.mjs`. Deploy list updated.
+Possible next step: make `createProfile` reuse an existing household profile of the
+same name instead of creating a new id.

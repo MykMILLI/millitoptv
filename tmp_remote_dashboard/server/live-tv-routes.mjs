@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { normalizeProviderHost } from './provider-host-config.mjs';
 import { probeProviderHost } from './provider-host-probe.mjs';
 import { mergeProfileState } from './profile-state-merge.mjs';
+import { sameProfileIds, mergeConfigPayloads } from './profile-identity.mjs';
 
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -521,6 +522,36 @@ function parseHouseholdProfileUpdate(value) {
     avatarBase64: avatarBase64 || null,
     avatarExtension: avatarExtension || null
   };
+}
+
+/**
+ * The stored config for a profile, folded together with every other profile of
+ * the household that has the same name (the same person numbered differently
+ * on another device). Returns the merged config and the number writes go to.
+ */
+async function loadProfileConfig(connection, householdId, profileId, deviceId) {
+  const listed = await connection.query(
+    `SELECT payload
+     FROM millitop_tv.profile_sync_entities
+     WHERE household_id = $1 AND profile_id = $2 AND kind = 'preference'
+       AND entity_key = $3 AND NOT deleted
+     ORDER BY updated_at DESC
+     LIMIT 1`,
+    [householdId, stateProfileId, householdProfilesKey]
+  );
+  const ids = sameProfileIds(
+    normalizeHouseholdProfileEntries(listed.rows[0]?.payload?.profiles),
+    profileId
+  );
+  const keys = [deviceConfigKey(profileId, deviceId), ...ids.map(householdConfigKey)];
+  const rows = await connection.query(
+    `SELECT payload, updated_at
+     FROM millitop_tv.profile_sync_entities
+     WHERE household_id = $1 AND profile_id = $2 AND kind = 'preference'
+       AND NOT deleted AND entity_key = ANY($3::text[])`,
+    [householdId, stateProfileId, keys]
+  );
+  return { ids, writeId: ids[0], config: mergeConfigPayloads(rows.rows) };
 }
 
 function deviceConfigKey(profileId, deviceId) {
@@ -1402,32 +1433,14 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
       const action = String(req.body?.action ?? '').trim().toLowerCase();
       const profileId = parseProfileId(req.body?.profileId);
       if (action === 'get') {
-        const config = await connection.query(
-          `SELECT payload
-           FROM millitop_tv.profile_sync_entities
-           WHERE household_id = $1
-             AND profile_id = $2
-             AND kind = 'preference'
-             AND NOT deleted
-             AND entity_key IN ($3, $4)
-           ORDER BY updated_at DESC
-           LIMIT 1`,
-          [
-            device.household_id,
-            stateProfileId,
-            deviceConfigKey(profileId, device.id),
-            householdConfigKey(profileId)
-          ]
+        const { config } = await loadProfileConfig(
+          connection, device.household_id, profileId, device.id
         );
         await connection.query('COMMIT');
-        const payload = config.rows[0]?.payload ?? {};
         return res.json({
-          sources: Array.isArray(payload.sources) ? payload.sources : [],
-          tmdbApiKey: typeof payload.tmdbApiKey === 'string' ? payload.tmdbApiKey : '',
-          profileState:
-            payload.profileState && typeof payload.profileState === 'object'
-              ? payload.profileState
-              : null
+          sources: config.sources,
+          tmdbApiKey: config.tmdbApiKey,
+          profileState: config.profileState
         });
       }
       if (action !== 'set') {
@@ -1441,32 +1454,17 @@ export function registerLiveTvRoutes(app, pool, deviceLimit) {
       // is stored so a stale or concurrent device can't erase newer history,
       // playback positions or a newer theme.
       await lockHead(connection, device.household_id);
-      const existing = await connection.query(
-        `SELECT payload
-         FROM millitop_tv.profile_sync_entities
-         WHERE household_id = $1
-           AND profile_id = $2
-           AND kind = 'preference'
-           AND NOT deleted
-           AND entity_key IN ($3, $4)
-         ORDER BY updated_at DESC
-         LIMIT 1`,
-        [
-          device.household_id,
-          stateProfileId,
-          deviceConfigKey(profileId, device.id),
-          householdConfigKey(profileId)
-        ]
+      // Same person under another device's number: fold that history in and
+      // store everything under the lowest number.
+      const { writeId, config: existing } = await loadProfileConfig(
+        connection, device.household_id, profileId, device.id
       );
-      const profileState = mergeProfileState(
-        existing.rows[0]?.payload?.profileState ?? null,
-        incomingState
-      );
+      const profileState = mergeProfileState(existing.profileState, incomingState);
       await upsertPreferenceEntity(connection, {
         householdId: device.household_id,
-        entityKey: householdConfigKey(profileId),
+        entityKey: householdConfigKey(writeId),
         payload: {
-          profileId,
+          profileId: writeId,
           sources,
           tmdbApiKey,
           profileState,

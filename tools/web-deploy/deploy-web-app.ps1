@@ -74,7 +74,7 @@ $added = @(
   # Standards-aligned classes (Ohio K-12 / HLC college / professional) and the verified Ohio standards catalog.
   'server/mavae-curriculum.mjs', 'server/mavae-curriculum.test.mjs', 'server/ohio-standards.mjs',
   'server/mavae-import.mjs', 'server/mavae-import.test.mjs', 'server/mavae-school.mjs', 'server/mavae-school.test.mjs', 'server/mavae-standards.mjs', 'server/mavae-standards.test.mjs',
-  'server/cloud-model.mjs', 'server/cloud-model.test.mjs',
+  'server/cloud-model.mjs', 'server/cloud-model.test.mjs', 'server/profile-identity.mjs', 'server/profile-identity.test.mjs',
   'server/model-priority.mjs', 'server/model-priority.test.mjs', 'server/app-access.mjs', 'server/app-access.test.mjs', 'server/drive-calendar-routes.mjs', 'server/drive-calendar-routes.test.mjs', 'web/AppAccessPanel.jsx',
   'server/moodist-bridge.js', 'server/moodist-bridge-route.mjs', 'server/moodist-bridge-route.test.mjs', 'server/data/ohio-standards/math.json', 'server/data/ohio-standards/ela.json', 'server/data/ohio-standards/science.json', 'server/data/ohio-standards/social.json'
 )
