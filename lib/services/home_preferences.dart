@@ -1381,6 +1381,13 @@ class HomePreferences {
     );
   }
 
+  /// Merges just the watch state of a server snapshot (history, positions,
+  /// removals, library playback) into this device. Unlike
+  /// [applyLiveTvProfileSyncState] it leaves every other setting alone, so it
+  /// is safe to run often in the background.
+  Future<void> mergeWatchState(int profile, Map<String, dynamic> state) =>
+      _mergeHistoryState(profile, state);
+
   /// Folds another device's watch history, playback positions and removals
   /// into this device, newest-wins per item. Never discards newer local data.
   Future<void> _mergeHistoryState(

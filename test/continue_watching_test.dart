@@ -74,4 +74,25 @@ void main() {
     expect(byId['ep2']!.progress, isNull);
     expect(byId['ep2']!.completed, isFalse);
   });
+
+  test('the title played most recently comes first, even if opened earlier', () {
+    // "old" was opened 60 minutes ago but its position was saved just now
+    // (for example by another device); "new" was opened 5 minutes ago.
+    final items = ContinueWatching.build(
+      [_m('old', 'movie', 60, url: 'o'), _m('new', 'movie', 5, url: 'n')],
+      {
+        'o': {
+          'positionMs': 40000,
+          'durationMs': 100000,
+          'updatedAtUtc': '2026-12-08T11:59:00Z',
+        },
+        'n': {
+          'positionMs': 40000,
+          'durationMs': 100000,
+          'updatedAtUtc': '2026-12-08T11:30:00Z',
+        },
+      },
+    );
+    expect(items.map((e) => e.recent.mediaId), ['old', 'new']);
+  });
 }

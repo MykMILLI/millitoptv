@@ -1,5 +1,6 @@
 import 'home_preferences.dart';
 import 'jellyfin_client.dart';
+import 'sync_merge.dart';
 import 'video_playback_memory.dart';
 
 /// One entry of the unified "Continue watching" list, for any source
@@ -78,8 +79,20 @@ class ContinueWatching {
     int limit = 20,
     bool Function(LiveTvRecentMedia)? include,
   }) {
+    // Newest first by when each title was last actually played: the later of
+    // its history time and the time its position was last saved (possibly by
+    // another device), not just when it was opened.
+    DateTime lastPlayed(LiveTvRecentMedia entry) {
+      final saved = SyncMerge.parseUtc(
+        (entry.streamUrl == null ? null : progress[entry.streamUrl!])?[
+            'updatedAtUtc'],
+      );
+      final opened = entry.watchedAtUtc.toUtc();
+      return saved != null && saved.isAfter(opened) ? saved : opened;
+    }
+
     final sorted = [...history]
-      ..sort((a, b) => b.watchedAtUtc.compareTo(a.watchedAtUtc));
+      ..sort((a, b) => lastPlayed(b).compareTo(lastPlayed(a)));
     final seen = <String>{};
     final out = <ContinueItem>[];
     for (final entry in sorted) {

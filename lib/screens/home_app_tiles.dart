@@ -635,6 +635,8 @@ class _HomeAppTilesState extends State<HomeAppTiles>
         ),
       ),
     );
+    // Back on Home: show what was just watched right away.
+    if (mounted) unawaited(_refreshContinue());
   }
 
   /// Opens the show's own page (all seasons), not the episode to resume.

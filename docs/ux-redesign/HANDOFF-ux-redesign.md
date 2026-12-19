@@ -164,3 +164,69 @@ User report (Android TV, build 2.1.0+127, Android 14, 2.9 GB, 32-bit ARM process
 - Suspect 2: mpv cache. `playerConfigurationFor(settings, {tv})` caps the cache at `tvBufferCapMb` (48 MB) on TV (was 96 MB on Android). Test: `test/tv_buffer_cap_test.dart`.
 - Not done / open: parsing is still on the UI isolate (move M3U/Xtream parsing to an isolate if lag persists). The native crash is not symbolized.
 - OPEN, cause unknown: `Dashboard request /api/device/live-tv/config (set) failed` every 20-90 s on the TV (ERROR/SYNC). Server route exists. The expanded log row (status / timeout text) was not provided. Hypotheses: 413 because `profileState` carries the profile avatar as base64 (client cap 32 MB, route JSON limit 1 MB; `liveTvProfileSyncState` re-reads and re-encodes the avatar on every push), or 15 s client timeout on a slow device. ASK THE USER to expand one of these rows in tvadmin Diagnostics and send the text.
+
+## 2026-12-13 13:05 - Kids profile for Avery and Harley (design mock-up only, no code yet)
+
+User asked for a kids profile for their two young children (parents navigate; it is the kids' account): own kid theme, animated/kid shows and movies, simplified but functional, an auto picker, and a "whose turn is it to pick" feature so the kids do not fight.
+
+- Mock-up (private design canvas, 4 artboards): https://claude.ai/artifact/2XpkqCHt8NMfzPrcKsJ3R8
+  - Kids home (TV 1280x720): hero card with whose turn + "Pick for us"; Movies and Shows shelves. Playable: "Pick for us" opens the picker.
+  - Whose turn and auto picker (playable): turn card, Swap turn, recent picks, Everything/Movies/Shows chips, "Pick for <name>" spins a highlight across tiles and lands on one, "Play it" records the pick and flips the turn.
+  - Who is watching: ONE shared profile "Avery & Harley" with a Kids badge and kid theme.
+  - Parent settings (PIN): rating cap, family/animated only, which sections show (Live TV, YouTube, Podcasts, Account off), alternate picks, who picks first, auto picker source (Favorites/New/All), time limit, PIN to leave.
+- Design decisions to confirm with the user before building: a single shared profile (not one per child); turn alternates automatically after a pick with a parent "Swap turn"; auto picker is random within the allowed shelves.
+- Titles in the mock are samples. Code check: no kids mode or parental-control code was found in `lib` (grep on kid/child/parental only hit unrelated words). Building it will need: a profile flag (kids) in `HouseholdStore`; a kid theme in `lib/theme/millitop_visual_theme.dart` (`MillitopThemeId`); a rating/genre filter (TMDB certification via the existing tmdb key, or Jellyfin OfficialRating); turn state and pick history synced through profile sync (merge by timestamp like the other profile state); hiding sections reuses `ServiceFeatures` ideas but per profile, not per household.
+- Nothing is implemented. Next step is the user's feedback on the mock-up.
+
+## 2026-12-19 Watch progress: cross-device resume, Continue Watching rules
+
+User report: Continue Watching differed between laptop and TV for the same
+profile; a title watched past 3% did not appear on Home; titles past 97% still
+showed. Goal: pause on one device, open another, resume at the exact spot.
+
+Root causes found (all in the app, none in the release tooling):
+- `ProfileSync.push` shared one in-flight upload, so a position saved while an
+  upload was running was never uploaded (the final position was lost).
+- Finished = last 8 s only (6 s in the library player); no 3% minimum anywhere.
+- Home (`home_app_tiles.dart`) never reloaded Continue Watching after leaving
+  `LiveTvMediaScreen`, and only pulled from the server in `_load()`.
+- Jellyfin titles were excluded from the local list and shown only from
+  Jellyfin's resume row (its own 5%/90% thresholds, snapshot taken at load).
+- Resume start: "Jellyfin's resume point wins" even when the synced local
+  position was newer.
+
+Changes:
+- New `lib/services/playback_progress_rules.dart`: `minResumeFraction` 0.03,
+  `completeFraction` 0.97, `isStarted/isComplete/isResumable`, and
+  `pickResumeMs` (most recently updated of local synced vs server position).
+- `ContinueWatching.build`: movies under 3% hidden, 97%+ finished (series keep
+  an up-next entry; a barely started series shows with no bar), ordered by the
+  later of history time and saved-position time.
+- Player `_saveProgressSnapshot` and the library player use the shared rule.
+- `ProfileSync.push` reruns when changed during an upload; new
+  `ProfileSync.pullWatchState` + `HomePreferences.mergeWatchState` pull and
+  merge only watch state (history, positions, removals, library playback).
+- Home refreshes Continue Watching every 45 s while visible, on app resume,
+  and after leaving the library screen (local first, then after the pull).
+- Library Home (`live_tv_media_screen.dart`): pulls watch state with its
+  15 s refresh; Jellyfin resume entries filtered by the same rules; Jellyfin
+  titles that Jellyfin's own row omits are listed from local history.
+- Player start pulls the newest position (3 s cap) and uses `pickResumeMs`;
+  `JellyfinPlaybackReporter` has a new `resumeAt` (Jellyfin lastPlayed).
+- Tests: `test/playback_progress_rules_test.dart`, extended
+  `test/continue_watching_test.dart`.
+
+Not verified (no Flutter SDK in the sandbox): run `flutter analyze` and
+`flutter test` first. Not changed: server routes, release tooling, SQL.
+Known limits: positions are synced as part of the whole profile snapshot (a
+lighter progress-only endpoint would be the next step); the YouTube, podcast
+and music players keep their own progress code.
+
+### 2026-12-19 note: merge with feat/mavae-school-import
+The owner's branch already had its own 3%/97% Continue Watching, a 45 s Home
+refresh (`_refreshContinue`) and `ContinueWatching.syncJellyfin`. On merge the
+owner's versions of `continue_watching.dart`, `home_app_tiles.dart` and
+`test/continue_watching_test.dart` were kept, plus: ordering by last-played
+time, a Home refresh after leaving the library screen, and the rest of the
+entry above (`ProfileSync` rerun-on-change and `pullWatchState`,
+`PlaybackProgressRules.pickResumeMs`, library Jellyfin filtering).
