@@ -25,6 +25,7 @@ import 'rooms_screen.dart';
 import 'media_library_home.dart';
 import 'watch_party_panel.dart';
 import '../services/watch_party/watch_party_service.dart';
+import '../services/web_build_id.dart';
 
 Future<void> editWebApp(
   BuildContext context,
@@ -2267,6 +2268,16 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
           title: const Text('Version'),
           subtitle: Text('$appVersion+$appBuild'),
         ),
+        if (webBuildId() != null)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.cloud_done_outlined),
+            title: const Text('Web build'),
+            subtitle: Text(
+              '${webBuildId()} \u2014 changes with every deploy; the version '
+              'above is the same on every web release.',
+            ),
+          ),
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.tag_outlined),

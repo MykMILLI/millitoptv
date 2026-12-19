@@ -319,3 +319,8 @@ on every device and every login of the household.
 - `PlatformShortcutsService.start` returns early on web and awaits `initialize` (it threw an uncaught
   MissingPluginException `getLaunchAction` on every web start).
 - Still open: the owner web browser's missing profile history (see the entry above); re-check its sync log after this ships.
+
+### 2026-12-19 12:45: web About shows the deployed build id
+- `lib/services/web_build_id*.dart` (conditional import like `web_reload`): on web reads the `main.dart.js?v=<hash>` that
+  `tools/web-deploy/stamp-web-build.ps1` stamps into every deploy; About shows it as "Web build". No release tooling changed.
+  A real release number (127/128 style) on web would still need the deploy to publish it (needs the owner's approval).
