@@ -653,7 +653,9 @@ const webAppCsp = [
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob:",
   // 127.0.0.1: the optional Millitop PC Agent on the viewer's own computer.
-  "connect-src 'self' blob: data: https://fonts.gstatic.com https://www.gstatic.com http://127.0.0.1:47831 http://localhost:47831",
+  // api.themoviedb.org: posters and age ratings for the Kids profile and the
+  // movie library are looked up straight from the browser, as on the apps.
+  "connect-src 'self' blob: data: https://fonts.gstatic.com https://www.gstatic.com https://api.themoviedb.org http://127.0.0.1:47831 http://localhost:47831",
   // Moodist sleep sounds are shown inside the Sleep Mode panel.
   "frame-src https://sleep.millitop.net",
   "font-src 'self' data: https://fonts.gstatic.com",

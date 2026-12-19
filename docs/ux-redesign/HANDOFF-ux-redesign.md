@@ -356,3 +356,11 @@ on every device and every login of the household.
 - Kids POSTERS still missing: `KidsTitle.poster` = provider poster, else TMDB lookup (`kids_metadata.dart`). Title-only cards mean
   both are empty, i.e. the Kids profile has no TMDB key or lookups fail. Check `tmdbApiKey` in `live_tv_config:<kids id>:household`
   and the donor profiles. Not fixed yet.
+
+### 2026-12-19 14:30: Kids posters on web - root cause was the web app CSP
+- The web app (`/app`) is served with `webAppCsp` in `tmp_remote_dashboard/server/index.mjs`; its `connect-src` did not include
+  `https://api.themoviedb.org`, so the browser blocked every TMDB lookup (`kids_metadata.dart`, `live_tv_playlist.dart`). Added that
+  host. (`img-src` already allows https:, so poster images themselves were fine.)
+- Data check (household 664d46b2-...): only profile 4 (Mykal) has a TMDB key on the server (32 chars); Kids profile 7 and Rachel (1)
+  have none. The Kids screen borrows the key and the sources from a grown-up profile itself (`KidsLibrary.ensureSources/ensureTmdbKey`),
+  so no grown-up profile has to be opened first; that borrowed key is only saved locally on the Kids profile.
