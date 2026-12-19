@@ -324,3 +324,10 @@ on every device and every login of the household.
 - `lib/services/web_build_id*.dart` (conditional import like `web_reload`): on web reads the `main.dart.js?v=<hash>` that
   `tools/web-deploy/stamp-web-build.ps1` stamps into every deploy; About shows it as "Web build". No release tooling changed.
   A real release number (127/128 style) on web would still need the deploy to publish it (needs the owner's approval).
+
+### 2026-12-19 13:00: Home uploads what it merged (owner browser never uploaded its own history)
+- `home_app_tiles.dart` `_load` pulled the server profile and merged it locally but never pushed, and swallowed pull errors
+  (`catch (_) {}`), so history that existed only in one browser (Ted Lasso, Hijack, P-Valley, Reno 911 on the owner's browser)
+  never reached the server until something new was played there. Now `ProfileSync.schedulePush(profileId, delay: Duration.zero)`
+  runs right after the merge and pull failures log a sync warning ("Could not download this profile from the server").
+- The 12:46 PM 502s in the device log were the server restarting during `ship.cmd` (not a bug).

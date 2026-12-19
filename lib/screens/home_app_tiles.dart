@@ -4,6 +4,7 @@ import '../widgets/tv_home_destination_grid.dart';
 import 'dart:math' as math;
 import '../services/continue_watching.dart';
 import '../services/video_playback_memory.dart';
+import '../services/app_log.dart';
 import '../services/profile_sync.dart';
 import '../services/series_episode_cache.dart';
 import '../services/home_preferences.dart';
@@ -337,7 +338,20 @@ class _HomeAppTilesState extends State<HomeAppTiles>
               Map<String, dynamic>.from(profileState),
             );
           }
-        } catch (_) {}
+          // What this device holds that the server doesn't (history watched
+          // here, or while it was offline) goes up now, not only after the
+          // next thing is played. The server keeps the newest per title.
+          ProfileSync.schedulePush(widget.profileId, delay: Duration.zero);
+        } catch (error, stack) {
+          AppLog.warn(
+            LogCategory.sync,
+            'Could not download this profile from the server; showing this '
+            'device\'s copy',
+            error: error,
+            stackTrace: stack,
+            details: {'profileId': widget.profileId},
+          );
+        }
       }
       final values = await catalog.load(widget.profileId);
       await _refreshPodcasts();
