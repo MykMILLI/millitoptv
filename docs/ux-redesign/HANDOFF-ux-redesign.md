@@ -331,3 +331,14 @@ on every device and every login of the household.
   never reached the server until something new was played there. Now `ProfileSync.schedulePush(profileId, delay: Duration.zero)`
   runs right after the merge and pull failures log a sync warning ("Could not download this profile from the server").
 - The 12:46 PM 502s in the device log were the server restarting during `ship.cmd` (not a bug).
+
+### 2026-12-19 13:30: ROOT CAUSE of the owner browser not syncing: profile upload over the size limit
+- Device log: `/api/device/live-tv/config (set)` failed in ~350 ms ("The request could not be completed") on every upload from
+  the owner's browser. Mykal's stored profile (id 4) is ~1.07 MB (music 425 KB, profileIdentity 404 KB = the profile PICTURE
+  embedded in every upload, globalPlaylists 174 KB); the config route limit was 1 MB, so the upload was refused and nothing
+  from that browser reached the server.
+- Fix: the picture is embedded in the profile upload only if <= 64 KB (`_maxInlineSyncedAvatarBytes` in home_preferences.dart;
+  larger pictures still sync through the household profile list); server `/api/device/live-tv/config` limit 1 MB -> 8 MB.
+- Watch: music `playEvents` (cap 50000) and `sessionHistory` grow without bound and will make profile 4 big again. A reverse
+  proxy (Nginx Proxy Manager) may also have its own 1 MB `client_max_body_size`; if uploads still fail with no HTTP status,
+  set `client_max_body_size 16m;` in the proxy host's Advanced tab for tvadmin.millitop.net.

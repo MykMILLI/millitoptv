@@ -20,6 +20,11 @@ import '../car/car_refresh.dart';
 
 const int _maxSyncedAvatarBytes = 32 * 1024 * 1024;
 
+/// Pictures larger than this are not copied into every profile upload (a 400 KB
+/// picture pushed the whole profile past the server's upload limit). They still
+/// sync on their own through the household profile list.
+const int _maxInlineSyncedAvatarBytes = 64 * 1024;
+
 class LiveTvRecentChannel {
   final String sourceId;
   final String sourceName;
@@ -1757,7 +1762,7 @@ class HomePreferences {
         final inline = avatarDataUriBytes(avatarPath);
         if (inline != null) {
           // Web app: the picture is stored inline.
-          if (inline.bytes.length <= _maxSyncedAvatarBytes) {
+          if (inline.bytes.length <= _maxInlineSyncedAvatarBytes) {
             avatarBase64 = base64Encode(inline.bytes);
             avatarExtension = inline.extension;
           }
@@ -1765,7 +1770,7 @@ class HomePreferences {
           final avatarFile = File(avatarPath);
           if (await avatarFile.exists()) {
             final bytes = await avatarFile.readAsBytes();
-            if (bytes.length <= _maxSyncedAvatarBytes) {
+            if (bytes.length <= _maxInlineSyncedAvatarBytes) {
               avatarBase64 = base64Encode(bytes);
               final dot = avatarPath.lastIndexOf('.');
               if (dot >= 0 && dot < avatarPath.length - 1) {

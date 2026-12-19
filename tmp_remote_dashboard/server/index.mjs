@@ -125,7 +125,9 @@ app.use(helmet({
 
 app.use('/api/admin/content/articles', express.json({ limit: '256kb' }));
 app.use('/api/device/profile-sync/push', express.json({ limit: '1mb' }));
-app.use('/api/device/live-tv/config', express.json({ limit: '1mb' }));
+// A profile that has been used for a long time (music history, playlists) is
+// well over 1 MB; a hard stop here silently ended its sync.
+app.use('/api/device/live-tv/config', express.json({ limit: '8mb' }));
 app.use('/api/device/household/profiles', express.json({ limit: '64mb' }));
 app.use('/api/device/telemetry', express.json({ limit: '1mb' }));
 // Voice profiles carry a few short recordings.
