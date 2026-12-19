@@ -46,4 +46,65 @@ void main() {
     expect(items.map((e) => e.recent.mediaId), ['y', 'x']);
     expect(items.last.progress, isNull);
   });
+
+  Map<String, dynamic> rec(int pos, int dur, {String? at, bool complete = false}) =>
+      {
+        'positionMs': pos,
+        'durationMs': dur,
+        'complete': complete,
+        if (at != null) 'updatedAtUtc': at,
+      };
+
+  test('movies under 3% are hidden, 3% to 96% show a bar, 97% is finished', () {
+    final items = ContinueWatching.build(
+      [
+        _m('low', 'movie', 1, url: 'low'),
+        _m('edge', 'movie', 2, url: 'edge'),
+        _m('mid', 'movie', 3, url: 'mid'),
+        _m('late', 'movie', 4, url: 'late'),
+        _m('done', 'movie', 5, url: 'done'),
+      ],
+      {
+        'low': rec(2900, 100000),
+        'edge': rec(3000, 100000),
+        'mid': rec(50000, 100000),
+        'late': rec(96000, 100000),
+        // Not flagged complete: the 97% rule alone must finish it.
+        'done': rec(97000, 100000),
+      },
+    );
+    expect(items.map((e) => e.recent.mediaId), ['edge', 'mid', 'late']);
+    expect(items.every((e) => e.progress != null), isTrue);
+  });
+
+  test('a series at 97% becomes next-episode; a barely started one has no bar', () {
+    final items = ContinueWatching.build(
+      [
+        _m('finished', 'series', 1, url: 's1'),
+        _m('fresh', 'series', 2, url: 's2'),
+      ],
+      {'s1': rec(97500, 100000), 's2': rec(1000, 100000)},
+    );
+    expect(items.map((e) => e.recent.mediaId), ['finished', 'fresh']);
+    expect(items[0].upNext, isTrue);
+    expect(items[0].progress, isNull);
+    expect(items[1].upNext, isFalse);
+    expect(items[1].progress, isNull);
+  });
+
+  test('the title played most recently comes first, even if opened earlier', () {
+    // "old" was opened 60 minutes ago but its position was saved just now
+    // (for example by another device); "new" was opened 5 minutes ago.
+    final items = ContinueWatching.build(
+      [
+        _m('old', 'movie', 60, url: 'o'),
+        _m('new', 'movie', 5, url: 'n'),
+      ],
+      {
+        'o': rec(40000, 100000, at: '2026-12-08T11:59:00Z'),
+        'n': rec(40000, 100000, at: '2026-12-08T11:30:00Z'),
+      },
+    );
+    expect(items.map((e) => e.recent.mediaId), ['old', 'new']);
+  });
 }

@@ -40,6 +40,8 @@ import '../services/firefox_browser.dart';
 import '../services/continue_watching.dart';
 import '../services/series_episode_cache.dart';
 import '../services/home_preferences.dart';
+import '../services/playback_progress_rules.dart';
+import '../services/sync_merge.dart';
 import '../services/profile_sync.dart';
 import '../services/jellyfin_client.dart';
 import '../services/live_tv_control.dart';
@@ -769,6 +771,7 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
       resumeMs: userData == null || userData.played
           ? null
           : userData.positionMs,
+      resumeAt: userData?.lastPlayed,
       enabled: account.syncProgress,
     );
   }
@@ -5406,6 +5409,13 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
     }
     _continueLoadedAt = DateTime.now();
     unawaited(() async {
+      // Other devices may have watched since this screen loaded.
+      if (await ProfileSync.pullWatchState(
+        widget.profileId,
+        timeout: const Duration(seconds: 5),
+      )) {
+        history = await HomePreferences().liveTvRecentMedia(widget.profileId);
+      }
       final next = <String, Map<String, dynamic>>{};
       final memory = VideoPlaybackMemory();
       for (final entry in history) {
@@ -5424,6 +5434,45 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         setState(() => _continueProgress = next);
       }
     }());
+  }
+
+  bool _streamCoveredByIds(String? streamUrl, Set<String> ids) {
+    final id = streamUrl == null ? null : jellyfinItemIdFromUrl(streamUrl);
+    return id != null && ids.contains(id);
+  }
+
+  /// Applies the shared 3% / 97% rule to a Jellyfin resume entry, and drops
+  /// it when this app's own newer synced position says it was finished.
+  bool _jellyfinStillResumable(JellyfinEntry entry) {
+    final data = entry.userData;
+    if (data.played) {
+      return false;
+    }
+    final runtime = entry.runtimeMs ?? 0;
+    final position = data.positionMs;
+    if (runtime > 0 && position > 0) {
+      if (!PlaybackProgressRules.isResumable(position, runtime)) {
+        return false;
+      }
+    }
+    final local = _continueProgress[jellyfinPlaceholderUrl(entry.itemId)];
+    if (local != null) {
+      final localAt = SyncMerge.parseUtc(local['updatedAtUtc']);
+      final remoteAt = data.lastPlayed?.toUtc();
+      final localNewer =
+          localAt != null && (remoteAt == null || localAt.isAfter(remoteAt));
+      final localPosition = int.tryParse('${local['positionMs']}') ?? 0;
+      final localDuration = int.tryParse('${local['durationMs']}') ?? 0;
+      if (localNewer &&
+          (local['complete'] == true ||
+              PlaybackProgressRules.isComplete(
+                localPosition,
+                localDuration,
+              ))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   Future<void> _resumeRecentMedia(LiveTvRecentMedia recent) async {
@@ -6564,7 +6613,16 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
 
   Widget _buildHome() {
     final rows = <MediaHomeRow>[];
-    final resume = jellyfinResume;
+    final resume = jellyfinResume.where(_jellyfinStillResumable).toList();
+    // Jellyfin ids already covered by its own resume row, so the local
+    // history below does not list the same title twice.
+    final resumeIds = <String>{
+      for (final entry in resume) ...[
+        entry.itemId,
+        entry.media.id,
+        if (entry.seriesId != null) entry.seriesId!,
+      ],
+    };
 
     // Continue watching: Jellyfin resume points first, then local history
     // from IPTV / NAS sources (Jellyfin titles are already covered above).
@@ -6583,13 +6641,18 @@ class _LiveTvMediaScreenState extends State<LiveTvMediaScreen> {
         )
         .toList();
     final localRecent = localHistory.where((entry) => !adultRecent(entry));
+    // Jellyfin titles are listed here too when this app's own synced
+    // position says they are in progress but Jellyfin's resume row (which
+    // applies its own thresholds) does not show them.
     final continueLocal = ContinueWatching.build(
       history,
       _continueProgress,
       include: (entry) =>
-          !isJellyfinSourceId(entry.sourceId) &&
           visibleSourceIds.contains(entry.sourceId) &&
-          !adultRecent(entry),
+          !adultRecent(entry) &&
+          !(isJellyfinSourceId(entry.sourceId) &&
+              (resumeIds.contains(entry.mediaId) ||
+                  _streamCoveredByIds(entry.streamUrl, resumeIds))),
     );
     MediaHomeCard recentCard(ContinueItem item) {
       final entry = item.recent;
@@ -9273,15 +9336,26 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     }
     try {
       await _loadPlayerPreferences();
+      // Another device may have moved this title on since this one last
+      // synced: fetch the newest saved position first (short wait, offline
+      // is fine) so resume continues from the spot you actually left.
+      await ProfileSync.pullWatchState(
+        _resolvedProfileId,
+        timeout: const Duration(seconds: 3),
+      );
       final prior = await memory.loadProgress(_activeMedia.streamUrl);
       final priorPosition = int.tryParse(prior['positionMs']?.toString() ?? '');
-      if (priorPosition != null && priorPosition > 0) {
-        resumePositionMs = priorPosition;
-      }
-      // Jellyfin's resume point wins: it includes progress from other devices.
+      // The most recently updated of this app's synced position and
+      // Jellyfin's resume point wins.
       final remoteResume = jellyfin?.resumeMs ?? 0;
-      if (remoteResume > 0) {
-        resumePositionMs = remoteResume;
+      final pickedResume = PlaybackProgressRules.pickResumeMs(
+        localMs: priorPosition,
+        localAt: SyncMerge.parseUtc(prior['updatedAtUtc']),
+        remoteMs: remoteResume,
+        remoteAt: jellyfin?.resumeAt,
+      );
+      if (pickedResume != null && pickedResume > 0) {
+        resumePositionMs = pickedResume;
       }
       if (widget.resumeWithoutPrompt &&
           _chosenStartMs == null &&
@@ -10398,9 +10472,7 @@ class _MediaPlayerScreenState extends State<_MediaPlayerScreen>
     }
     final durationMs = duration.inMilliseconds;
     final positionMs = position.inMilliseconds;
-    final complete =
-        durationMs > 0 &&
-        positionMs >= (durationMs - const Duration(seconds: 8).inMilliseconds);
+    final complete = PlaybackProgressRules.isComplete(positionMs, durationMs);
     if (positionMs > 0) {
       targetReporter?.progress(positionMs, paused: !playing);
     }

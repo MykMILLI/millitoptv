@@ -1,4 +1,6 @@
 import 'home_preferences.dart';
+import 'playback_progress_rules.dart';
+import 'sync_merge.dart';
 import 'video_playback_memory.dart';
 
 /// One entry of the unified "Continue watching" list, for any source
@@ -53,20 +55,35 @@ class ContinueItem {
 
 class ContinueWatching {
   /// Pure: [progress] maps a stream URL to its saved playback record
-  /// ({positionMs, durationMs, complete}). Finished movies are dropped, a
-  /// finished episode keeps its series as "next episode", duplicates collapse
-  /// to the most recent, and the list is newest first.
+  /// ({positionMs, durationMs, complete, updatedAtUtc}). Rules, shared with
+  /// every player through [PlaybackProgressRules]:
+  ///  * a movie under 3% watched is not listed (nothing to resume yet);
+  ///  * a title at 97% or more is finished: a movie is dropped, a series keeps
+  ///    its entry as "next episode";
+  ///  * duplicates collapse to the most recent, and the list is ordered by
+  ///    when each title was last actually played (the later of its history
+  ///    time and its saved-position time), newest first.
   static List<ContinueItem> build(
     List<LiveTvRecentMedia> history,
     Map<String, Map<String, dynamic>> progress, {
     int limit = 20,
     bool Function(LiveTvRecentMedia)? include,
   }) {
-    final sorted = [...history]
-      ..sort((a, b) => b.watchedAtUtc.compareTo(a.watchedAtUtc));
+    final rows = <({LiveTvRecentMedia entry, DateTime stamp})>[];
+    for (final entry in history) {
+      final record = entry.streamUrl == null ? null : progress[entry.streamUrl!];
+      final saved = SyncMerge.parseUtc(record?['updatedAtUtc']);
+      final played = entry.watchedAtUtc.toUtc();
+      rows.add((
+        entry: entry,
+        stamp: saved != null && saved.isAfter(played) ? saved : played,
+      ));
+    }
+    rows.sort((a, b) => b.stamp.compareTo(a.stamp));
     final seen = <String>{};
     final out = <ContinueItem>[];
-    for (final entry in sorted) {
+    for (final row in rows) {
+      final entry = row.entry;
       if (include != null && !include(entry)) {
         continue;
       }
@@ -81,13 +98,24 @@ class ContinueWatching {
       final duration = _int(record?['durationMs']);
       final complete =
           record?['complete'] == true ||
-          (duration > 0 && position >= duration - 8000);
+          PlaybackProgressRules.isComplete(position, duration);
       if (complete && !series) {
+        continue;
+      }
+      // A movie with a known length that is barely started is not worth
+      // resuming. (A series stays: its next episode is what is waiting.)
+      if (!complete &&
+          !series &&
+          duration > 0 &&
+          !PlaybackProgressRules.isStarted(position, duration)) {
         continue;
       }
       double? fraction;
       Duration? remaining;
-      if (!complete && duration > 0 && position > 0) {
+      if (!complete &&
+          duration > 0 &&
+          position > 0 &&
+          PlaybackProgressRules.isStarted(position, duration)) {
         fraction = (position / duration).clamp(0.0, 1.0);
         remaining = Duration(milliseconds: duration - position);
       }

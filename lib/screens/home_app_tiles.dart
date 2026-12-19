@@ -81,8 +81,10 @@ class HomeAppTiles extends StatefulWidget {
 }
 
 class _HomeAppTilesState extends State<HomeAppTiles>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   late WebAppCatalog catalog;
+  Timer? _watchRefreshTimer;
+  bool _refreshingWatch = false;
   final playlistService = const LiveTvPlaylistService();
   final liveTvControl = LiveTvControlService();
   final musicService = MusicService();
@@ -134,6 +136,58 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     podcastPlayback.addListener(_podcastChanged);
     unawaited(_refreshPodcasts());
     unawaited(_load());
+    // Keep Continue Watching in step with the other devices while Home is
+    // open, and the moment the app comes back to the foreground.
+    WidgetsBinding.instance.addObserver(this);
+    _watchRefreshTimer = Timer.periodic(
+      const Duration(seconds: 45),
+      (_) => unawaited(_refreshWatchState()),
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshWatchState());
+    }
+  }
+
+  /// Pulls the newest watch progress from the server, then redraws Continue
+  /// Watching from it. Runs on a timer, on resume, and after leaving a
+  /// player, and never touches other settings.
+  Future<void> _refreshWatchState() async {
+    if (!mounted || _refreshingWatch) {
+      return;
+    }
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return;
+    }
+    _refreshingWatch = true;
+    final profile = widget.profileId;
+    try {
+      Future<void> redraw() async {
+        final items = await ContinueWatching.load(profile, limit: 8);
+        final recents = await HomePreferences().liveTvRecentMedia(profile);
+        if (!mounted || profile != widget.profileId) {
+          return;
+        }
+        setState(() {
+          continueMedia = items;
+          recentMedia = recents.take(8).toList();
+        });
+      }
+
+      // This device's own latest first (instant), then whatever the server
+      // has from the other devices.
+      await redraw();
+      if (await ProfileSync.pullWatchState(profile)) {
+        await redraw();
+      }
+    } catch (_) {
+      // Keep showing what is already on screen.
+    } finally {
+      _refreshingWatch = false;
+    }
   }
 
   void _changed() {
@@ -389,6 +443,8 @@ class _HomeAppTilesState extends State<HomeAppTiles>
     tileFxController.dispose();
     catalog.removeListener(_changed);
     ServiceFeatures.instance.removeListener(_featuresChanged);
+    _watchRefreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -573,6 +629,11 @@ class _HomeAppTilesState extends State<HomeAppTiles>
         ),
       ),
     );
+    // Back on Home: show what was just watched (and anything another device
+    // watched meanwhile) right away.
+    if (mounted) {
+      await _refreshWatchState();
+    }
   }
 
   Future<void> _removeRecentMedia(LiveTvRecentMedia item) async {

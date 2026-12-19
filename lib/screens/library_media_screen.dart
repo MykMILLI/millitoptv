@@ -17,6 +17,7 @@ import '../library/library_models.dart';
 import '../library/library_file_service.dart';
 import '../services/device_connection.dart';
 import '../services/home_preferences.dart';
+import '../services/playback_progress_rules.dart';
 import '../services/profile_sync.dart';
 import '../services/video_playback_memory.dart';
 import '../services/viewing_sessions.dart';
@@ -156,9 +157,7 @@ class _LibraryMediaScreenState extends State<LibraryMediaScreen>
     }
     final durationMs = duration.inMilliseconds;
     final positionMs = position.inMilliseconds;
-    final complete =
-        durationMs > 0 &&
-        positionMs >= (durationMs - const Duration(seconds: 6).inMilliseconds);
+    final complete = PlaybackProgressRules.isComplete(positionMs, durationMs);
     await memory.saveProgress(
       _streamKey,
       positionMs: positionMs,

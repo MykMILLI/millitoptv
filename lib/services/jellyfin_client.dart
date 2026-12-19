@@ -1381,6 +1381,10 @@ class JellyfinPlaybackReporter {
   final String? userId;
   final String playSessionId;
   final int? resumeMs;
+
+  /// When Jellyfin last saw this title played, so a resume point can be
+  /// compared with the one this app synced from another device.
+  final DateTime? resumeAt;
   final bool enabled;
   DateTime _lastProgress = DateTime.fromMillisecondsSinceEpoch(0);
   bool _started = false;
@@ -1391,6 +1395,7 @@ class JellyfinPlaybackReporter {
     required this.itemId,
     this.userId,
     this.resumeMs,
+    this.resumeAt,
     this.enabled = true,
   }) : playSessionId =
            '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}'
