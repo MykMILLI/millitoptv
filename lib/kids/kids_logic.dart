@@ -246,6 +246,9 @@ List<int> kidsPrefilter(KidsPrefilterJob job) => [
 /// Most titles the Kids profile works with at once.
 const int kidsMaxTitles = 3000;
 
+/// Most titles a parent can allow as exceptions to the age rules.
+const int kidsMaxExceptions = 300;
+
 Future<List<int>> kidsPrefilterAsync(
   List<LiveTvMediaItem> items,
   KidsConfig config,
@@ -277,6 +280,8 @@ class KidsConfig {
     this.hideAfterBedtime = false,
     this.pinHash = '',
     this.pinSalt = '',
+    this.ownSources = false,
+    this.exceptions = const {},
   });
 
   /// Bedtime window used by [hideAfterBedtime]: 8 PM until 6 AM.
@@ -302,6 +307,13 @@ class KidsConfig {
   final String pinHash;
   final String pinSalt;
 
+  /// The Kids profile uses sources a parent added for it, not a copy of a
+  /// grown-up profile's (which would share that provider login).
+  final bool ownSources;
+
+  /// Titles a parent allowed although the age rules block them: key -> name.
+  final Map<String, String> exceptions;
+
   bool get hasPin => pinHash.isNotEmpty;
 
   String get title => names.join(' & ');
@@ -325,6 +337,8 @@ class KidsConfig {
     bool? hideAfterBedtime,
     String? pinHash,
     String? pinSalt,
+    bool? ownSources,
+    Map<String, String>? exceptions,
   }) {
     return KidsConfig(
       names: names ?? this.names,
@@ -345,6 +359,8 @@ class KidsConfig {
       hideAfterBedtime: hideAfterBedtime ?? this.hideAfterBedtime,
       pinHash: pinHash ?? this.pinHash,
       pinSalt: pinSalt ?? this.pinSalt,
+      ownSources: ownSources ?? this.ownSources,
+      exceptions: exceptions ?? this.exceptions,
     );
   }
 
@@ -367,6 +383,10 @@ class KidsConfig {
     'hideAfterBedtime': hideAfterBedtime,
     'pinHash': pinHash,
     'pinSalt': pinSalt,
+    'ownSources': ownSources,
+    'exceptions': [
+      for (final e in exceptions.entries) {'k': e.key, 't': e.value},
+    ],
   };
 
   factory KidsConfig.fromJson(Object? raw) {
@@ -406,7 +426,21 @@ class KidsConfig {
       hideAfterBedtime: flag('hideAfterBedtime', d.hideAfterBedtime),
       pinHash: raw['pinHash']?.toString() ?? '',
       pinSalt: raw['pinSalt']?.toString() ?? '',
+      ownSources: flag('ownSources', d.ownSources),
+      exceptions: _exceptionsOf(raw['exceptions']),
     );
+  }
+
+  static Map<String, String> _exceptionsOf(Object? raw) {
+    final out = <String, String>{};
+    if (raw is! List) return out;
+    for (final entry in raw) {
+      if (entry is! Map) continue;
+      final key = entry['k']?.toString() ?? '';
+      if (key.isEmpty || out.length >= kidsMaxExceptions) continue;
+      out[key] = entry['t']?.toString() ?? key;
+    }
+    return out;
   }
 
   /// True from 8 PM until 6 AM.
@@ -568,15 +602,25 @@ class KidsPicker {
     return [
       for (final title in all)
         if ((title.isSeries ? config.showShows : config.showMovies) &&
-            KidsRules.allows(
-              title.item,
-              config,
-              knownLevel: title.level,
-              requireVerified: requireVerified && !title.checked,
-            ))
+            (excepted(config, title) ||
+                KidsRules.allows(
+                  title.item,
+                  config,
+                  knownLevel: title.level,
+                  requireVerified: requireVerified && !title.checked,
+                )))
           title,
     ];
   }
+
+  /// A title a parent allowed on purpose. Adult material is never allowed,
+  /// whatever a parent chose.
+  static bool excepted(KidsConfig config, KidsTitle title) =>
+      config.exceptions.containsKey(title.key) &&
+      !AdultContent.isAdult(title.item);
+
+  /// True for adult material, which the parent search never shows.
+  static bool isAdult(KidsTitle title) => AdultContent.isAdult(title.item);
 
   /// The pool "Pick for us" draws from.
   static List<KidsTitle> pool(

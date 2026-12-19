@@ -2,7 +2,7 @@
 // rules, whose turn it is. It belongs to the household, not to one device, so
 // every device and login sees the same Kids profile.
 
-const MAX_PART_BYTES = 20000;
+const MAX_PART_BYTES = 64000;
 
 function plainObject(value) {
   return value && typeof value === 'object' && !Array.isArray(value);

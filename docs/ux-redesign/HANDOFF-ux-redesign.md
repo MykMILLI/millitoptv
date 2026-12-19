@@ -364,3 +364,17 @@ on every device and every login of the household.
 - Data check (household 664d46b2-...): only profile 4 (Mykal) has a TMDB key on the server (32 chars); Kids profile 7 and Rachel (1)
   have none. The Kids screen borrows the key and the sources from a grown-up profile itself (`KidsLibrary.ensureSources/ensureTmdbKey`),
   so no grown-up profile has to be opened first; that borrowed key is only saved locally on the Kids profile.
+
+### 2026-12-19 15:00: Kids own sources + parent exceptions (both stored in the household Kids setup)
+- `KidsConfig` gained `ownSources` (bool) and `exceptions` (key -> title, max 300). They ride in the household Kids state
+  (`live_tv_kids:household`, config part limit raised to 64 KB in `kids-state.mjs`), so they follow the profile to every device.
+- Own sources: parent settings card "Movie and show sources" -> `_manageSources` in `kids_screens.dart`. First use confirms,
+  empties the Kids profile's copied sources, sets `ownSources`, then opens `editProfileSources(context, profileId)` (new public
+  function at the end of `live_tv_screen.dart`, same dialog as Live TV > Manage sources, saves and pushes the config).
+  With `ownSources`, `KidsLibrary.ensureSources` never copies a grown-up's sources and `_loadTitles` reads only the Kids
+  profile's catalog (no grown-up fallback). A borrowed TMDB key or copied sources are now pushed so they travel too.
+- Parent search: Search tab > "Parents" (PIN, `_askParent`) shows every non-adult title for 5 minutes; tapping one offers
+  Allow / Take off instead of playing (`_offerException`). Exceptions bypass the rating, tag and "verified" rules in
+  `KidsPicker.allowed` and `_refilter`, but never adult material (`KidsPicker.excepted`). Listed and removable in parent
+  settings > "Allowed exceptions". Parent settings layout now pairs any number of cards.
+- Tests: `test/kids_exceptions_test.dart` (not run here, no Flutter in the sandbox).

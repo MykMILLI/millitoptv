@@ -23,7 +23,7 @@ test('removing the Kids profile is a normal update', () => {
 test('bad values are refused or dropped', () => {
   assert.throws(() => parseKidsState('nope'));
   assert.throws(() => parseKidsState({ config: [] }));
-  assert.throws(() => parseKidsState({ config: { big: 'x'.repeat(30000) } }));
+  assert.throws(() => parseKidsState({ config: { big: 'x'.repeat(70000) } }));
   assert.equal(parseKidsState({ profileId: -3 }).profileId, null);
 });
 

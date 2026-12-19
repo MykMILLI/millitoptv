@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../screens/live_tv_media_screen.dart';
+import '../screens/live_tv_screen.dart' show editProfileSources;
 import '../services/home_preferences.dart';
 import '../services/live_tv_playlist.dart';
+import '../services/profile_sync.dart';
 import 'kids_library.dart';
 import 'kids_logic.dart';
 import 'kids_metadata.dart';
@@ -114,6 +116,9 @@ class _KidsHomeState extends State<KidsHome> {
   bool _loading = true;
   bool _bedtime = false;
   String _tab = 'home';
+  bool _parentSearch = false;
+  Timer? _parentSearchTimer;
+  List<KidsTitle> _everything = const [];
   Timer? _clock;
   KidsQueue _queue = const KidsQueue();
   final TextEditingController _searchText = TextEditingController();
@@ -137,6 +142,7 @@ class _KidsHomeState extends State<KidsHome> {
     _enrichRun++;
     _meta.close();
     _clock?.cancel();
+    _parentSearchTimer?.cancel();
     _searchText.dispose();
     super.dispose();
   }
@@ -166,12 +172,28 @@ class _KidsHomeState extends State<KidsHome> {
     var libraryId = widget.profileId;
     var raw = <(String, LiveTvMediaItem)>[];
     try {
-      final ids = [widget.profileId, ...widget.donorProfileIds];
-      await KidsLibrary.ensureSources(widget.profileId, widget.donorProfileIds);
+      // With sources of its own the Kids profile never reads a grown-up's.
+      final own = _config.ownSources;
+      final ids = own
+          ? [widget.profileId]
+          : [widget.profileId, ...widget.donorProfileIds];
+      final sourcesBefore = (await prefs.liveTvSources(widget.profileId)).length;
+      final keyBefore = (await prefs.tmdbApiKey(widget.profileId)).trim();
+      await KidsLibrary.ensureSources(
+        widget.profileId,
+        widget.donorProfileIds,
+        ownSources: own,
+      );
       await KidsLibrary.ensureTmdbKey(
         widget.profileId,
         widget.donorProfileIds,
       ).timeout(const Duration(seconds: 15), onTimeout: () {});
+      // What the Kids profile borrowed travels with it from now on.
+      if ((await prefs.liveTvSources(widget.profileId)).length !=
+              sourcesBefore ||
+          (await prefs.tmdbApiKey(widget.profileId)).trim() != keyBefore) {
+        ProfileSync.schedulePush(widget.profileId);
+      }
       var catalog = await KidsLibrary.read(ids);
       if (catalog.entries.isEmpty) {
         // Nothing saved anywhere yet: let the Kids profile load its own.
@@ -211,10 +233,20 @@ class _KidsHomeState extends State<KidsHome> {
   Future<void> _refilter() async {
     final raw = _raw;
     final keep = await kidsPrefilterAsync([for (final e in raw) e.$2], _config);
+    var indices = keep;
+    if (_config.exceptions.isNotEmpty) {
+      // Titles a parent allowed on purpose stay, whatever the rules say.
+      final extra = <int>{...keep};
+      for (var i = 0; i < raw.length; i++) {
+        final t = KidsTitle(sourceId: raw[i].$1, item: raw[i].$2);
+        if (KidsPicker.excepted(_config, t)) extra.add(i);
+      }
+      indices = extra.toList()..sort();
+    }
     if (!mounted) return;
     setState(() {
       _all = [
-        for (final i in keep)
+        for (final i in indices)
           _decorate(KidsTitle(sourceId: raw[i].$1, item: raw[i].$2)),
       ];
       _recompute();
@@ -265,7 +297,10 @@ class _KidsHomeState extends State<KidsHome> {
     for (final t in _all) {
       if (_meta.known(t)) continue;
       if (!(t.isSeries ? _config.showShows : _config.showMovies)) continue;
-      if (!KidsRules.allows(t.item, _config, knownLevel: t.level)) continue;
+      if (!KidsRules.allows(t.item, _config, knownLevel: t.level) &&
+          !KidsPicker.excepted(_config, t)) {
+        continue;
+      }
       (t.isSeries ? shows : movies).add(t);
     }
     final queue = <KidsTitle>[];
@@ -378,9 +413,127 @@ class _KidsHomeState extends State<KidsHome> {
             unawaited(_enrich());
           },
           onLeave: widget.onLeave,
+          onManageSources: _manageSources,
         ),
       ),
     );
+  }
+
+  /// A parent turns on a search over the whole catalog, to find a title the
+  /// age rules block and allow it on purpose.
+  Future<void> _startParentSearch() async {
+    if (!await _askParent('Parent PIN to search everything')) return;
+    if (!mounted) return;
+    _parentSearchTimer?.cancel();
+    setState(() {
+      _everything = [
+        for (final e in _raw)
+          if (!KidsPicker.isAdult(KidsTitle(sourceId: e.$1, item: e.$2)))
+            _decorate(KidsTitle(sourceId: e.$1, item: e.$2)),
+      ];
+      _parentSearch = true;
+    });
+    _parentSearchTimer = Timer(const Duration(minutes: 5), () {
+      if (mounted) setState(() => _parentSearch = false);
+    });
+  }
+
+  /// In parent search, tapping a title allows it (or takes it off the allowed
+  /// list), instead of playing it.
+  Future<void> _offerException(KidsTitle title) async {
+    final allowedNow = _config.exceptions.containsKey(title.key);
+    final blocked = !KidsRules.allows(
+      title.item,
+      _config,
+      knownLevel: title.level,
+    );
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          allowedNow
+              ? 'Take "${title.title}" off the allowed list?'
+              : 'Allow "${title.title}"?',
+        ),
+        content: Text(
+          allowedNow
+              ? '${_config.title} can watch it now. Removing it puts the age '
+                    'rules back on it.'
+              : blocked
+              ? 'The age rules block this for ${_config.title}. Allowing it '
+                    'adds it to their exceptions. You can take it off again '
+                    'in parent settings.'
+              : 'It is already available to ${_config.title}. Allowing it '
+                    'keeps it available if you change the age rules later.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(allowedNow ? 'Take off' : 'Allow'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    final next = Map<String, String>.of(_config.exceptions);
+    if (allowedNow) {
+      next.remove(title.key);
+    } else {
+      if (next.length >= kidsMaxExceptions) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          const SnackBar(content: Text('The allowed list is full.')),
+        );
+        return;
+      }
+      next[title.key] = title.title;
+    }
+    await _saveConfig(_config.copyWith(exceptions: next));
+    await _refilter();
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(allowedNow ? 'Taken off the list.' : 'Allowed.')),
+    );
+  }
+
+  /// Gives the Kids profile sources of its own (the first time this drops the
+  /// copy of a grown-up's login) and opens the editor for them. Returns true
+  /// when the profile now uses its own sources.
+  Future<bool> _manageSources() async {
+    if (!_config.ownSources) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Give ${_config.title} their own sources?'),
+          content: const Text(
+            'The copy of a grown-up profile\'s sources is taken out of this '
+            'Kids profile, and you add the ones they should use. Your own '
+            'profile is not changed.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return false;
+      await HomePreferences().saveLiveTvSources(widget.profileId, const []);
+      await _saveConfig(_config.copyWith(ownSources: true));
+    }
+    if (!mounted) return true;
+    await editProfileSources(context, widget.profileId);
+    ProfileSync.schedulePush(widget.profileId, delay: Duration.zero);
+    if (mounted) unawaited(_loadTitles());
+    return true;
   }
 
   Future<void> _tryLeave() async {
@@ -702,7 +855,10 @@ class _KidsHomeState extends State<KidsHome> {
                             tab.$1 == 'podcasts') {
                           _openExtra(tab.$1);
                         } else {
-                          setState(() => _tab = tab.$1);
+                          setState(() {
+                            _tab = tab.$1;
+                            _parentSearch = false;
+                          });
                         }
                       },
                     ),
@@ -776,7 +932,11 @@ class _KidsHomeState extends State<KidsHome> {
     }
   }
 
-  Widget _grid(List<KidsTitle> titles, {bool autofocus = true}) {
+  Widget _grid(
+    List<KidsTitle> titles, {
+    bool autofocus = true,
+    void Function(KidsTitle)? onTap,
+  }) {
     if (titles.isEmpty) return const _NothingHere();
     return LayoutBuilder(
       builder: (context, box) {
@@ -793,7 +953,7 @@ class _KidsHomeState extends State<KidsHome> {
           itemBuilder: (context, index) => KidsTile(
             title: titles[index],
             autofocus: autofocus && index == 0,
-            onTap: () => _openTitle(titles[index]),
+            onTap: () => (onTap ?? _openTitle)(titles[index]),
           ),
         );
       },
@@ -804,12 +964,60 @@ class _KidsHomeState extends State<KidsHome> {
 
   Widget _searchTab() {
     final searching = _query.trim().isNotEmpty || _letter != null;
-    final results = searching
-        ? kidsSearch(_allowed, _query, letter: _letter)
-        : const <KidsTitle>[];
+    final results = !searching
+        ? const <KidsTitle>[]
+        : _parentSearch
+        ? kidsSearch(_everything, _query, letter: _letter).take(120).toList()
+        : kidsSearch(_allowed, _query, letter: _letter);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_parentSearch)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFE9A8),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.lock_open, color: _navy),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Parent search is on: every title is shown, even ones '
+                    'blocked for age. Tap one to allow it for '
+                    '${_config.title}. It switches itself off in 5 minutes.',
+                    style: const TextStyle(fontSize: 17, color: _navy),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _parentSearch = false),
+                  child: const Text(
+                    'Done',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: _navy,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _startParentSearch,
+              icon: const Icon(Icons.lock_outline, size: 18, color: _slate),
+              label: const Text(
+                'Parents',
+                style: TextStyle(fontSize: 16, color: _slate),
+              ),
+            ),
+          ),
         TextField(
           controller: _searchText,
           textInputAction: TextInputAction.search,
@@ -872,7 +1080,11 @@ class _KidsHomeState extends State<KidsHome> {
                 )
               : results.isEmpty
               ? const _NothingHere()
-              : _grid(results, autofocus: false),
+              : _grid(
+                  results,
+                  autofocus: false,
+                  onTap: _parentSearch ? _offerException : null,
+                ),
         ),
       ],
     );
@@ -2223,9 +2435,13 @@ class KidsParentSettings extends StatefulWidget {
     required this.onSourceChanged,
     required this.tmdbKey,
     required this.onTmdbKey,
+    this.onManageSources,
     this.tmdbDown = false,
   });
 
+  /// Opens the editor for the Kids profile's own sources; true if it now has
+  /// its own.
+  final Future<bool> Function()? onManageSources;
   final bool tmdbDown;
   final String tmdbKey;
   final Future<void> Function(String) onTmdbKey;
@@ -2285,6 +2501,13 @@ class _KidsParentSettingsState extends State<KidsParentSettings> {
   void _update(KidsConfig next) {
     setState(() => _config = next);
     unawaited(widget.onChanged(next));
+  }
+
+  Future<void> _manageSources() async {
+    final owned = await widget.onManageSources!();
+    if (mounted && owned) {
+      setState(() => _config = _config.copyWith(ownSources: true));
+    }
   }
 
   Future<void> _changePin() async {
@@ -2480,6 +2703,68 @@ class _KidsParentSettingsState extends State<KidsParentSettings> {
                       ),
                     ),
                   ]),
+                  if (widget.onManageSources != null)
+                    _card('Movie and show sources', [
+                      Text(
+                        c.ownSources
+                            ? '${c.title} have their own sources. Add or '
+                                  'change them here; they travel with the '
+                                  'profile to every device and login, and '
+                                  'never use your provider login.'
+                            : 'Right now ${c.title} use a copy of a '
+                                  'grown-up profile\'s sources, which shares '
+                                  'that provider login. Give them their own '
+                                  'so your viewing and theirs never use the '
+                                  'same account at once.',
+                        style: const TextStyle(fontSize: 19, color: _slate),
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: _manageSources,
+                          child: Text(
+                            c.ownSources
+                                ? 'Manage their sources'
+                                : 'Set up their own sources',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: _navy,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ]),
+                  _card('Allowed exceptions', [
+                    Text(
+                      c.exceptions.isEmpty
+                          ? 'None yet. On the Search tab choose Parents, enter '
+                                'the PIN, search for the title and tap it to '
+                                'allow it.'
+                          : 'These titles are shown even though the age '
+                                'rules would block them.',
+                      style: const TextStyle(fontSize: 19, color: _slate),
+                    ),
+                    for (final e in c.exceptions.entries)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          e.value,
+                          style: const TextStyle(fontSize: 18, color: _navy),
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.close, color: _navy),
+                          tooltip: 'Take off the list',
+                          onPressed: () => _update(
+                            c.copyWith(
+                              exceptions: Map<String, String>.of(c.exceptions)
+                                ..remove(e.key),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ]),
                 ];
                 if (!wide) {
                   return Column(
@@ -2494,32 +2779,21 @@ class _KidsParentSettingsState extends State<KidsParentSettings> {
                 }
                 return Column(
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: cards[0]),
-                        const SizedBox(width: 16),
-                        Expanded(child: cards[1]),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: cards[2]),
-                        const SizedBox(width: 16),
-                        Expanded(child: cards[3]),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: cards[4]),
-                        const SizedBox(width: 16),
-                        const Expanded(child: SizedBox()),
-                      ],
-                    ),
+                    for (var i = 0; i < cards.length; i += 2) ...[
+                      if (i > 0) const SizedBox(height: 16),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: cards[i]),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: i + 1 < cards.length
+                                ? cards[i + 1]
+                                : const SizedBox(),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 );
               },

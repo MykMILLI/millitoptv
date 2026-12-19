@@ -26,8 +26,12 @@ class KidsLibrary {
   /// once, so the Kids profile owns its own copy from then on.
   static Future<void> ensureSources(
     int kidsProfileId,
-    Iterable<int> donorProfileIds,
-  ) async {
+    Iterable<int> donorProfileIds, {
+    bool ownSources = false,
+  }) async {
+    // A parent gave the Kids profile sources of its own: never copy a
+    // grown-up's login into it again, even if the list is empty.
+    if (ownSources) return;
     final prefs = HomePreferences();
     final hasSources = (await prefs.liveTvSources(kidsProfileId)).isNotEmpty;
     final hasKey = (await prefs.tmdbApiKey(kidsProfileId)).trim().isNotEmpty;

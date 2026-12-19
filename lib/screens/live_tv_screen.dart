@@ -6658,3 +6658,33 @@ class _LiveTvSourcesDialogState extends State<_LiveTvSourcesDialog> {
     ],
   );
 }
+
+
+/// Lets a parent add or change the sources of one profile (the Kids profile)
+/// without opening Live TV. The change is saved and sent to the household, so
+/// it travels with the profile. Returns true when something was saved.
+Future<bool> editProfileSources(BuildContext context, int profileId) async {
+  final prefs = HomePreferences();
+  final current = await prefs.liveTvSources(profileId);
+  if (!context.mounted) return false;
+  final result = await showDialog<List<LiveTvSource>>(
+    context: context,
+    builder: (ctx) =>
+        _LiveTvSourcesDialog(sources: current, profileId: profileId),
+  );
+  if (result == null) return false;
+  await prefs.saveLiveTvSources(profileId, result);
+  final link = DeviceConnection.instance;
+  if (link.connectionKey.isNotEmpty && link.isConnected) {
+    try {
+      await LiveTvControlService().pushConfig(
+        expectedConnection: link.connectionKey,
+        profileId: profileId,
+        sources: result,
+        tmdbApiKey: await prefs.tmdbApiKey(profileId),
+        profileState: await prefs.liveTvProfileSyncState(profileId),
+      );
+    } catch (_) {}
+  }
+  return true;
+}
