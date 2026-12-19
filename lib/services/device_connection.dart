@@ -158,7 +158,15 @@ class DeviceConnection {
       }
       return result;
     } catch (error, stack) {
-      if (route != '/api/device/telemetry') {
+      // The rooms long poll is allowed to run out of time; that is not a
+      // sync failure and would bury the real ones.
+      if (route == '/api/device/sound/state' && error is TimeoutException) {
+        AppLog.debug(
+          category,
+          'Rooms poll timed out; retrying',
+          details: {'ms': watch.elapsedMilliseconds},
+        );
+      } else if (route != '/api/device/telemetry') {
         AppLog.error(
           category,
           'Dashboard request $route${action == null ? '' : ' ($action)'} failed',

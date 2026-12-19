@@ -41,12 +41,18 @@ export function registerSoundRoutes(app, pool, limit, { hub = new SoundHub({ sto
         next(e);
       }
     });
+  // A browser cuts a request off sooner than a phone does, so a device may ask
+  // for a shorter hold than the usual ~25 s (never longer).
+  const holdMs = (b) => {
+    const asked = Number(b.waitMs);
+    return Number.isFinite(asked) ? Math.min(25000, Math.max(1000, asked)) : undefined;
+  };
   const info = (b) => ({ name: b.player?.name, platform: b.player?.platform });
 
   route('/api/device/sound/time', async () => ({ now: hub.now() }));
   route('/api/device/sound/state', async (w, b) =>
     b.wait === true
-      ? hub.wait(w.householdId, w.deviceId, b.since, info(b))
+      ? hub.wait(w.householdId, w.deviceId, b.since, info(b), holdMs(b))
       : hub.snapshot(w.householdId, w.deviceId, info(b))
   );
   route('/api/device/sound/command', async (w, b) => hub.command(w.householdId, w.deviceId, b));

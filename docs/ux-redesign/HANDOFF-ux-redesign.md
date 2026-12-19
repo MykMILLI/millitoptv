@@ -297,3 +297,16 @@ on every device and every login of the household.
   Local-only data on a device under a merged number that never synced is lost.
 - Not covered: data keyed by profile number outside `profileState` (e.g. other server tables).
 - Tests: `profile-identity.test.mjs` (pure logic). The route SQL is untested here.
+
+### 2026-12-19 later still: profile sync investigation + Rooms log noise
+- Real data (household 664d46b2-...): profile 1 = Rachel, 4 = Mykal, 7 = Avery & Harley; there was NO duplicate Mykal, so the
+  profile-number consolidation did not explain the owner-vs-mykal.mills history difference. Server routes were tested end to end
+  with a fake DB (`live-tv-profile-routes.test.mjs`) and work. The owner's web browser had history (Ted Lasso, Hijack, P-Valley,
+  Reno 911) that never reached the server and had not pulled Mykal's server history. Cause NOT yet found; need that device's
+  sync log lines (Area=sync, find "watch progress" / "config"). Do not clear that browser's site data (unsynced history).
+- Device logs were flooded (21,853 errors in 7 days on one browser) by `/api/device/sound/state` timing out after ~12 s:
+  the web build cuts requests at 12 s but the Rooms long poll is held ~25 s by the server. Fix: server accepts `waitMs`
+  (1-25 s) in `sound-routes.mjs`; the web client asks for 8 s; `device_connection.dart` logs an expected long-poll timeout at
+  debug level, not error.
+- Web About page shows the pubspec version (2.1.0+50) on every deploy; a real release number needs the deploy to write a
+  version file (release tooling; needs the owner's approval).

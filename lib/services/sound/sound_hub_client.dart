@@ -98,6 +98,9 @@ class SoundHubClient extends ChangeNotifier {
         }
         final raw = await _post('/api/device/sound/state', {
           'wait': true,
+          // The web build gives up on a request after about 12 s, so ask the
+          // server to answer sooner there instead of failing every poll.
+          if (kIsWeb) 'waitMs': 8000,
           'since': snapshot.rev,
           'player': _me,
         });
